@@ -9,17 +9,17 @@ It reads two things from the project folder, on the machine the Pi's server runs
 
 Either may be missing. The plugin writes nothing.
 
-## Set up
+## Install
 
-There is no form for the folder yet. Before installing, set `DEFAULT_ROOT` in `contract.ts` to your project's absolute
-path, then:
+From a clone of this repository:
 
 ```sh
 pi-roam plugin install "$PWD/roadmap/plugin"
 ```
 
-Then add a **Project** (**New thing…** in the coding app) and open it.
+## Use
 
-## Limits
+In the coding app, choose **New thing…**, then **Roadmap**, type the project folder's absolute path and make it. Each
+roadmap keeps its own folder. To show another one, add another roadmap.
 
-Every project added this way reads the same folder.
+Left empty, the folder is `DEFAULT_ROOT` in `contract.ts`, a placeholder you can set to your own.

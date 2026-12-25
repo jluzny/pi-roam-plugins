@@ -19,6 +19,8 @@
 	"scripts": {
 		"format": "biome check --write .",
 		"check": "tsc --noEmit -p . && biome check --error-on-warnings .",
-		"test": "./heavy.sh node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=240000 \"*/test/*.test.ts\""
+		"test": "npm run test:server && npm run test:page",
+		"test:server": "./heavy.sh node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=240000 \"*/test/*.test.ts\"",
+		"test:page": "./heavy.sh node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/page --test --test-timeout=240000 \"*/test/*.test.tsx\""
 	}
 }

@@ -1,7 +1,7 @@
 // The project's view on page stand-ins (`/v1/testing/page`): the page draws the roadmap of the project at its address
 // through the real page host (the things plugin's `PageView`, the kind's page facet): Plan, Changes,
 // Specs, Archive; a row opens its page with rendered Markdown. Run with
-// `node --import @earendil-works/pi-roam/v1/testing/page --test ./test/counter-view.test.tsx`.
+// `node --import @earendil-works/pi-roam/v1/testing/page --test ./test/project-view.test.tsx`.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";

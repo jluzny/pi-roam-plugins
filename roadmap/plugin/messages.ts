@@ -4,9 +4,12 @@ import { roadmapPlugin } from "./plugin.ts";
 
 export const messages = roadmapPlugin.messages({
 	en: {
-		kindTitle: "Project",
+		kindTitle: "Roadmap",
 		view: "Roadmap",
 		tickRead: "Read",
+		folder: "Project folder",
+		folderHelp: "Absolute path on the machine the Pi runs on. Empty: the default folder.",
+		folderNotAbsolute: "Enter an absolute path, starting with /.",
 		plan: "Plan",
 		changes: "Changes",
 		specs: "Specs",
@@ -38,9 +41,12 @@ export const messages = roadmapPlugin.messages({
 		empty: "Nothing matches.",
 	},
 	de: {
-		kindTitle: "Projekt",
+		kindTitle: "Fahrplan",
 		view: "Fahrplan",
 		tickRead: "Lesen",
+		folder: "Projektordner",
+		folderHelp: "Absoluter Pfad auf dem Rechner, auf dem Pi läuft. Leer: der Standardordner.",
+		folderNotAbsolute: "Bitte einen absoluten Pfad eingeben, beginnend mit /.",
 		plan: "Plan",
 		changes: "Änderungen",
 		specs: "Spezifikationen",
