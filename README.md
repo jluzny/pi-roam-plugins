@@ -16,6 +16,7 @@ Plugins for [Pi Roam](https://pi.dev): alerts, a shared browser, side chats, sch
 | [`side-chat`](side-chat/plugin/README.md) | `/btw`: a side question that leaves the main agent alone |
 | [`maki-memory`](maki-memory/plugin/README.md) | maki's project memory notes, shared with maki |
 | [`roadmap`](roadmap/plugin/README.md) | A project's roadmap and OpenSpec changes, read-only |
+| [`switcher`](switcher/plugin/README.md) | Ctrl+Tab through sessions and subagents, as in herdr |
 | [`usage`](usage/plugin/README.md) | Plan limits, and what Pi used |
 | [`voice`](voice/plugin/README.md) | Live voice calls with a session's agent, through your ChatGPT plan |
 
@@ -39,7 +40,8 @@ Pi runs the plugins from these folders: keep them where they are. After an edit,
 `./setup.sh` once, and after each Pi Roam update. Then `npm run check` and `npm test`; tests in a real page need
 `PI_ROAM_BROWSER_TESTS=1`. [`AGENTS.md`](AGENTS.md) has the rules and what cost time before.
 
-After a Pi Roam update look first at `details` and `side-chat`: they wrap parts of Pi's own page.
+After a Pi Roam update look first at `details` and `side-chat`, which wrap parts of Pi's own page, and at `switcher`, which
+reads its marks.
 
 ## License
 

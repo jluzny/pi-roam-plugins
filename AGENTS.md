@@ -4,6 +4,8 @@ Each plugin has a folder: `<name>/plugin/` is what Pi runs, `<name>/test/` its t
 folders, and any apply delivers every pending edit in all of them, so finish and test a change before it is applied.
 
 ## Owner's rules
+- **This repository is public**: whatever is committed is release quality. No personal paths, host names or private
+  repositories; say plainly what a plugin needs and doesn't do; keep the licence notice of code taken from others.
 - **Subagents never touch the live Pi**: no `pi__control__plugins__*` install, apply, restart or switch, no `pi-roam`
   apply/restart/stop/plugin install, no change to `~/.config/pi`, `~/.local/share/pi`, systemd, Tailscale or DNS. The main
   agent reviews and applies. `pi-roam plugin check <name>/plugin` is fine (it only reads files).

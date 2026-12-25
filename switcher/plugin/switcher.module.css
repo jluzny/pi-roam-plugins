@@ -1,0 +1,168 @@
+.popup {
+	inline-size: min(480px, calc(100vw - 2 * var(--semantic-dimension-space-padding-medium)));
+	max-block-size: min(760px, 85dvh);
+	display: flex;
+	flex-direction: column;
+	gap: 0;
+	padding: var(--semantic-dimension-space-padding-x-small);
+}
+
+.title {
+	position: absolute;
+	inline-size: 1px;
+	block-size: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+.list {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-block-size: 0;
+	overflow-y: auto;
+	margin: 0;
+	padding: 0;
+	outline: none;
+}
+
+.row {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 10px;
+	block-size: 32px;
+	padding-inline: 10px;
+	border-radius: var(--semantic-dimension-radius-small);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	cursor: pointer;
+	user-select: none;
+}
+
+.row[aria-selected="true"] {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+.sub {
+	block-size: 26px;
+	/* Indented at the start only: the projects stay in one column. */
+	padding-inline: 20px 10px;
+	color: var(--semantic-color-text-secondary);
+}
+
+.status {
+	display: flex;
+	flex: none;
+	justify-content: center;
+	inline-size: 16px;
+}
+
+.dot {
+	inline-size: 7px;
+	block-size: 7px;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-icon-secondary);
+}
+
+.sub .dot {
+	inline-size: 6px;
+	block-size: 6px;
+}
+
+.dot[data-status="needs-you"] {
+	background: var(--semantic-color-text-warning);
+}
+
+.dot[data-status="failed"] {
+	background: var(--semantic-color-text-negative);
+}
+
+.dot[data-status="unread"] {
+	background: var(--semantic-color-text-link);
+}
+
+.label,
+.project {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.label {
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.label[data-status="unread"] {
+	font-weight: var(--semantic-font-weight-ui-selected);
+}
+
+.word {
+	flex: none;
+	color: var(--semantic-color-text-warning);
+}
+
+.word[data-status="failed"] {
+	color: var(--semantic-color-text-negative);
+}
+
+/* A long project name gives way before the session's does. */
+.project {
+	min-inline-size: 0;
+	max-inline-size: min(160px, 30%);
+	color: var(--semantic-color-text-secondary);
+}
+
+.hint {
+	flex: none;
+	margin: var(--semantic-dimension-space-padding-x-small) 0 0;
+	padding: var(--semantic-dimension-space-padding-x-small) 10px 0;
+	border-block-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+/* Fingers: taller rows, and no keys to tell about. */
+@media (pointer: coarse) {
+	.row {
+		block-size: 44px;
+	}
+
+	.sub {
+		block-size: 40px;
+	}
+
+	.hint {
+		display: none;
+	}
+}
+
+/* The space badge of herdr's sidebar, in its six colours: they only tell projects apart. */
+.badge {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	inline-size: 18px;
+	block-size: 18px;
+	margin-inline-end: -4px;
+	border-radius: 5px;
+	background: var(--badge);
+	color: #fff;
+	font-size: 10.5px;
+	font-weight: 700;
+}
+
+.sub .badge {
+	inline-size: 16px;
+	block-size: 16px;
+	font-size: 9.5px;
+}
+
+.empty {
+	margin: 0;
+	padding: 10px;
+	color: var(--semantic-color-text-secondary);
+}

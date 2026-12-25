@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "local.switcher",
+	"version": "0.1.0",
+	"title": "Agent switcher",
+	"description": "Ctrl+Tab through sessions and subagents, last used first, then those that need you and those working.",
+	"requires": ["pi.coding", "pi.sessions", "pi.subagents", "pi.transcript"]
+}
