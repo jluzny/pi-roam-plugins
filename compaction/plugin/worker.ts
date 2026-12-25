@@ -34,7 +34,7 @@ export default defineFacet((host) => {
 							const sized = rows.flatMap(({ provider, models }) =>
 								models.map(({ model, contextWindow }) => ({ provider, model, contextWindow })),
 							);
-							const modelOverrides = overridesFor(sized, limit.after.value);
+							const modelOverrides = overridesFor(sized, limit.after.value, limit.pauseAt.value);
 							settings.set(Object.keys(modelOverrides).length === 0 ? {} : { compaction: { modelOverrides } });
 						} catch (error) {
 							if (ctx.abortSignal?.aborted === true) return;
@@ -50,6 +50,7 @@ export default defineFacet((host) => {
 			};
 			const watches = await Promise.all([
 				limit.after.watch(ctx),
+				limit.pauseAt.watch(ctx),
 				models.providers.watch(ctx),
 				models.complete.watch(ctx),
 				// A model picked now may have joined its provider's list since.

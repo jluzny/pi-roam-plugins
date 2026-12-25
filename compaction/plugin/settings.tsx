@@ -13,7 +13,7 @@ import { LimitRow } from "@earendil-works/pi-roam/v1/web/harness";
 import { type CompactionSettings as Kind, WHEN_FULL } from "./contract.ts";
 import { messages } from "./messages.ts";
 
-export const SETTINGS_READ = ["after"] as const;
+export const SETTINGS_READ = ["after", "pauseAt"] as const;
 
 const PRESETS = [WHEN_FULL, 100_000, 200_000, 300_000, 400_000, 500_000, 600_000, 800_000];
 
@@ -36,6 +36,18 @@ export function CompactionSettingsPart({ held, readOnly }: ThingSettingsProps<ty
 					pending={action.pending}
 					presets={PRESETS}
 					value={held.data.after}
+				/>
+				<LimitRow
+					data={{ "data-compaction-pause-at": String(held.data.pauseAt) }}
+					description={t("pauseAtHelp")}
+					format={(pauseAt) => (pauseAt === WHEN_FULL ? t("off") : t("tokens", pauseAt.toLocaleString()))}
+					label={t("pauseAt")}
+					{...(edit === undefined
+						? {}
+						: { onPick: (pauseAt) => void action.run((ctx) => edit.setPauseAt({ pauseAt }, ctx)) })}
+					pending={action.pending}
+					presets={PRESETS}
+					value={held.data.pauseAt}
 				/>
 			</RowList>
 			<ErrorLine text={action.error} />
