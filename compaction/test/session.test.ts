@@ -72,6 +72,19 @@ it("summarizes a conversation once it passes the chosen size", async () => {
 	assert.equal(await compactions(), 1);
 });
 
+it("stops to summarize at the chosen size, with no background point chosen", async () => {
+	await choose(owner, 0);
+	await choose(owner, 50_000, "pauseAt");
+	await overrides((all) => all.length > 0);
+	const long = "word ".repeat(12_000);
+	h.respond(Array.from({ length: 12 }, () => fauxAssistantMessage([fauxText("Noted.")])));
+	for (const turn of [1, 2, 3]) await h.ask(`${turn} ${long}`, context);
+	assert.equal(await compactions(), 0, "45,000 tokens: not yet");
+	for (const turn of [4, 5]) await h.ask(`${turn} ${long}`, context);
+	// A blocking one is placed before the answer it held up, so there is nothing to wait for.
+	assert.ok((await compactions()) >= 1);
+});
+
 it("leaves it to Pi when asked, and follows a change at once", async () => {
 	await choose(owner, 50_000);
 	await overrides((all) => all.length > 0);
@@ -94,7 +107,7 @@ async function overrides(holds: (all: string[]) => boolean): Promise<void> {
 	);
 }
 
-async function choose(who: PagePerson, after: number): Promise<void> {
+async function choose(who: PagePerson, size: number, which: "after" | "pauseAt" = "after"): Promise<void> {
 	const { thing, pi } = await t.host.root(async (ctx) => {
 		const one = await ctx.get(OneThing, { kind: CompactionSettings.name as KindName });
 		const thing = await until(one.thing, (id) => id !== "", within("the setting", ctx));
@@ -104,6 +117,7 @@ async function choose(who: PagePerson, after: number): Promise<void> {
 		const held = await ctx.get(CompactionSettings.contract, { workspace: pi, thing: thing as never });
 		const edit = withTicks(held, "edit");
 		if (edit === undefined) throw new Error("no edit");
-		await edit.setAfter({ after }, ctx);
+		if (which === "after") await edit.setAfter({ after: size }, ctx);
+		else await edit.setPauseAt({ pauseAt: size }, ctx);
 	}, context);
 }

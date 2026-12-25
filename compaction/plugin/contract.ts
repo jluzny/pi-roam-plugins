@@ -13,14 +13,25 @@ export const DEFAULT_AFTER = 400_000;
 export const After = union([lit(WHEN_FULL), int({ min: 50_000, max: 2_000_000 })]);
 export type After = Static<typeof After>;
 
+/**
+ * The size from which the agent stops to summarize before it goes on; `WHEN_FULL` leaves that to Pi. Absent in what
+ * was kept before there was such a setting.
+ */
+export const PauseAt = After;
+
 /** The one settings thing in Pi. */
 export const CompactionSettings = compactionPlugin.thing("settings", {
 	version: 1,
-	state: { after: After },
-	methods: { setAfter: method(obj({ after: After })) },
+	state: { after: After, pauseAt: PauseAt },
+	methods: { setAfter: method(obj({ after: After })), setPauseAt: method(obj({ pauseAt: PauseAt })) },
 	ticks: {
-		read: { label: messages.message("tickRead"), gives: ["after"], atLeast: viewer },
-		edit: { label: messages.message("tickEdit"), for: "people", gives: ["read", "setAfter"], atLeast: admin },
+		read: { label: messages.message("tickRead"), gives: ["after", "pauseAt"], atLeast: viewer },
+		edit: {
+			label: messages.message("tickEdit"),
+			for: "people",
+			gives: ["read", "setAfter", "setPauseAt"],
+			atLeast: admin,
+		},
 	},
 	seed: { name: "Compaction", input: {} },
 });
@@ -31,6 +42,6 @@ export const CompactionLimit = compactionPlugin.remote("limit", {
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
-	state: { after: After },
+	state: { after: After, pauseAt: PauseAt },
 	methods: {},
 });
