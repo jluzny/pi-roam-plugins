@@ -1,38 +1,53 @@
 # Agent switcher
 
-An agent switcher for Pi Roam's coding app, modelled on one made for the herdr desktop app. Needs Pi Roam 1.11 or newer.
+Ctrl+Tab for Pi Roam's sessions and subagents, modelled on a switcher made for the herdr desktop app.
 
-Hold Ctrl and press Tab: a list of every session and subagent. Let go of Ctrl to go to the selected one, so one tap goes
-back to where you were before.
+![The switcher](../docs/switcher.png)
+
+## Use
+
+Hold Ctrl and tap Tab to move through the list. Let go of Ctrl to switch; the cursor lands in that conversation's
+composer. A single tap takes you back to where you were before.
 
 | Key | Does |
 | --- | --- |
-| Ctrl+Tab, Down | next row |
-| Ctrl+Shift+Tab, Up | previous row |
-| Enter, click | go there, with the cursor in its composer |
-| Escape | close |
-
-Order: where you are, then what you used before, then those that need you or failed, then the working ones, then the
-rest, each of the last three by project and name. The row shows status, name and project; subagents are smaller and
-indented.
+| Ctrl+Tab, Down | Next row |
+| Ctrl+Shift+Tab, Up | Previous row |
+| Enter, click | Switch |
+| Escape | Close |
 
 A normal browser tab keeps Ctrl+Tab for itself. There, use Ctrl+` (Ctrl+Shift+` backwards), or run Pi Roam as an
-installed web app. The keys are under Settings → Keyboard shortcuts.
+installed web app. Keys can be changed under Settings → Keyboard shortcuts. Without a keyboard, open **Agent switcher**
+from the command menu and tap a row.
 
-## After a Pi Roam update
+## Order
 
-Putting the cursor in the chosen composer reads marks in the coding app's page (`focus.ts`). If typing after a switch
-goes nowhere, look there first.
+1. Where you are.
+2. What you used before, the latest first.
+3. Everything else: first those that need you or failed, then those working, then the rest. Each group is sorted by
+   project and name.
 
-## Credit
+## Install
 
-The reading of what waits for you (`waiting.ts`) is adapted from
-[pi-roam-threads](https://github.com/dbachelder/pi-roam-threads) by Dan Bachelder (MIT).
+Needs Pi Roam 1.11 or newer. From a clone of this repository:
+
+```sh
+pi-roam plugin install "$PWD/switcher/plugin"
+```
 
 ## Limits
 
-- Only while the coding app shows.
-- Subagents of the 30 sessions touched last; archived ones are left out.
-- What you used before is remembered per device.
-- Without a keyboard, open it from the command menu ("Agent switcher") and tap a row.
-- "Unread" is known for the sessions on the first page of the recent list.
+- Works while the coding app shows, not on Home.
+- Lists the subagents of the 30 most recently active sessions, without archived ones.
+- Recent use is remembered per device.
+- The unread mark covers only the most recently active sessions.
+
+## After a Pi Roam update
+
+`focus.ts` finds the composer by attributes of the coding app's page, which are not a public API. If typing after a
+switch goes nowhere, look there first.
+
+## Credit
+
+`waiting.ts` is adapted from [pi-roam-threads](https://github.com/dbachelder/pi-roam-threads) by Dan Bachelder (MIT,
+notice in the file).

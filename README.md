@@ -2,6 +2,9 @@
 
 Plugins for [Pi Roam](https://pi.dev): alerts, a shared browser, side chats, schedules, dictation and more.
 
+A fork of [jan-bures/pi-roam-plugins](https://github.com/jan-bures/pi-roam-plugins). It adds `maki-memory`, `roadmap`
+and `switcher`, and lets `compaction` stop and summarize at a chosen size.
+
 | Folder | What it does |
 | --- | --- |
 | [`alerts`](alerts/plugin/README.md) | Push alerts on phone and desktop when an agent needs you, fails or finishes |
@@ -16,7 +19,7 @@ Plugins for [Pi Roam](https://pi.dev): alerts, a shared browser, side chats, sch
 | [`side-chat`](side-chat/plugin/README.md) | `/btw`: a side question that leaves the main agent alone |
 | [`maki-memory`](maki-memory/plugin/README.md) | maki's project memory notes, shared with maki |
 | [`roadmap`](roadmap/plugin/README.md) | A project's roadmap and OpenSpec changes, read-only |
-| [`switcher`](switcher/plugin/README.md) | Ctrl+Tab through sessions and subagents, as in herdr |
+| [`switcher`](switcher/plugin/README.md) | Ctrl+Tab through sessions and subagents |
 | [`usage`](usage/plugin/README.md) | Plan limits, and what Pi used |
 | [`voice`](voice/plugin/README.md) | Live voice calls with a session's agent, through your ChatGPT plan |
 
@@ -26,7 +29,7 @@ sections of `mcp-events`, `schedules`, `side-chat` and `usage` when they are ins
 ## Install on a Pi
 
 ```sh
-git clone https://github.com/jan-bures/pi-roam-plugins ~/Projects/pi-roam-plugins
+git clone https://github.com/jluzny/pi-roam-plugins ~/Projects/pi-roam-plugins
 cd ~/Projects/pi-roam-plugins
 (cd dictation/plugin && npm ci --ignore-scripts)   # the only one with dependencies
 for plugin in */plugin; do pi-roam plugin install "$PWD/$plugin" --yes; done
