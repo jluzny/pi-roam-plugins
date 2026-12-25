@@ -6,8 +6,8 @@ late: every step re-reads it all. This starts the summary at a size you choose, 
 - **Setting:** Pi's Settings → **Compaction** → **Summarize after**. It applies to every session, from its agent's next
   step. **Only when nearly full** leaves it to Pi.
 - **A limit to stop at:** **Stop and summarize at** makes the agent wait for the summary once the conversation is
-  that long, instead of only when the context is nearly full. It also gives the summary a longer answer, which high
-  thinking levels can need. Off unless you choose it.
+  that long, instead of only when the context is nearly full. It also allows the summary a longer answer. Off unless
+  you choose it.
 - **In the background:** the agent works on meanwhile. About the newest 20,000 tokens stay word for word. You still see the whole
   conversation, and the agent can search it.
 - **Smaller models** (a context too small for the chosen size) keep Pi's own limit.

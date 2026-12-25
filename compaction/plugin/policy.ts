@@ -4,7 +4,7 @@
 // some way before that it starts a summary in the background. The second is moved so an agent isn't held up; the first
 // stays where Pi has it unless a size to pause at is chosen, for when a background summary fails or falls behind.
 //
-// `reserveTokens` also bounds a summary's answer (80% of it, thinking included), so pausing earlier gives it more room.
+// `reserveTokens` also bounds a summary's answer (80% of it), so pausing earlier gives it more room.
 
 import { WHEN_FULL } from "./contract.ts";
 
