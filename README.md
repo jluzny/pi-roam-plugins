@@ -18,6 +18,7 @@ and `switcher`, and lets `compaction` stop and summarize at a chosen size.
 | [`secrets`](secrets/plugin/README.md) | A private card for keys and passwords agents ask for |
 | [`side-chat`](side-chat/plugin/README.md) | `/btw`: a side question that leaves the main agent alone |
 | [`maki-memory`](maki-memory/plugin/README.md) | maki's project memory notes, shared with maki |
+| [`openspec`](openspec/plugin/README.md) | A project's OpenSpec changes and specs beside the chat (from superdao, MIT) |
 | [`roadmap`](roadmap/plugin/README.md) | A project's roadmap and OpenSpec changes, read-only |
 | [`switcher`](switcher/plugin/README.md) | Ctrl+Tab through sessions and subagents |
 | [`usage`](usage/plugin/README.md) | Plan limits, and what Pi used |

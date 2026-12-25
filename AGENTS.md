@@ -16,6 +16,17 @@ folders, and any apply delivers every pending edit in all of them, so finish and
 - Memory is short: run anything heavy (test servers, Chromium, models) as `./heavy.sh <command>`, which queues it
   (`HEAVY_TIMEOUT` seconds, 420 by default). Plain `tsc` and `biome` need no lock.
 
+## Borrowed plugins
+`openspec/plugin/` is `openspec-view` from <https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins> at `908adc5`
+(MIT, keep its `LICENSE`), tests inside. Its plugin name stays `superdao.openspec`. Update this commit id when you take
+upstream changes.
+- Commit general fixes apart from our own (IBKR or owner-specific) changes, so they can go upstream.
+- To upstream: `git format-patch --relative=openspec/plugin`, then `git am --directory=openspec-view` in a GitHub fork
+  of T3's repo (`jluzny/t3-pi-roam-plugins`, made at the first pull request). Nothing is sent without the owner's yes.
+- From upstream: `git diff <old> <new> -- openspec-view | git apply -p2 --directory=openspec/plugin --3way`.
+- Its server tests need a real `openspec` on `PATH`: mise's shim has no version in temporary folders.
+  `PATH=$(dirname "$(cd <project> && mise which openspec)"):$PATH`.
+
 ## Setup
 - Node: `export PATH=$HOME/.local/share/pi/install/current/node/bin:$HOME/.local/bin:$PATH` (26.15.1). No global npx.
 - `./setup.sh` fills `node_modules` with tsc, biome, the test tools and a copy of the installed Pi Roam. Don't run npm
