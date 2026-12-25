@@ -340,7 +340,9 @@ async function locate(env: ExecutionEnv, folder: string, context: Context) {
 	}
 	const [why] = status ?? [];
 	// No OpenSpec here or above it is no problem: most folders have none.
-	if (why === undefined || why.code?.startsWith("no_") === true) return { kind: "none" } as const;
+	// A store it names that isn't registered is a problem, though openspec 2 calls that `no_registered_stores`.
+	if (why === undefined || (why.code?.startsWith("no_") === true && why.code !== "no_registered_stores"))
+		return { kind: "none" } as const;
 	return { kind: "problem", message: why.message ?? "", fix: why.fix ?? "" } as const;
 }
 
