@@ -1,0 +1,16 @@
+{
+	"name": "jiri-roadmap",
+	"version": "0.1.0",
+	"type": "module",
+	"exports": {
+		"./contract": "./contract.ts"
+	},
+	"engines": {
+		"node": ">=26.15.1"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.11.0"
+	},
+	"private": true,
+	"license": "MIT"
+}

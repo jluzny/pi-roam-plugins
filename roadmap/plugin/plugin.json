@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "jiri.roadmap",
+	"version": "0.1.0",
+	"title": "Roadmap and OpenSpec",
+	"description": "Shows the project's roadmap (PLAN.md) and its OpenSpec changes, specs and archive, read-only, as in the herdr OpenSpec pane."
+}

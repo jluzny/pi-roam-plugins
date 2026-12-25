@@ -14,6 +14,8 @@ Plugins for [Pi Roam](https://pi.dev): alerts, a shared browser, side chats, sch
 | [`schedules`](schedules/plugin/README.md) | Agents started at a time or by a webhook |
 | [`secrets`](secrets/plugin/README.md) | A private card for keys and passwords agents ask for |
 | [`side-chat`](side-chat/plugin/README.md) | `/btw`: a side question that leaves the main agent alone |
+| [`maki-memory`](maki-memory/plugin/README.md) | maki's project memory notes, shared with maki |
+| [`roadmap`](roadmap/plugin/README.md) | A project's roadmap and OpenSpec changes, read-only |
 | [`usage`](usage/plugin/README.md) | Plan limits, and what Pi used |
 | [`voice`](voice/plugin/README.md) | Live voice calls with a session's agent, through your ChatGPT plan |
 
