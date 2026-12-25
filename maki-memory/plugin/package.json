@@ -10,7 +10,5 @@
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-roam": "^1.11.0"
-	},
-	"private": true,
-	"license": "MIT"
+	}
 }
