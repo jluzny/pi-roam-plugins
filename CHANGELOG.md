@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.0]
+
+- Version bump to match `pi-roam-power-pack` `0.2.0`.
+
 ## [0.1.1]
 
 - Compatible with Pi Roam `^1.10.0`.
