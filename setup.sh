@@ -15,8 +15,3 @@ work=$(mktemp -d)
 (cd "$work" && npm pack --silent "@esbuild/linux-x64@$version" >/dev/null && tar xzf ./*.tgz)
 mv "$work/package" node_modules/@esbuild/linux-x64
 rm -rf "$work"
-# Plugins with dependencies of their own.
-for lock in */plugin/package-lock.json; do
-	[ -e "$lock" ] || continue
-	(cd "$(dirname "$lock")" && npm ci --ignore-scripts --no-audit --no-fund)
-done

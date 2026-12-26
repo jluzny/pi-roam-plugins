@@ -17,14 +17,20 @@ folders, and any apply delivers every pending edit in all of them, so finish and
   (`HEAVY_TIMEOUT` seconds, 420 by default). Plain `tsc` and `biome` need no lock.
 
 ## Borrowed plugins
-`openspec/plugin/` is `openspec-view` from <https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins> at `908adc5`
-(MIT, keep its `LICENSE`), tests inside. Its plugin name stays `superdao.openspec`. Update this commit id when you take
-upstream changes.
+Git subtrees: ordinary folders here, linked to their upstream's history. Keep their `LICENSE` (compaction's is the root
+one).
+
+| Folder | Upstream repository and folder |
+| --- | --- |
+| `compaction/` | <https://github.com/jan-bures/pi-roam-plugins> `compaction/` |
+| `openspec/plugin/` | <https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins> `openspec-view/` (plugin name stays `superdao.openspec`) |
+
+- From upstream: `scripts/upstream.sh compaction|openspec`, on a clean tree; then resolve, check and test.
+- Never squash or rebase away the link and upstream merge commits: they are the next update's base.
 - Commit general fixes apart from our own (IBKR or owner-specific) changes, so they can go upstream.
-- To upstream: `git format-patch --relative=openspec/plugin`, then `git am --directory=openspec-view` in a GitHub fork
-  of T3's repo (`jluzny/t3-pi-roam-plugins`, made at the first pull request). Nothing is sent without the owner's yes.
-- From upstream: `git diff <old> <new> -- openspec-view | git apply -p2 --directory=openspec/plugin --3way`.
-- Its server tests need a real `openspec` on `PATH`: mise's shim has no version in temporary folders.
+- To upstream: `git format-patch --relative=<folder>`, then `git am --directory=<upstream folder>` in a GitHub fork of
+  the upstream repository (made at the first pull request). Nothing is sent without the owner's yes.
+- openspec's server tests need a real `openspec` on `PATH`: mise's shim has no version in temporary folders.
   `PATH=$(dirname "$(cd <project> && mise which openspec)"):$PATH`.
 
 ## Setup
@@ -35,7 +41,7 @@ upstream changes.
   each, `src/api`). `src/things` is not shipped: read `dist/src/things/*.d.ts` and `.js`.
 - Start with `docs/writing-plugins.md`, then the recipe you need in `docs/recipes.md` (find by heading), and
   `docs/ui-extension-points.md`. `docs/target-api.md` is huge: read by section only.
-- A small finished example with server, worker, page, unit, server and real-browser tests: `secrets/`.
+- A small finished example with server, worker, page, unit, server and real-browser tests: `switcher/`.
 
 ## Things that cost time before
 - The plugin folder may not hold a copy of pi-roam in `node_modules`, and no stray compiled `.js` beside `.ts` facets
