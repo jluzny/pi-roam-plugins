@@ -220,6 +220,7 @@ export default defineFacet((_host, self) => {
 			let targetId = activeHeld?.thing ?? createdId;
 			let alreadyInitialized = false;
 			if (targetId === undefined) {
+				// Coalesce concurrent first writes so only one session TaskList thing is created.
 				if (creating === undefined) {
 					alreadyInitialized = true;
 					creating = (async () => {

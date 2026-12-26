@@ -15,6 +15,7 @@ import {
 import { messages } from "./messages.ts";
 import { tasksPlugin } from "./plugin.ts";
 
+// Value name `"state"` stays distinct from kind name `"list"` to avoid duplicate Chord service registration.
 const ListValue = tasksPlugin.thingValue(TaskListKind, "state", {
 	version: 1,
 	schema: TaskListState,
@@ -73,15 +74,15 @@ export default defineFacet((host) => {
 				sync: async ({ items, explanation }, ctx) => {
 					const now = epochNow();
 					const normalized = normalizeInputs(items, now);
-					let summary: TaskSummary = summarizeTasks(normalized);
-					await list.update(() => {
-						summary = summarizeTasks(normalized);
-						return {
+					const summary = summarizeTasks(normalized);
+					await list.update(
+						() => ({
 							items: normalized,
 							...(explanation === undefined ? {} : { explanation }),
 							updatedAt: now,
-						};
-					}, ctx);
+						}),
+						ctx,
+					);
 					return summary;
 				},
 				addItem: async ({ id, content, priority, note }, ctx) => {
