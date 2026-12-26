@@ -3,7 +3,7 @@
 
 import { ButtonLink } from "@earendil-works/elanor-react";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { appView, homePath, TaskAltIcon, thingPage, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { appView, command, homePath, TaskAltIcon, thingPage, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { composerPart, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { OpenSpecAppView } from "./app.tsx";
@@ -11,16 +11,20 @@ import { FoldersKind, OpenSpecApp } from "./contract.ts";
 import { PlanningPane } from "./contract.web.ts";
 import { messages } from "./messages.ts";
 import { openspecPlugin } from "./plugin.ts";
-import { PlanningPaneView, WithComposer } from "./session.tsx";
+import { OpenOpenSpec, PlanningCommands, PlanningPaneView, WithComposer } from "./session.tsx";
 import { appRoute, paneRoute } from "./spot.ts";
 
+export { OpenOpenSpec } from "./session.tsx";
+
 export default defineFacet((_host, self) => {
+	command(self, OpenOpenSpec);
 	self.contribute(SessionParts, [
 		sidePart({
 			token: PlanningPane,
 			title: messages.message("title"),
 			icon: TaskAltIcon,
 			component: PlanningPaneView,
+			commands: PlanningCommands,
 			route: paneRoute,
 		}),
 	]);

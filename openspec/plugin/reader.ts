@@ -9,7 +9,7 @@
 
 import type { Context } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/server";
-import type { Archived, Artifact, ArtifactState, Change, Project, ProjectRead, Spec } from "./contract.ts";
+import type { Archived, Artifact, ArtifactState, Change, PlanFile, Project, ProjectRead, Spec } from "./contract.ts";
 import { matches, nameOf } from "./paths.ts";
 import { type ArchivedCopy, archivedName, type Copy, isFor, pickArchived, pickOpen } from "./pick.ts";
 import { each, git, openspec, run } from "./run.ts";
@@ -161,7 +161,7 @@ export async function readProject(
 			},
 			watch: {},
 		};
-	if (where.kind === "remote") return { read: await sparing(env, folder, root, context), watch: {} };
+	if (where.kind === "remote") return { read: await sparing(env, folder, root, options, context), watch: {} };
 	const { store } = where;
 	const repository = where.git ?? (await checkoutsOf(env, root, context));
 	known.where = { ...where, git: repository };
@@ -185,6 +185,7 @@ export async function readProject(
 	// Changes gone meanwhile.
 	for (const path of known.states.keys()) if (!known.tasks.has(path)) known.states.delete(path);
 	const main = checkouts.find((each) => each.worktree === "")?.root ?? root;
+	const plan = await planIn(env, main, options, context);
 	const read: Project = {
 		kind: "ready",
 		name: store === "" ? nameOf(main) : store,
@@ -200,16 +201,21 @@ export async function readProject(
 		archived: await each(pickArchived(gone), READS, (copy) => archivedChange(env, copy, known, context)),
 		specs,
 		live: true,
+		...(plan === undefined ? {} : { plan }),
 	};
 	// Each open change by itself, so nothing is left out by its name; the archive, which holds most of the files, by a
 	// watcher of its own: a change elsewhere has it look through none of them.
 	const watch: Watch = {
-		files: checkouts.flatMap(({ root: at }, index) => [
-			{ path: `${at}/openspec` },
-			{ path: `${at}/openspec/changes` },
-			{ path: `${at}/openspec/specs`, recursive: true },
-			...open[index]!.map(({ path }) => ({ path, recursive: true })),
-		]),
+		files: [
+			...checkouts.flatMap(({ root: at }, index) => [
+				{ path: `${at}/openspec` },
+				{ path: `${at}/openspec/changes` },
+				{ path: `${at}/openspec/specs`, recursive: true },
+				...open[index]!.map(({ path }) => ({ path, recursive: true })),
+			]),
+			// The plan's file itself: watched also while absent, so creating it shows.
+			...(options.allowed(planPath(main)) ? [{ path: planPath(main) }] : []),
+		],
 		archive: checkouts.map(({ root: at }) => ({ path: `${at}/openspec/changes/archive`, recursive: true })),
 		// A worktree added or removed, or on another branch.
 		git:
@@ -269,7 +275,13 @@ async function nearest(env: ExecutionEnv, folder: string, home: string, context:
 }
 
 /** The project of `root` on a network drive: one look at each change's folder, and its tasks. */
-async function sparing(env: ExecutionEnv, folder: string, root: string, context: Context) {
+async function sparing(
+	env: ExecutionEnv,
+	folder: string,
+	root: string,
+	options: Pick<ReadOptions, "allowed">,
+	context: Context,
+) {
 	const changes = `${root}/openspec/changes`;
 	// The files aren't looked at one by one: each read may have found any of them changed.
 	const read = String(Date.now());
@@ -308,6 +320,7 @@ async function sparing(env: ExecutionEnv, folder: string, root: string, context:
 		const { modified: _modified, ...looked } = await look(path);
 		return { id, name, date, path, ...looked };
 	});
+	const plan = await planIn(env, root, options, context);
 	return {
 		kind: "ready",
 		name: nameOf(root),
@@ -320,7 +333,33 @@ async function sparing(env: ExecutionEnv, folder: string, root: string, context:
 		archived,
 		specs: specs.sort().map((name) => ({ name, path: `${root}/openspec/specs/${name}/spec.md`, stamp: read })),
 		live: false,
+		...(plan === undefined ? {} : { plan }),
 	} satisfies Project;
+}
+
+/** The plan file of the main checkout `main`. */
+function planPath(main: string): string {
+	return `${main}/PLAN.md`;
+}
+
+/**
+ * The plan file of the main checkout `main`, when it is there and `options.allowed` lets the caller read it, its links
+ * followed: where it is, and when it last changed.
+ */
+async function planIn(
+	env: ExecutionEnv,
+	main: string,
+	options: Pick<ReadOptions, "allowed">,
+	context: Context,
+): Promise<PlanFile | undefined> {
+	const path = planPath(main);
+	if (!options.allowed(path)) return undefined;
+	// A link leading out of what the caller may read is no plan of theirs.
+	const real = await env.canonicalPath(path, context);
+	if (!real.ok || !options.allowed(real.value)) return undefined;
+	const info = await env.fileInfo(real.value, context);
+	if (!info.ok || info.value.kind !== "file") return undefined;
+	return { path, stamp: stampOf([[info.value.size, info.value.mtimeMs]]) };
 }
 
 /** The root `folder` leads to, as `openspec` finds it, or why there is none. */

@@ -24,7 +24,8 @@ export function requestFor(action: Action, change: Pick<Change, "name" | "root">
 	const at = from.store === "" ? "" : ` in the OpenSpec store "${from.store}"`;
 	const what = `the OpenSpec change "${name}"${at}${elsewhere}`;
 	// A project may have its own way (branches, review, merge) that `openspec` knows nothing of.
-	const rules = action === "implement" || action === "archive" ? " Where the project's AGENTS.md says how, do it that way." : "";
+	const rules =
+		action === "implement" || action === "archive" ? " Where the project's AGENTS.md says how, do it that way." : "";
 	switch (action) {
 		case "implement":
 			return `Implement ${what}. Start with \`openspec instructions apply --change "${name}" --json\` and follow what it says.${rules} `;

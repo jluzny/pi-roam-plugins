@@ -24,6 +24,16 @@ Your project's plan and its progress, right beside the chat. Read OpenSpec chang
 
 <p align="center"><sub>Recorded on a clean demo profile with fictional data and a scripted demo model. <a href="../docs/media/openspec-view.mp4">Watch the short clip</a>.</sub></p>
 
+## Added in this copy
+
+- **Plan**: when the main checkout has a `PLAN.md`, a list of its milestones, open work and dependencies, with links to
+  the changes and specs each task names. It expects `## Milestones` bullets (`- **P1 — Title.** purpose`), task blocks
+  (`**P1 tasks**`), a `## Status` table and an `## Open work` table; anything else shows as the raw file.
+- Links between files open in the pane, Back returns to where you were, files have a copy button, Ctrl+Alt+O opens the
+  pane.
+- Detached worktrees (deploys, pinned builds) are left out.
+- Implement and Archive requests ask the agent to follow the project's `AGENTS.md`.
+
 ## Highlights
 
 <table>

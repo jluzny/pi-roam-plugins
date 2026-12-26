@@ -1,7 +1,8 @@
 // `Planning` on the server: one folder's OpenSpec for a person who reaches the machine there. Use reaches all of it (by the
 // follower every such reader shares, `feed.ts`);
 // Read only what lies in the place's folders (a store elsewhere is said to be out of reach). Every path a call names is
-// checked the same way, and must lie in an `openspec` folder.
+// checked the same way, and must lie in an `openspec` folder; `text` also serves the project's own `PLAN.md`, links
+// followed.
 
 import {
 	allow,
@@ -12,6 +13,7 @@ import {
 	type FacetHost,
 	forbidden,
 	invalid,
+	isChordError,
 	type PiRoamPrincipal,
 } from "@earendil-works/pi-roam/v1";
 import { callerOfPrincipal, givesTo, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
@@ -47,6 +49,18 @@ export function servePlanning(host: FacetHost<PiRoamPrincipal>): void {
 			const feed = access === "use" ? self.get(Feed, { machine, kind, folder }) : undefined;
 			const place = access === "read" ? self.get(PlaceFoldersOf, { workspace, machine }) : undefined;
 			let current: Followed | undefined;
+			/** What this reader's own follow last read (Read only: Use's is `feed`'s). */
+			let latest: ProjectRead | undefined;
+			/** What the project reads now: `feed`'s value for Use, this reader's last read otherwise. */
+			const readNow = (): ProjectRead | undefined => {
+				if (feed === undefined) return latest;
+				try {
+					return feed.read.value;
+				} catch (error) {
+					if (isChordError(error, "not_ready")) return undefined;
+					throw error;
+				}
+			};
 			const reached = async (ctx: Context) => {
 				const at = await reachMachine(things, keep.value, workspace, machine, ctx);
 				if (at === undefined)
@@ -69,6 +83,12 @@ export function servePlanning(host: FacetHost<PiRoamPrincipal>): void {
 				if (!opened.path.includes("/openspec/")) throw forbidden(`openspec: ${path} is in no openspec folder`);
 				return opened;
 			};
+			/** Whether `path` itself is the plan file this project's last read found (an alias is another path). */
+			const isPlan = (path: string): boolean => {
+				const read = readNow();
+				const plan = read?.kind === "ready" ? read.plan : undefined;
+				return plan !== undefined && path === plan.path;
+			};
 			return {
 				read:
 					feed !== undefined
@@ -80,7 +100,16 @@ export function servePlanning(host: FacetHost<PiRoamPrincipal>): void {
 									async (root, tell) => {
 										const folders = await place!.folders.watch(root);
 										const following = await followProject(
-											{ reach: reached, folder, allowed: (path) => inFolders(folders.value, path), tell },
+											{
+												reach: reached,
+												folder,
+												allowed: (path) => inFolders(folders.value, path),
+												tell: (read) => {
+													// A failed read for a moment keeps the last good one the plan check is against.
+													if (read.kind !== "problem") latest = read;
+													tell(read);
+												},
+											},
 											root,
 										);
 										folders.start(() => following.refresh());
@@ -103,7 +132,9 @@ export function servePlanning(host: FacetHost<PiRoamPrincipal>): void {
 					return filesIn(at.env, at.path, ctx);
 				},
 				text: async ({ path }, ctx) => {
-					const at = await inOpenSpec(path, ctx);
+					const at = await open(path, ctx);
+					if (!at.path.includes("/openspec/") && !isPlan(path))
+						throw forbidden(`openspec: ${path} is in no openspec folder`);
 					const info = await at.env.fileInfo(at.path, ctx);
 					if (!info.ok) throw invalid("args", `openspec: ${path}: ${info.error.message}`);
 					if (info.value.kind !== "file" || info.value.size > TEXT_MAX) return OTHER;

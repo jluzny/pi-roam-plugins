@@ -11,6 +11,7 @@ import {
 	method,
 	obj,
 	oneOf,
+	opt,
 	Server,
 	SessionId,
 	type Static,
@@ -90,9 +91,18 @@ export const Spec = obj({ name: str(), path: Path, stamp: str() });
 export type Spec = Static<typeof Spec>;
 
 /**
+ * A project's plan file (`<main checkout>/PLAN.md`): where it is and a `stamp` that differs whenever the file changed
+ * (see `Change`).
+ */
+export const PlanFile = obj({ path: Path, stamp: str() });
+
+/** A project's plan file (see `PlanFile`). */
+export type PlanFile = Static<typeof PlanFile>;
+
+/**
  * A project's OpenSpec: its name, the root its folder leads to, the main checkout's root (`main`), the store it came
  * from (`""`: none), how many worktrees were read, its open changes (newest first), archived ones (newest first) and
- * main specs; `live`: it is read again whenever a file changes (else, on a network drive, only when asked); `commands`: the `/opsx-…` commands are installed in the asked folder.
+ * main specs; `live`: it is read again whenever a file changes (else, on a network drive, only when asked); `commands`: the `/opsx-…` commands are installed in the asked folder; `plan`: the main checkout's `PLAN.md`, when there is one and the reader may see it.
  */
 export const Project = obj({
 	kind: lit("ready"),
@@ -106,6 +116,7 @@ export const Project = obj({
 	archived: arr(Archived),
 	specs: arr(Spec),
 	live: bool(),
+	plan: opt(PlanFile),
 });
 
 /** A project's OpenSpec (see `Project`). */

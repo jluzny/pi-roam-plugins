@@ -1,0 +1,799 @@
+// PLAN.md and OpenSpec reading helpers: pure, with no I/O and no React, so the page and its tests agree on one shape.
+//
+// A milestone's progress counts the OpenSpec change folders PLAN.md names, explicit dependency edges come only from
+// phrases PLAN.md states, and links resolve to paths relative to the project root.
+
+const H2 = /^##\s+(.+?)\s*$/;
+const LINK = /\[([^\]\n]+)\]\(([^()\s]+)\)/g;
+const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9.-]*$/;
+const ARCHIVE_DATE = /^\d{4}-\d{2}-\d{2}-/;
+
+/** A markdown link in PLAN.md: its text and its href, as written. */
+export type Link = { text: string; href: string };
+
+/** One task bullet of a milestone's task block. `line` is its line in PLAN.md (1-based), or null when unknown. */
+export type PlanTask = { id: string; text: string; links: Link[]; line: number | null };
+
+/** One milestone of PLAN.md, with its tasks. */
+export type Milestone = { id: string; title: string; purpose: string; links: Link[]; tasks: PlanTask[] };
+
+/** The ids and the change folder one `;` segment of an Open work cell pairs. */
+export type FolderItem = { ids: string[]; name: string };
+
+/** One row of PLAN.md's Open work table. */
+export type OpenWorkRow = {
+	who: string;
+	text: string;
+	ids: string[];
+	links: Link[];
+	folders: FolderItem[];
+};
+
+/** PLAN.md as `parsePlan` reads it. */
+export type Plan = {
+	milestones: Milestone[];
+	states: Record<string, string>;
+	statusText: Record<string, string>;
+	openWork: OpenWorkRow[];
+	sections: string[];
+};
+
+/** Markdown links in one line or block, in order; the first href wins. */
+export function linksIn(text: string | null | undefined): Link[] {
+	const out: Link[] = [];
+	const seen = new Set<string>();
+	const source = String(text ?? "");
+	LINK.lastIndex = 0;
+	let match = LINK.exec(source);
+	while (match !== null) {
+		const linkText = match[1] ?? "";
+		const href = match[2] ?? "";
+		if (!seen.has(href)) {
+			seen.add(href);
+			out.push({ text: linkText, href });
+		}
+		match = LINK.exec(source);
+	}
+	return out;
+}
+
+/** The `## ` section names present in the document, in order. */
+function sectionNames(lines: readonly string[]): string[] {
+	const names: string[] = [];
+	for (const line of lines) {
+		const match = H2.exec(line);
+		if (match) names.push(match[1] ?? "");
+	}
+	return names;
+}
+
+/** The lines of one `## ` section, or null when the section is absent. */
+function sectionLines(lines: readonly string[], name: string): string[] | null {
+	let start = -1;
+	for (let i = 0; i < lines.length; i++) {
+		const match = H2.exec(lines[i] ?? "");
+		if (match && match[1] === name) {
+			start = i + 1;
+			break;
+		}
+	}
+	if (start < 0) return null;
+	const body: string[] = [];
+	for (let i = start; i < lines.length; i++) {
+		if (H2.test(lines[i] ?? "")) break;
+		body.push(lines[i] ?? "");
+	}
+	return body;
+}
+
+/**
+ * Pipe-table cells of the data rows in a block: the header row (the one just above the `|---|` rule) and the rule
+ * itself are left out, whatever the header's labels are.
+ */
+function tableRows(lines: readonly string[]): string[][] {
+	const rows: string[][] = [];
+	for (const line of lines) {
+		const trimmed = line.trim();
+		if (!trimmed.startsWith("|")) continue;
+		const cells = trimmed
+			.replace(/^\|/, "")
+			.replace(/\|$/, "")
+			.split("|")
+			.map((cell) => cell.trim());
+		if (cells.every((cell) => /^:?-{2,}:?$/.test(cell))) {
+			rows.pop();
+			continue;
+		}
+		rows.push(cells);
+	}
+	return rows;
+}
+
+/** The one state word the pills and bars compare: `Done`, `Open`, `Not started`, or the text without its period. */
+function normalizeState(value: string | null | undefined): string {
+	const text = String(value ?? "").trim();
+	if (/^not started\b/i.test(text)) return "Not started";
+	if (/^done\b/i.test(text)) return "Done";
+	if (/^open\b/i.test(text)) return "Open";
+	return text.replace(/\.$/, "");
+}
+
+/** One task id token (`P4-D1`, `P3-A14c`, `P4`, `OS-1`, `RS-12`, `T-4b`), the vocabulary `idsIn` and dependencies share. */
+const ID_TOKEN = String.raw`(?:P\d+-[A-Z]\d+[a-z]?|P\d+|(?:OS|RS|T)-\d+[a-z]?)`;
+
+/**
+ * Task IDs in an Open work row: `P4-D1`, `P3-A14c`, `T-1`, `OS-0`, a bare milestone `P4`, and ranges such as
+ * `P5-L1..L3` expanded to each slice.
+ */
+export function idsIn(text: string | null | undefined): string[] {
+	const out: string[] = [];
+	const seen = new Set<string>();
+	const add = (id: string): void => {
+		if (seen.has(id)) return;
+		seen.add(id);
+		out.push(id);
+	};
+	const source = String(text ?? "");
+	const range = /\b(P\d+)-([A-Z])(\d+)\.\.(?:[A-Z])?(\d+)\b/g;
+	let match = range.exec(source);
+	while (match !== null) {
+		const from = Number(match[3]);
+		const to = Number(match[4]);
+		for (let n = from; n <= to; n++) add(`${match[1]}-${match[2]}${n}`);
+		match = range.exec(source);
+	}
+	const token = new RegExp(String.raw`\b${ID_TOKEN}\b`, "g");
+	match = token.exec(source);
+	while (match !== null) {
+		add(match[0]);
+		match = token.exec(source);
+	}
+	return out;
+}
+
+/**
+ * The `ids [folder](openspec/changes/<folder>/)` items of an Open work cell. The ids and the folder they point at are
+ * paired inside one `;` segment, so a bare id in another row never becomes a folder: only a stated change link does. A
+ * segment without a change link is not a folder item.
+ */
+function itemFolders(text: string | null | undefined): FolderItem[] {
+	const out: FolderItem[] = [];
+	for (const part of String(text ?? "").split(";")) {
+		const link = linksIn(part).find((candidate) => classifyLink(candidate.href).kind === "change");
+		if (!link) continue;
+		const ids = idsIn(part);
+		if (!ids.length) continue;
+		const classified = classifyLink(link.href);
+		if (classified.kind === "change") out.push({ ids, name: classified.id });
+	}
+	return out;
+}
+
+/**
+ * A task line's text without the citation links that trail it: `… to the broker. [deploy](openspec/specs/deploy/spec.md)`
+ * becomes `… to the broker.` The link text is already the page's Cites chip; mid-sentence links stay in the prose. A
+ * line that is only a link has no summary.
+ */
+export function dropTrailingLinks(text: string | null | undefined): string {
+	return String(text ?? "")
+		.replace(/(?:\s*\[[^\]\n]+\]\([^()\s]+\))+\s*$/, "")
+		.trimEnd();
+}
+
+/** PLAN.md as the Plan pages read it: milestones with their tasks, Status, Open work, and the section names present. */
+export function parsePlan(text: string | null | undefined): Plan {
+	const lines = String(text ?? "").split(/\r?\n/);
+	const sections = sectionNames(lines);
+	const milestones: Milestone[] = [];
+	const byId = new Map<string, Milestone>();
+
+	const milestoneAt = lines.findIndex((line) => {
+		const match = H2.exec(line);
+		return Boolean(match && match[1] === "Milestones");
+	});
+	const milestoneBody = sectionLines(lines, "Milestones");
+	if (milestoneBody) {
+		for (const line of milestoneBody) {
+			const match = /^- \*\*([A-Z0-9]+) — (.+?)\.\*\*\s*(.*)$/.exec(line);
+			if (!match) continue;
+			const milestone: Milestone = {
+				id: match[1] ?? "",
+				title: (match[2] ?? "").trim(),
+				purpose: (match[3] ?? "").trim(),
+				links: linksIn(match[3]),
+				tasks: [],
+			};
+			milestones.push(milestone);
+			byId.set(milestone.id, milestone);
+		}
+
+		// Task blocks: `**P3 tasks**` and `**OSRS slices**` own the bullets below them until the next block heading; any
+		// milestone id works. An indented line continues the task above it.
+		let block: Milestone | null = null;
+		let current: PlanTask | null = null;
+		for (let at = 0; at < milestoneBody.length; at++) {
+			const line = milestoneBody[at] ?? "";
+			const heading = /^\s*\*\*([^\s*]+)\s+(?:tasks|slices)\*\*/.exec(line);
+			if (heading) {
+				block = byId.get(heading[1] ?? "") ?? null;
+				current = null;
+				continue;
+			}
+			if (!block) continue;
+			if (/^\s*$/.test(line)) {
+				current = null;
+				continue;
+			}
+			const bullet = /^- \*\*([^*\n]+)\*\*\s*(.*)$/.exec(line);
+			if (bullet && TASK_ID.test((bullet[1] ?? "").trim())) {
+				current = {
+					id: (bullet[1] ?? "").trim(),
+					text: (bullet[2] ?? "").trim(),
+					links: linksIn(bullet[2]),
+					line: milestoneAt >= 0 ? milestoneAt + at + 2 : null,
+				};
+				block.tasks.push(current);
+				continue;
+			}
+			if (current && /^\s+\S/.test(line)) {
+				const more = line.trim();
+				current.text = `${current.text} ${more}`.trim();
+				for (const link of linksIn(more)) {
+					if (!current.links.some((existing) => existing.href === link.href)) current.links.push(link);
+				}
+				continue;
+			}
+			current = null;
+		}
+	}
+
+	const states: Record<string, string> = {};
+	// The Status cell as PLAN.md writes it (`Done 2026-11-20: the setup ran …`), for the milestone page; `states` stays
+	// the one normalized state word the pills and bars compare.
+	const statusText: Record<string, string> = {};
+	const statusBody = sectionLines(lines, "Status");
+	if (statusBody) {
+		for (const cells of tableRows(statusBody)) {
+			const id = cells[0] ?? "";
+			if (!/^[A-Z][A-Z0-9]*$/.test(id)) continue;
+			states[id] = normalizeState(cells[1] ?? "");
+			statusText[id] = String(cells[1] ?? "").trim();
+		}
+	}
+
+	const openWork: OpenWorkRow[] = [];
+	const openBody = sectionLines(lines, "Open work");
+	if (openBody) {
+		for (const cells of tableRows(openBody)) {
+			if (cells.length < 2) continue;
+			const who = cells[0] ?? "";
+			if (!who) continue;
+			const text = cells.slice(1).join(" | ");
+			openWork.push({ who, text, ids: idsIn(text), links: linksIn(text), folders: itemFolders(text) });
+		}
+	}
+
+	return { milestones, states, statusText, openWork, sections };
+}
+
+/** The reverse relation from a capability to the tasks that link its spec. */
+export function citedBy(plan: Plan | null | undefined): Record<string, string[]> {
+	const out: Record<string, string[]> = {};
+	for (const milestone of plan?.milestones ?? []) {
+		for (const task of milestone.tasks ?? []) {
+			for (const link of task.links ?? []) {
+				const classified = classifyLink(link.href);
+				if (classified.kind !== "spec") continue;
+				const cited = out[classified.cap];
+				if (cited) cited.push(task.id);
+				else out[classified.cap] = [task.id];
+			}
+		}
+	}
+	for (const cap of Object.keys(out)) out[cap] = [...new Set(out[cap])];
+	return out;
+}
+
+// ---- Explicit dependencies and citations ------------------------------------
+// PLAN.md has no dependency field: the only edges the page may show are the phrases a task line (or the Open work table)
+// actually states. These helpers keep that extraction conservative and pure so a render never guesses.
+
+/** One explicit dependency or citation edge between two task ids. `line` is the task's line in PLAN.md, or null. */
+export type Edge = { from: string; to: string; evidence: string; line: number | null };
+
+/** The three kinds of explicit edges PLAN.md states between tasks. */
+export type Edges = { waits: Edge[]; replaces: Edge[]; shipsWith: Edge[] };
+
+const edgeKey = (from: string, to: string): string => `${from}>${to}`;
+
+/**
+ * The explicit waits-for / replaced-by / installs-with links in PLAN.md, limited to task ids that exist in the plan.
+ * `after P4-R2`, `needs P3-A19 installed`, `replaced by P4-E1` and `installs with P5-L1` are the whole vocabulary; a
+ * generic `after the merge`, `after GO` or `after decision 44` never matches. The Open work table adds its
+ * parenthetical form `P4-D2 (P4-D1 data)` and `P4-V2 (needs P3-A19 installed)`; a milestone id inside the parentheses
+ * is not a task and is ignored. Duplicates keep the first evidence.
+ */
+export function planEdges(plan: Plan | null | undefined): Edges {
+	const byId = new Map<string, PlanTask>();
+	for (const milestone of plan?.milestones ?? []) {
+		for (const task of milestone.tasks ?? []) byId.set(task.id, task);
+	}
+	const waits: Edge[] = [];
+	const replaces: Edge[] = [];
+	const shipsWith: Edge[] = [];
+	const seen = new Set<string>();
+	const seenReplace = new Set<string>();
+	const seenShip = new Set<string>();
+	const addWait = (from: string, to: string, evidence: string, line: number | null): void => {
+		if (!from || !to || from === to || !byId.has(from) || !byId.has(to)) return;
+		const key = edgeKey(from, to);
+		if (seen.has(key)) return;
+		seen.add(key);
+		waits.push({ from, to, evidence, line: line ?? null });
+	};
+	const addReplace = (from: string, to: string, evidence: string, line: number | null): void => {
+		const key = edgeKey(from, to);
+		if (!from || !to || seenReplace.has(key) || !byId.has(from) || !byId.has(to)) return;
+		seenReplace.add(key);
+		replaces.push({ from, to, evidence, line: line ?? null });
+	};
+	const addShip = (from: string, to: string, evidence: string, line: number | null): void => {
+		const key = edgeKey(from, to);
+		if (!from || !to || seenShip.has(key) || !byId.has(from) || !byId.has(to)) return;
+		seenShip.add(key);
+		shipsWith.push({ from, to, evidence, line: line ?? null });
+	};
+	const scan = (text: string, from: string, line: number | null): void => {
+		for (const match of text.matchAll(new RegExp(String.raw`\bafter\s+(${ID_TOKEN})\b`, "gi"))) {
+			addWait(from, match[1] ?? "", match[0], line);
+		}
+		for (const match of text.matchAll(new RegExp(String.raw`\bneeds?\s+(${ID_TOKEN})\b`, "gi"))) {
+			addWait(from, match[1] ?? "", match[0], line);
+		}
+		for (const match of text.matchAll(new RegExp(String.raw`\breplaced by\s+(${ID_TOKEN})\b`, "gi"))) {
+			addReplace(from, match[1] ?? "", match[0], line);
+		}
+		for (const match of text.matchAll(new RegExp(String.raw`\binstalls? with\s+(${ID_TOKEN})\b`, "gi"))) {
+			addShip(from, match[1] ?? "", match[0], line);
+		}
+	};
+	for (const task of byId.values()) scan(task.text, task.id, task.line);
+	for (const row of plan?.openWork ?? []) {
+		const text = String(row?.text ?? "");
+		if (!/\b(?:blocked|needs?|waits?)\b/i.test(text) && !/^blocked\b/i.test(row?.who ?? "")) continue;
+		const groups = /([A-Za-z0-9][A-Za-z0-9.-]*)\s*\(([^)]*)\)/g;
+		let group = groups.exec(text);
+		while (group !== null) {
+			const from = group[1] ?? "";
+			if (byId.has(from)) {
+				const inner = group[2] ?? "";
+				for (const to of idsIn(inner)) if (byId.has(to)) addWait(from, to, text, null);
+			}
+			group = groups.exec(text);
+		}
+	}
+	waits.sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
+	return { waits, replaces, shipsWith };
+}
+
+/** A change folder a resolver names for a plan id; `archived` mirrors `matchChangeIn`. */
+export type ResolvedChange = { readonly name: string; readonly archived?: boolean } | null;
+
+/** What a resolver says for a plan id, or null when no change folder matches it. */
+export type ResolveChange = (id: string) => ResolvedChange;
+
+/**
+ * The citations PLAN.md actually carries, both ways: explicit task links to a spec or change folder, and the change
+ * folder a task id names by prefix (its `ownedByTask`). A task's link to the folder it itself names is ownership, not
+ * a citation, so it is left out of `changes`. `ownersByChange` is the reverse of the id match; nothing is inferred
+ * beyond `matchChangeIn`'s prefix rule.
+ */
+export function planCitations<R extends { readonly name: string } = { readonly name: string }>(
+	plan: Plan | null | undefined,
+	resolveChange: (id: string) => R | null | undefined = () => null,
+): {
+	specs: Record<string, string[]>;
+	changes: Record<string, string[]>;
+	ownedByTask: Record<string, R>;
+	ownersByChange: Record<string, string[]>;
+} {
+	const specs: Record<string, string[]> = {};
+	const changes: Record<string, string[]> = {};
+	const ownedByTask: Record<string, R> = {};
+	const ownersByChange: Record<string, string[]> = {};
+	const add = (map: Record<string, string[]>, key: string, id: string): void => {
+		if (!key || !id) return;
+		let list = map[key];
+		if (!list) {
+			list = [];
+			map[key] = list;
+		}
+		if (!list.includes(id)) list.push(id);
+	};
+	for (const milestone of plan?.milestones ?? []) {
+		for (const task of milestone.tasks ?? []) {
+			for (const link of task.links ?? []) {
+				const classified = classifyLink(link.href);
+				if (classified.kind === "spec") add(specs, classified.cap, task.id);
+				else if (classified.kind === "change") add(changes, classified.id, task.id);
+			}
+			const hit = resolveChange(task.id);
+			if (hit?.name) {
+				ownedByTask[task.id] = hit;
+				add(ownersByChange, hit.name, task.id);
+			}
+		}
+	}
+	for (const name of Object.keys(changes)) {
+		changes[name] = changes[name]!.filter((id) => ownedByTask[id]?.name !== name);
+		if (!changes[name]!.length) delete changes[name];
+	}
+	return { specs, changes, ownedByTask, ownersByChange };
+}
+
+/**
+ * The badge for each task an Open work row names: the row's "Next step by" label. Task text never makes a badge, and
+ * PLAN.md carries no other status on task lines, so nothing is guessed.
+ */
+export function openWorkBadges(plan: Plan | null | undefined): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const row of plan?.openWork ?? []) {
+		for (const id of row.ids ?? []) {
+			if (!(id in out)) out[id] = row.who;
+		}
+	}
+	return out;
+}
+
+/** Checkbox counts of one change's `tasks.md`. */
+export type TaskCount = { readonly done: number; readonly total: number };
+
+/** The counts `planProgress` reads, keyed by change folder name (null or absent when a folder has no `tasks.md`). */
+export type Counts = Readonly<Record<string, TaskCount | null | undefined>>;
+
+/** A bar's numbers: how many boxes are ticked and how many there are, and the folders counted. */
+export type Progress = { done: number; total: number; pct: number | null; changes: string[] };
+
+/** How a milestone's bar was chosen: its Done state, its open-work folders, or every linked folder. */
+export type ProgressMode = "done" | "open-work" | "all";
+
+/** One milestone's progress: its bar, the mode that chose it, and its normalized Status state. */
+export type MilestoneProgress = Progress & { mode: ProgressMode; state: string | null };
+
+/** The plan's progress: the union of open work, and each milestone's own bar. */
+export type PlanProgress = {
+	overall: Progress & { mode: "open-work" };
+	milestones: Record<string, MilestoneProgress>;
+};
+
+// One set of change folders -> the checkbox counts they carry. A folder named twice counts once. used/total are 0
+// and pct is null when no named folder has a countable tasks.md.
+function aggregateProgress(names: Iterable<string>, counts: Counts | null | undefined): Progress {
+	let done = 0;
+	let total = 0;
+	for (const name of names) {
+		const c = counts?.[name];
+		if (!c || !(c.total > 0)) continue;
+		done += c.done;
+		total += c.total;
+	}
+	return {
+		done,
+		total,
+		pct: total > 0 ? Math.round((100 * done) / total) : null,
+		changes: [...names],
+	};
+}
+
+// The change folders that own a milestone's open work: the Open work row PLAN.md labels "Open-work folders" pairs each
+// item id with the folder it points at, and an item id belongs to the milestone its prefix names (`P4-D1` -> P4,
+// `P5-L1..L3` -> P5, `P4-R5` -> P4). The prefix is the milestone id itself, never a fixed list.
+function openWorkFolderNames(plan: Plan | null | undefined, milestoneId: string): string[] {
+	const names: string[] = [];
+	for (const row of plan?.openWork ?? []) {
+		if (!/^open-work folders$/i.test(String(row?.who ?? "").trim())) continue;
+		for (const item of row.folders ?? []) {
+			const mine = item.ids.some((id) => id === milestoneId || id.startsWith(`${milestoneId}-`));
+			if (mine && item.name && !names.includes(item.name)) names.push(item.name);
+		}
+	}
+	return names;
+}
+
+// Every change folder the plan links to a milestone: a milestone link and every task link to a change, plus a slice
+// id's matched folder (`resolveChange(id)` -> {name, archived} | null). This is the fallback for an open milestone
+// whose open work has no folder of its own.
+function linkedFolderNames(milestone: Milestone, resolveChange: ResolveChange): Set<string> {
+	const names = new Set<string>();
+	for (const link of milestone.links ?? []) {
+		const classified = classifyLink(link.href);
+		if (classified.kind === "change") names.add(classified.id);
+	}
+	for (const task of milestone.tasks ?? []) {
+		for (const link of task.links ?? []) {
+			const classified = classifyLink(link.href);
+			if (classified.kind === "change") names.add(classified.id);
+		}
+		const hit = resolveChange(task.id);
+		if (hit?.name) names.add(hit.name);
+	}
+	return names;
+}
+
+/**
+ * Plan progress from the checkbox counts of the change folders the plan names. Three rules, all derived from
+ * PLAN.md:
+ *
+ * - a milestone whose Status state is Done has a full bar whatever its folders hold (`mode: "done"`, pct 100, no
+ *   x/y): archived folders keep unticked boxes, and the state chip is the authority;
+ * - otherwise the bar counts only the milestone's open-work folders (`mode: "open-work"`): the "Open-work folders" row
+ *   maps each open slice to the folder that holds its work, so a finished history does not hide the open work;
+ * - an open milestone with no open-work folder falls back to every linked folder (`mode: "all"`).
+ *
+ * The overall bar is the union of the non-Done milestones' open-work folders — open work only, never finished
+ * history. A Done milestone contributes nothing, and so does a milestone whose bar is the all-linked-folders fallback:
+ * it has no open-work folder of its own, so only its page shows that bar. Per milestone a folder named twice counts
+ * once, and overall a folder named by several milestones counts once too. Pure: the caller supplies `counts`, keyed by
+ * folder name, and the resolver.
+ */
+export function planProgress(
+	plan: Plan | null | undefined,
+	counts: Counts | null | undefined,
+	resolveChange: ResolveChange = () => null,
+): PlanProgress {
+	const milestones: Record<string, MilestoneProgress> = {};
+	const overallNames = new Set<string>();
+	for (const milestone of plan?.milestones ?? []) {
+		const state: string | null = plan?.states?.[milestone.id] ?? null;
+		if (/^done\b/i.test(String(state ?? ""))) {
+			milestones[milestone.id] = {
+				done: 0,
+				total: 0,
+				pct: 100,
+				changes: [],
+				mode: "done",
+				state,
+			};
+			continue;
+		}
+		const open = openWorkFolderNames(plan, milestone.id);
+		const names = open.length ? new Set(open) : linkedFolderNames(milestone, resolveChange);
+		milestones[milestone.id] = {
+			...aggregateProgress(names, counts),
+			mode: open.length ? "open-work" : "all",
+			state,
+		};
+		if (open.length) for (const name of names) overallNames.add(name);
+	}
+	return {
+		overall: { ...aggregateProgress(overallNames, counts), mode: "open-work" },
+		milestones,
+	};
+}
+
+// Only `openspec/` and `PLAN.md` are project-root spellings in any document (links written in the root PLAN.md also
+// resolve from the root, since its own folder is the root). Every other path is relative to the document holding it.
+const ROOT_PREFIX = /^openspec\//i;
+const ROOT_FILE = /^PLAN\.md$/i;
+
+/** Decodes `%XX` escapes in a local href; a malformed escape keeps the text as written. */
+function decodeHref(text: string): string {
+	try {
+		return decodeURIComponent(text);
+	} catch {
+		return text;
+	}
+}
+
+/**
+ * Resolve one href to a project-root-relative path. `fromPath` is the document (also project-root-relative) the link
+ * was rendered from; dot segments are removed here once, so every caller (pane links, chips, breadcrumbs) sees the
+ * same identity.
+ */
+export function resolveLinkPath(href: string | null | undefined, fromPath: string | null = null): string {
+	const raw = decodeHref(String(href ?? "").trim());
+	if (!raw) return "";
+	const rootRelative = raw.startsWith("/") || ROOT_PREFIX.test(raw) || ROOT_FILE.test(raw);
+	const path = raw.replace(/^\/+/, "");
+	const relative = !rootRelative && (raw.startsWith("./") || raw.startsWith("../") || Boolean(fromPath));
+	const base = relative && fromPath ? String(fromPath).split("/").slice(0, -1) : [];
+	const out: string[] = [];
+	for (const part of [...base, ...path.split("/")]) {
+		if (!part || part === ".") continue;
+		if (part === "..") {
+			out.pop();
+			continue;
+		}
+		out.push(part);
+	}
+	return out.join("/");
+}
+
+// A file inside a change folder names the change page's tab when it is one of the artifacts the page renders; anything
+// else stays a document.
+function changeTabFor(artifact: string | undefined): string | null {
+	if (!artifact) return null;
+	const low = String(artifact).toLowerCase();
+	if (/^(proposal|design|tasks)\.md$/.test(low)) return low.slice(0, -3);
+	if (/^specs\/.+\/spec\.md$/.test(low)) return "specs";
+	return null;
+}
+
+/** What a link points at, as the page routes it. Paths are project-root-relative. */
+export type ClassifiedLink =
+	| { kind: "url" }
+	| { kind: "other" }
+	| { kind: "anchor"; name: string }
+	| { kind: "spec"; cap: string }
+	| { kind: "change"; id: string; archived: boolean; tab?: string }
+	| { kind: "raw"; anchor: string | null }
+	| { kind: "doc"; path: string; anchor: string | null };
+
+/** Classify `href`, a link rendered from the document at `fromPath` (both project-root-relative). */
+export function classifyLink(href: string | null | undefined, fromPath: string | null = null): ClassifiedLink {
+	const raw = String(href ?? "").trim();
+	if (/^https?:\/\//i.test(raw)) return { kind: "url" };
+	if (/^[a-z][a-z0-9+.-]*:/i.test(raw)) return { kind: "other" };
+	if (raw.startsWith("#")) return { kind: "anchor", name: decodeHref(raw.slice(1)) };
+
+	let path = raw;
+	let anchor: string | null = null;
+	const hash = path.indexOf("#");
+	if (hash >= 0) {
+		anchor = decodeHref(path.slice(hash + 1)) || null;
+		path = path.slice(0, hash);
+	}
+	const clean = resolveLinkPath(path, fromPath).replace(/\/+$/, "");
+	if (!clean) return anchor ? { kind: "anchor", name: anchor } : { kind: "other" };
+
+	let match = /^openspec\/specs\/(.+)\/spec\.md$/i.exec(clean);
+	if (match) return { kind: "spec", cap: match[1] ?? "" };
+	match = /^openspec\/specs\/(.+)$/i.exec(clean);
+	if (match && !/\.[a-z0-9]+$/i.test(match[1] ?? "")) return { kind: "spec", cap: match[1] ?? "" };
+	match = /^openspec\/changes\/archive\/([^/]+)(?:\/(.+))?$/.exec(clean);
+	if (match) {
+		const tab = changeTabFor(match[2]);
+		if (!match[2] || tab) {
+			return { kind: "change", id: match[1] ?? "", archived: true, ...(tab ? { tab } : {}) };
+		}
+	}
+	match = /^openspec\/changes\/([^/]+)(?:\/(.+))?$/.exec(clean);
+	if (match) {
+		const tab = changeTabFor(match[2]);
+		if (!match[2] || tab) {
+			return { kind: "change", id: match[1] ?? "", archived: false, ...(tab ? { tab } : {}) };
+		}
+	}
+	if (clean.toLowerCase() === "plan.md") return { kind: "raw", anchor };
+	return { kind: "doc", path: clean, anchor };
+}
+
+/** An archive folder's display name: the date prefix is bookkeeping, the rest is the change's id. */
+export function archiveBase(name: string | null | undefined): string {
+	return String(name ?? "").replace(ARCHIVE_DATE, "");
+}
+
+/** One folder list entry prepared for lookups: its folder name, its display base and its lower-case key. */
+export type ChangeIndexEntry = { name: string; base: string; key: string };
+
+/** Active and archived change folder names prepared once for many `matchChangeIn` lookups. */
+export type ChangeIndex = { active: ChangeIndexEntry[]; archived: ChangeIndexEntry[] };
+
+/**
+ * A folder list prepared once for many lookups: each name's display base (archive date stripped) and lower-case key
+ * are computed once, so a render that resolves every PLAN.md task never runs the archiveBase regex inside a per-id
+ * scan of the archive folder list. Build one per refresh, not per lookup.
+ */
+export function changeIndex(
+	active: readonly string[] | null = [],
+	archived: readonly string[] | null = [],
+): ChangeIndex {
+	const entry = (name: string): ChangeIndexEntry => {
+		const base = archiveBase(name);
+		return { name, base, key: base.toLowerCase() };
+	};
+	return { active: (active ?? []).map(entry), archived: (archived ?? []).map(entry) };
+}
+
+/** The change folder an id matched: its folder name and whether it is archived. */
+export type ChangeMatch = { name: string; archived: boolean };
+
+/**
+ * The change folder a plan id names, against a prebuilt changeIndex: `P4-D1` matches `p4-d1-databento` (a slice id is
+ * a folder-name prefix), an archived `OS-0` matches through its stripped name, a bare milestone id only matches an
+ * exact folder, active wins an equal match, and the shortest folder wins a prefix tie. O(folders) string scans with
+ * no regex; memoize per id at the call site.
+ */
+export function matchChangeIn(
+	id: string | null | undefined,
+	index: ChangeIndex | null | undefined,
+): ChangeMatch | null {
+	const want = String(id ?? "")
+		.trim()
+		.toLowerCase();
+	if (!want) return null;
+	const prefixed = want.includes("-");
+	const find = (entries: readonly ChangeIndexEntry[], archived: boolean): ChangeMatch | null => {
+		const exact = entries.find((entry) => entry.key === want);
+		if (exact) return { name: exact.name, archived };
+		if (!prefixed) return null;
+		let best: ChangeIndexEntry | null = null;
+		for (const entry of entries) {
+			if (!entry.key.startsWith(`${want}-`)) continue;
+			if (
+				!best ||
+				entry.base.length < best.base.length ||
+				(entry.base.length === best.base.length && String(entry.name).localeCompare(String(best.name)) < 0)
+			) {
+				best = entry;
+			}
+		}
+		return best ? { name: best.name, archived } : null;
+	};
+	return find(index?.active ?? [], false) ?? find(index?.archived ?? [], true);
+}
+
+/** One requirement a main spec states. */
+export type SpecRequirement = { title: string; body: string };
+
+/** A main spec's purpose, what it owns, and its requirements, as `parseSpec` reads it. */
+export type ParsedSpec = { purpose: string; owns: string; requirements: SpecRequirement[] };
+
+/** The end of the paragraph starting at `at`: a blank line or the next heading ends it. */
+function paragraphEnd(lines: readonly string[], at: number): number {
+	let end = at + 1;
+	while (end < lines.length) {
+		const line = lines[end] ?? "";
+		if (/^\s*$/.test(line) || /^#{1,6}\s/.test(line)) break;
+		end++;
+	}
+	return end;
+}
+
+/** The `Owns:` paragraph starting at `at`, without its label. */
+function ownsIn(lines: readonly string[], at: number): string {
+	return lines
+		.slice(at, paragraphEnd(lines, at))
+		.join("\n")
+		.replace(/^Owns:\s*/, "")
+		.trim();
+}
+
+/** A capability's `spec.md`: its Purpose text, its `Owns:` line and each `### Requirement:` block. */
+export function parseSpec(md: string | null | undefined): ParsedSpec {
+	const lines = String(md ?? "").split(/\r?\n/);
+	let purposeLines: string[] = [];
+	const purposeAt = lines.findIndex((line) => /^##\s+Purpose\s*$/i.test(line));
+	if (purposeAt >= 0) {
+		for (let i = purposeAt + 1; i < lines.length; i++) {
+			if (H2.test(lines[i] ?? "")) break;
+			purposeLines.push(lines[i] ?? "");
+		}
+	}
+
+	let owns = "";
+	const ownsAt = purposeLines.findIndex((line) => /^Owns:\s*/.test(line));
+	if (ownsAt >= 0) {
+		const end = paragraphEnd(purposeLines, ownsAt);
+		owns = ownsIn(purposeLines, ownsAt);
+		purposeLines = [...purposeLines.slice(0, ownsAt), ...purposeLines.slice(end)];
+	}
+	if (!owns) {
+		const at = lines.findIndex((line) => /^Owns:\s*/.test(line));
+		if (at >= 0) owns = ownsIn(lines, at);
+	}
+	const purpose = purposeLines.join("\n").trim();
+
+	const requirements: SpecRequirement[] = [];
+	for (let i = 0; i < lines.length; i++) {
+		const heading = /^###\s+Requirement:\s*(.+?)\s*$/.exec(lines[i] ?? "");
+		if (!heading) continue;
+		const body: string[] = [];
+		let j = i + 1;
+		for (; j < lines.length && !/^#{2,3}\s+/.test(lines[j] ?? ""); j++) body.push(lines[j] ?? "");
+		requirements.push({ title: heading[1] ?? "", body: body.join("\n").trim() });
+		i = j - 1;
+	}
+
+	return { purpose, owns, requirements };
+}

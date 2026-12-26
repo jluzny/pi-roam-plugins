@@ -1,0 +1,948 @@
+// PLAN.md and OpenSpec reading rules, pure and without I/O: milestones and tasks, Status and Open work tables,
+// explicit edges and citations, progress modes, link classification and spec parsing.
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+	archiveBase,
+	changeIndex,
+	citedBy,
+	classifyLink,
+	dropTrailingLinks,
+	idsIn,
+	linksIn,
+	matchChangeIn,
+	openWorkBadges,
+	type Plan,
+	parsePlan,
+	parseSpec,
+	planCitations,
+	planEdges,
+	planProgress,
+	resolveLinkPath,
+} from "../plan.ts";
+
+/** The 1-based line of `needle` in `text`, an independent check of parsePlan's line numbers. */
+function lineOf(text: string, needle: string): number {
+	const at = text.split(/\r?\n/).findIndex((line) => line.includes(needle));
+	assert.ok(at >= 0, `fixture has no line with ${needle}`);
+	return at + 1;
+}
+
+const PLAN = `# PLAN — sample roadmap
+
+## Milestones
+- **P3 — Cockpit and reconcile.** Positions and orders ([ops](openspec/specs/ops/spec.md)).
+- **P4 — Paper soak.** Two weeks of daily paper use ([soak](openspec/specs/soak/spec.md)).
+- **OSRS — Layout reset.** Target layout ([layout](openspec/specs/layout/spec.md)).
+
+**P3 tasks** — links point at the owning spec.
+- **P3-A1** Broker readiness. [deploy](openspec/specs/deploy/spec.md)
+- **P3-A2** Continuation starts here
+  and ends on the next line. [paper-node](openspec/specs/paper-node/spec.md)
+  Again [paper-node](openspec/specs/paper-node/spec.md) and [ops](openspec/specs/ops/spec.md)
+- **P3-A3** Has a mid-sentence [ops](openspec/specs/ops/spec.md) link.
+
+Notes between blocks end the task above.
+
+  an indented line under prose starts nothing
+
+**P4 tasks**
+- **P4-D1** Data ingest. [p4-d1-data](openspec/changes/p4-d1-data/)
+- **P4-D2** Remove old ingest, after P4-D1.
+- **P4-BAD ID** not a task id.
+
+**OSRS slices**
+- **OS-0** Tooling and rules. [os-0](openspec/changes/archive/2026-11-28-os-0/)
+
+## Status
+
+| Milestone | State |
+|---|---|
+| P0 | Done 2026-11-20: the setup ran. |
+| P3 | Done. |
+| P4 | Open; soak started 2026-11-27. |
+| P6 | Not started; no live run. |
+| P7 | Waiting on vendor. |
+| P-8 | ignored |
+
+## Open work
+
+| Next step by | Items |
+|---|---|
+| Open-work folders | P4-D1 [p4-d1-data](openspec/changes/p4-d1-data/); P5-L1..L3 [p5-l-live](openspec/changes/p5-l-live/); P4-R2 [unlinked](docs/plan-notes.md) |
+| Owner, step | P3-A1 snapshot push; P3-A2 and P3-A3 demos |
+| Time or evidence | P4-V2 (needs P3-A1 installed); P4-K2 host checks |
+`;
+
+describe("parsePlan", () => {
+	const plan = parsePlan(PLAN);
+
+	it("reads milestones, their links and purpose", () => {
+		assert.deepEqual(plan.sections, ["Milestones", "Status", "Open work"]);
+		assert.deepEqual(
+			plan.milestones.map((m) => m.id),
+			["P3", "P4", "OSRS"],
+		);
+		assert.equal(plan.milestones[0]!.title, "Cockpit and reconcile");
+		assert.equal(plan.milestones[0]!.purpose, "Positions and orders ([ops](openspec/specs/ops/spec.md)).");
+		assert.deepEqual(plan.milestones[0]!.links, [{ text: "ops", href: "openspec/specs/ops/spec.md" }]);
+		assert.equal(plan.milestones[2]!.title, "Layout reset");
+	});
+
+	it("reads task blocks, continuation lines and 1-based line numbers", () => {
+		const p3 = plan.milestones[0]!;
+		assert.deepEqual(
+			p3.tasks.map((t) => t.id),
+			["P3-A1", "P3-A2", "P3-A3"],
+		);
+		assert.equal(p3.tasks[0]!.text, "Broker readiness. [deploy](openspec/specs/deploy/spec.md)");
+		assert.deepEqual(p3.tasks[0]!.links, [{ text: "deploy", href: "openspec/specs/deploy/spec.md" }]);
+		assert.equal(p3.tasks[0]!.line, lineOf(PLAN, "- **P3-A1**"));
+		assert.equal(p3.tasks[0]!.line, 9);
+
+		// Continuation lines extend the text; a repeated link is kept once, a new one appended.
+		assert.equal(
+			p3.tasks[1]!.text,
+			"Continuation starts here and ends on the next line. [paper-node](openspec/specs/paper-node/spec.md) " +
+				"Again [paper-node](openspec/specs/paper-node/spec.md) and [ops](openspec/specs/ops/spec.md)",
+		);
+		assert.deepEqual(p3.tasks[1]!.links, [
+			{ text: "paper-node", href: "openspec/specs/paper-node/spec.md" },
+			{ text: "ops", href: "openspec/specs/ops/spec.md" },
+		]);
+		assert.equal(p3.tasks[1]!.line, lineOf(PLAN, "- **P3-A2**"));
+
+		// A mid-sentence link stays in the text, not in the parsed link list of the citation.
+		assert.equal(p3.tasks[2]!.text, "Has a mid-sentence [ops](openspec/specs/ops/spec.md) link.");
+		assert.deepEqual(p3.tasks[2]!.links, [{ text: "ops", href: "openspec/specs/ops/spec.md" }]);
+
+		// A bullet whose bold text is not a task id is no task; a milestone id without a block owns nothing.
+		const p4 = plan.milestones[1]!;
+		assert.deepEqual(
+			p4.tasks.map((t) => t.id),
+			["P4-D1", "P4-D2"],
+		);
+		assert.equal(p4.tasks[1]!.line, lineOf(PLAN, "- **P4-D2**"));
+
+		const osrs = plan.milestones[2]!;
+		assert.deepEqual(
+			osrs.tasks.map((t) => t.id),
+			["OS-0"],
+		);
+		assert.equal(osrs.tasks[0]!.line, lineOf(PLAN, "- **OS-0**"));
+	});
+
+	it("reads the Status table into a normalized state and the raw status text", () => {
+		assert.deepEqual(plan.states, {
+			P0: "Done",
+			P3: "Done",
+			P4: "Open",
+			P6: "Not started",
+			P7: "Waiting on vendor",
+		});
+		assert.deepEqual(plan.statusText, {
+			P0: "Done 2026-11-20: the setup ran.",
+			P3: "Done.",
+			P4: "Open; soak started 2026-11-27.",
+			P6: "Not started; no live run.",
+			P7: "Waiting on vendor.",
+		});
+	});
+
+	it("reads Open work rows with ids, ranges and folder pairings", () => {
+		assert.equal(plan.openWork.length, 3);
+		const [folders, owner, evidence] = plan.openWork;
+		assert.equal(folders!.who, "Open-work folders");
+		// A range expands before the tokens are scanned; ids keep their first-seen order.
+		assert.deepEqual(folders!.ids, ["P5-L1", "P5-L2", "P5-L3", "P4-D1", "P4-R2"]);
+		assert.deepEqual(
+			folders!.links.map((l) => l.href),
+			["openspec/changes/p4-d1-data/", "openspec/changes/p5-l-live/", "docs/plan-notes.md"],
+		);
+		// Only a segment with both ids and a change link is a folder item.
+		assert.deepEqual(folders!.folders, [
+			{ ids: ["P4-D1"], name: "p4-d1-data" },
+			{ ids: ["P5-L1", "P5-L2", "P5-L3"], name: "p5-l-live" },
+		]);
+
+		assert.equal(owner!.who, "Owner, step");
+		assert.equal(owner!.text, "P3-A1 snapshot push; P3-A2 and P3-A3 demos");
+		assert.deepEqual(owner!.ids, ["P3-A1", "P3-A2", "P3-A3"]);
+		assert.deepEqual(owner!.links, []);
+		assert.deepEqual(owner!.folders, []);
+
+		assert.equal(evidence!.who, "Time or evidence");
+		assert.deepEqual(evidence!.ids, ["P4-V2", "P3-A1", "P4-K2"]);
+	});
+
+	it("reports a missing section instead of an empty list", () => {
+		const onlyPlan = parsePlan("# PLAN\n\n## Milestones\n- **P0 — Clear the ground.** Retire pins.\n");
+		assert.deepEqual(onlyPlan.sections, ["Milestones"]);
+		assert.deepEqual(onlyPlan.states, {});
+		assert.deepEqual(onlyPlan.statusText, {});
+		assert.deepEqual(onlyPlan.openWork, []);
+
+		const onlyStatus = parsePlan("## Status\n\n| P0 | Done. |\n");
+		assert.deepEqual(onlyStatus.milestones, []);
+		assert.deepEqual(onlyStatus.sections, ["Status"]);
+		assert.deepEqual(onlyStatus.states, { P0: "Done" });
+
+		assert.deepEqual(parsePlan(""), { milestones: [], states: {}, statusText: {}, openWork: [], sections: [] });
+	});
+
+	it("reads task blocks for any milestone id", () => {
+		const parsed = parsePlan(`## Milestones
+- **M1 — Mixed work.**
+- **OS — Other work.**
+
+**M1 slices**
+- **M1-A1** First.
+
+**OS tasks**
+- **OS-1** Second.
+`);
+		assert.deepEqual(
+			parsed.milestones.map((milestone) => [milestone.id, milestone.tasks.map((task) => task.id)]),
+			[
+				["M1", ["M1-A1"]],
+				["OS", ["OS-1"]],
+			],
+		);
+	});
+
+	it("skips an Open work header row whatever its labels", () => {
+		const parsed = parsePlan(`## Open work
+
+| Owner | Items |
+|---|---|
+| Ada | P4-D1 data |
+
+| Next step by | Items |
+|---|---|
+| Bo | P4-D2 data |
+`);
+		assert.deepEqual(
+			parsed.openWork.map((row) => [row.who, row.text]),
+			[
+				["Ada", "P4-D1 data"],
+				["Bo", "P4-D2 data"],
+			],
+		);
+	});
+
+	it("reads CRLF line endings the same as LF", () => {
+		const crlf = parsePlan(PLAN.replaceAll("\n", "\r\n"));
+		assert.deepEqual(crlf, plan);
+	});
+
+	it("keeps no continuation when a blank line or prose breaks the task", () => {
+		const text = `## Milestones
+- **P3 — One.**
+
+**P3 tasks**
+- **P3-A1** First line.
+
+  indented after a blank line
+
+- **P3-A2** Second line
+  folded once
+  folded twice
+`;
+		const parsed = parsePlan(text);
+		const tasks = parsed.milestones[0]!.tasks;
+		assert.deepEqual(
+			tasks.map((t) => [t.id, t.text]),
+			[
+				["P3-A1", "First line."],
+				["P3-A2", "Second line folded once folded twice"],
+			],
+		);
+		assert.equal(tasks[1]!.line, lineOf(text, "- **P3-A2**"));
+	});
+});
+
+describe("linksIn, idsIn and dropTrailingLinks", () => {
+	it("lists links in order, first href wins", () => {
+		assert.deepEqual(linksIn("See [one](docs/one.md) and [two](docs/two.md)."), [
+			{ text: "one", href: "docs/one.md" },
+			{ text: "two", href: "docs/two.md" },
+		]);
+		assert.deepEqual(linksIn("[a](x) [b](x) [c](y)"), [
+			{ text: "a", href: "x" },
+			{ text: "c", href: "y" },
+		]);
+		assert.deepEqual(linksIn("[anchor](docs/a.md#part)"), [{ text: "anchor", href: "docs/a.md#part" }]);
+		// An href with spaces or parentheses is not a markdown link this reader follows.
+		assert.deepEqual(linksIn("[a](path with space.md) [](x)"), []);
+		assert.deepEqual(linksIn(""), []);
+	});
+
+	it("reads task ids, bare milestones and ranges", () => {
+		assert.deepEqual(idsIn("P5-L1..L3"), ["P5-L1", "P5-L2", "P5-L3"]);
+		assert.deepEqual(idsIn("P4-D1, P4-D1; OS-0 RS-12 T-4b P3-A14c P4"), [
+			"P4-D1",
+			"OS-0",
+			"RS-12",
+			"T-4b",
+			"P3-A14c",
+			"P4",
+		]);
+		assert.deepEqual(idsIn("P5-L3..L1"), ["P5-L3"]);
+		assert.deepEqual(idsIn("p4-d1 and p5 are not ids"), []);
+		assert.deepEqual(idsIn(""), []);
+	});
+
+	it("drops only links trailing a line", () => {
+		assert.equal(
+			dropTrailingLinks("Ready: verify the setting. [deploy](openspec/specs/deploy/spec.md)"),
+			"Ready: verify the setting.",
+		);
+		assert.equal(dropTrailingLinks("Do it. [a](openspec/changes/a/) [b](openspec/changes/b/)"), "Do it.");
+		assert.equal(dropTrailingLinks("Text.[a](b)"), "Text.");
+		assert.equal(
+			dropTrailingLinks("Uses [ops](openspec/specs/ops/spec.md) for state."),
+			"Uses [ops](openspec/specs/ops/spec.md) for state.",
+		);
+		assert.equal(dropTrailingLinks("[only](openspec/changes/only/)"), "");
+		assert.equal(dropTrailingLinks("Ends with a period after. [a](b)."), "Ends with a period after. [a](b).");
+	});
+});
+
+describe("citedBy and openWorkBadges", () => {
+	const plan = parsePlan(`## Milestones
+- **P4 — Paper.** ([soak](openspec/specs/soak/spec.md)).
+
+**P4 tasks**
+- **P4-D1** Data. [engine](openspec/specs/engine/spec.md) [engine](openspec/specs/engine/spec.md)
+- **P4-D2** Docs. [safety](openspec/specs/safety/spec.md) [chg](openspec/changes/some-change/)
+- **P4-R2** More engine work. [engine](openspec/specs/engine/spec.md) [engine](openspec/specs/engine/)
+- **P4-D9** Not in Open work, see P4-D1.
+
+## Open work
+
+| Next step by | Items |
+|---|---|
+| Owner, step | P4-D1 snapshot push |
+| Someone else | P4-D1 again; OS-0 tooling |
+`);
+
+	it("maps each capability to the task ids that link its spec", () => {
+		assert.deepEqual(citedBy(plan), { engine: ["P4-D1", "P4-R2"], safety: ["P4-D2"] });
+		assert.deepEqual(citedBy(parsePlan("")), {});
+	});
+
+	it("takes badges only from Open work rows, first label wins", () => {
+		assert.deepEqual(openWorkBadges(plan), { "P4-D1": "Owner, step", "OS-0": "Someone else" });
+		assert.equal(openWorkBadges(plan)["P4-D9"], undefined);
+		assert.deepEqual(openWorkBadges(parsePlan("")), {});
+	});
+});
+
+describe("planEdges", () => {
+	const EDGES_PLAN = `## Milestones
+- **P3 — Broker.**
+- **P4 — Data.**
+- **P5 — Live.**
+
+**P3 tasks**
+- **P3-A19** Wire reader.
+
+**P4 tasks**
+- **P4-R2** Release candidate.
+- **P4-R3** Base build, after P4-R2.
+- **P4-R4** Native build, after P4-R3.
+- **P4-D1** Old data feed.
+- **P4-D2** Remove old feed, after P4-D1.
+- **P4-A5** Old review, replaced by P4-E1.
+- **P4-E1** New feed.
+- **P4-W4** Deploy window, after the merge and after GO.
+- **P4-V2** Follow-up, needs P3-A19 installed and after decision 44.
+- **P4-X1** Self reference, after P4-X1 and after P9-Z9.
+- **P4-Y1** Repeat after P4-D1, after P4-D1.
+
+**P5 tasks**
+- **P5-L1** Live feed, after P4-W4.
+- **P5-L2** Ports, installs with P5-L1.
+- **P5-L3** More ports, install with P5-L1 and installs with P5-L2.
+- **P5-V2** Verify, after P4-R2.
+
+## Open work
+
+| Next step by | Items |
+|---|---|
+| Time or evidence | P4-V2 (needs P3-A19 installed); P4-K2 host checks |
+| Blocked | P4-D2 (P4-D1 data); P6 (P5 close, owner authorization) |
+| Blocked | P5-L3 (P4-R2 and P5-L1) |
+| Owner, step | P4-Y1 (P4-D1 data) |
+`;
+	const plan = parsePlan(EDGES_PLAN);
+	const edges = planEdges(plan);
+	const pair = (e: { from: string; to: string }) => `${e.from}>${e.to}`;
+
+	it("reads only the explicit waits-for, replaced-by and installs-with phrases", () => {
+		assert.deepEqual(edges.waits.map(pair), [
+			"P4-D2>P4-D1",
+			"P4-R3>P4-R2",
+			"P4-R4>P4-R3",
+			"P4-V2>P3-A19",
+			"P4-Y1>P4-D1",
+			"P5-L1>P4-W4",
+			"P5-L3>P4-R2",
+			"P5-L3>P5-L1",
+			"P5-V2>P4-R2",
+		]);
+		assert.deepEqual(edges.replaces.map(pair), ["P4-A5>P4-E1"]);
+		assert.deepEqual(edges.shipsWith.map(pair), ["P5-L2>P5-L1", "P5-L3>P5-L1", "P5-L3>P5-L2"]);
+	});
+
+	it("keeps the first evidence, with its line for a task and null for an Open work row", () => {
+		const remove = edges.waits.find((e) => e.from === "P4-D2")!;
+		assert.equal(remove.evidence, "after P4-D1");
+		assert.equal(remove.line, lineOf(EDGES_PLAN, "- **P4-D2**"));
+		const needs = edges.waits.find((e) => e.from === "P4-V2")!;
+		assert.equal(needs.evidence, "needs P3-A19");
+		assert.equal(needs.line, lineOf(EDGES_PLAN, "- **P4-V2**"));
+		const blocked = edges.waits.find((e) => e.from === "P5-L3" && e.to === "P4-R2")!;
+		assert.equal(blocked.evidence, "P5-L3 (P4-R2 and P5-L1)");
+		assert.equal(blocked.line, null);
+		const replace = edges.replaces[0]!;
+		assert.equal(replace.evidence, "replaced by P4-E1");
+		assert.equal(replace.line, lineOf(EDGES_PLAN, "- **P4-A5**"));
+	});
+
+	it("ignores generic phrases, unknown ids, self references and rows with no blocking wording", () => {
+		assert.ok(!edges.waits.some((e) => e.from === "P4-W4"));
+		assert.ok(!edges.waits.some((e) => e.from === "P4-X1"));
+		assert.ok(!edges.waits.some((e) => e.from === "P6"));
+		// The Owner, step row's parenthetical never becomes an edge.
+		assert.ok(!edges.waits.some((e) => e.from === "P4-Y1" && e.evidence.includes("data")));
+	});
+
+	it("accepts OS, RS and T task ids in dependency phrases", () => {
+		const mixed = parsePlan(`## Milestones
+- **P9 — Mixed.**
+
+**P9 tasks**
+- **OS-1** Tooling.
+- **T-1** Follow-up, after OS-1.
+- **T-2** Replacement, replaced by T-1.
+- **T-4b** Ships, installs with T-1 and needs OS-1.
+- **RS-12** Release, after T-4b.
+- **P9-A1** Slice, needs RS-12.
+`);
+		const mixedEdges = planEdges(mixed);
+		assert.deepEqual(
+			mixedEdges.waits.map(pair).sort(),
+			["P9-A1>RS-12", "RS-12>T-4b", "T-1>OS-1", "T-4b>OS-1"].sort(),
+		);
+		assert.deepEqual(mixedEdges.replaces.map(pair), ["T-2>T-1"]);
+		assert.deepEqual(mixedEdges.shipsWith.map(pair), ["T-4b>T-1"]);
+	});
+
+	it("is empty for an empty plan", () => {
+		assert.deepEqual(planEdges(parsePlan("")), { waits: [], replaces: [], shipsWith: [] });
+	});
+});
+
+describe("planCitations", () => {
+	const plan = parsePlan(`## Milestones
+- **P4 — Data.**
+- **P5 — Live.**
+
+**P4 tasks**
+- **P4-D1** Ingest. [p4-d1-data](openspec/changes/p4-d1-data/) [ops](openspec/specs/ops/spec.md)
+- **P4-N5** Related. [p4-d1-data](openspec/changes/p4-d1-data/) [ops](openspec/specs/ops/spec.md) [ops](openspec/specs/ops/spec.md)
+- **P4-D9** Old data. [old](openspec/changes/archive/2026-01-01-p4-d9-old/)
+- **P4-M1** Links only. [live](openspec/changes/p5-l-live/) [notes](docs/notes.md) [deploy](openspec/specs/deploy/spec.md)
+
+**P5 tasks**
+- **P5-L1** Live. [p5-l-live](openspec/changes/p5-l-live/) [deploy](openspec/specs/deploy/spec.md)
+`);
+	const index = changeIndex(["p4-d1-data", "p5-l-live", "unrelated"], ["2026-01-01-p4-d9-old", "2026-02-02-p5-old"]);
+
+	it("maps explicit links both ways and keeps ownership apart", () => {
+		const cit = planCitations(plan, (id) => matchChangeIn(id, index));
+		assert.deepEqual(cit.specs, { ops: ["P4-D1", "P4-N5"], deploy: ["P4-M1", "P5-L1"] });
+		// A task's link to its own folder is ownership; other tasks linking that folder stay citations.
+		assert.deepEqual(cit.changes, { "p4-d1-data": ["P4-N5"], "p5-l-live": ["P4-M1", "P5-L1"] });
+		assert.deepEqual(cit.ownedByTask, {
+			"P4-D1": { name: "p4-d1-data", archived: false },
+			"P4-D9": { name: "2026-01-01-p4-d9-old", archived: true },
+		});
+		assert.deepEqual(cit.ownersByChange, {
+			"p4-d1-data": ["P4-D1"],
+			"2026-01-01-p4-d9-old": ["P4-D9"],
+		});
+	});
+
+	it("without a resolver every change link is a citation and nothing is owned", () => {
+		const cit = planCitations(plan);
+		assert.deepEqual(cit.ownedByTask, {});
+		assert.deepEqual(cit.ownersByChange, {});
+		assert.deepEqual(cit.changes, {
+			"p4-d1-data": ["P4-D1", "P4-N5"],
+			"2026-01-01-p4-d9-old": ["P4-D9"],
+			"p5-l-live": ["P4-M1", "P5-L1"],
+		});
+	});
+});
+
+describe("planProgress", () => {
+	const PROGRESS_PLAN = `## Milestones
+- **P0 — Ground.** Retire pins ([p0-history](openspec/changes/p0-history/)).
+- **P3 — Cockpit.** Positions ([ops](openspec/specs/ops/spec.md)).
+- **P4 — Data.** Soak ([p4-soak](openspec/changes/p4-soak/)).
+- **P5 — Live.** Feed ([live](openspec/specs/live/spec.md)).
+- **P7 — Review.** Pane ([fe](openspec/changes/fe-quality/)).
+- **P8 — Later.** Nothing started.
+
+**P3 tasks**
+- **P3-A1** A. [ops](openspec/specs/ops/spec.md)
+- **P3-A2** B. [chg](openspec/changes/p3-a2-work/)
+- **P3-A3** C. [again](openspec/changes/p3-a2-work/)
+
+**P4 tasks**
+- **P4-D1** Data. [p4-d1](openspec/changes/p4-d1-data/)
+- **P4-R5** Runtime. [rt](openspec/changes/runtime-platform/)
+
+**P5 tasks**
+- **P5-L1** Live. [live](openspec/changes/p5-l-live/)
+
+**P7 tasks**
+- **P7-A1** Pane. [fe](openspec/changes/fe-quality/)
+
+**P8 tasks**
+- **P8-A1** Later. [later](openspec/changes/p8-later/) [empty](openspec/changes/p8-empty/)
+
+## Status
+
+| Milestone | State |
+|---|---|
+| P0 | Done 2026-11-20: finished. |
+| P3 | Done. |
+| P4 | Open. |
+| P5 | Open. |
+| P7 | Open. |
+| P8 | Not started. |
+
+## Open work
+
+| Next step by | Items |
+|---|---|
+| Open-work folders | P4-D1 [p4-d1-data](openspec/changes/p4-d1-data/); P5-L1..L3 [p5-l-live](openspec/changes/p5-l-live/); P4-R5 [runtime-platform](openspec/changes/runtime-platform/); P4-D1 [p4-d1-data](openspec/changes/p4-d1-data/) |
+`;
+	const counts = {
+		"p0-history": { done: 1, total: 10 },
+		"p3-a2-work": { done: 2, total: 2 },
+		"p4-soak": { done: 1, total: 2 },
+		"p4-d1-data": { done: 3, total: 5 },
+		"runtime-platform": { done: 8, total: 10 },
+		"p5-l-live": { done: 1, total: 5 },
+		"fe-quality": { done: 1, total: 2 },
+		"p7-extra": { done: 2, total: 3 },
+		"p8-later": { done: 0, total: 0 },
+		"p8-empty": null,
+	};
+	const resolve = (id: string) => (id === "P7-A1" ? { name: "p7-extra", archived: false } : null);
+	const progress = planProgress(parsePlan(PROGRESS_PLAN), counts, resolve);
+
+	it("gives a Done milestone a full bar and no tasks counted", () => {
+		assert.deepEqual(progress.milestones.P0, {
+			done: 0,
+			total: 0,
+			pct: 100,
+			changes: [],
+			mode: "done",
+			state: "Done",
+		});
+		assert.deepEqual(progress.milestones.P3, {
+			done: 0,
+			total: 0,
+			pct: 100,
+			changes: [],
+			mode: "done",
+			state: "Done",
+		});
+	});
+
+	it("counts an Open milestone's open-work folders only, once each", () => {
+		assert.deepEqual(progress.milestones.P4, {
+			done: 11,
+			total: 15,
+			pct: 73,
+			changes: ["p4-d1-data", "runtime-platform"],
+			mode: "open-work",
+			state: "Open",
+		});
+		assert.deepEqual(progress.milestones.P5, {
+			done: 1,
+			total: 5,
+			pct: 20,
+			changes: ["p5-l-live"],
+			mode: "open-work",
+			state: "Open",
+		});
+	});
+
+	it("falls back to every linked folder when a milestone has no open-work folder", () => {
+		assert.deepEqual(progress.milestones.P7, {
+			done: 3,
+			total: 5,
+			pct: 60,
+			changes: ["fe-quality", "p7-extra"],
+			mode: "all",
+			state: "Open",
+		});
+		// Folders with no countable tasks.md are named but add nothing.
+		assert.deepEqual(progress.milestones.P8, {
+			done: 0,
+			total: 0,
+			pct: null,
+			changes: ["p8-later", "p8-empty"],
+			mode: "all",
+			state: "Not started",
+		});
+	});
+
+	it("builds the overall bar from the union of non-Done open-work folders", () => {
+		assert.deepEqual(progress.overall, {
+			done: 12,
+			total: 20,
+			pct: 60,
+			changes: ["p4-d1-data", "runtime-platform", "p5-l-live"],
+			mode: "open-work",
+		});
+	});
+
+	it("rounds percentages as Math.round and skips zero-total folders", () => {
+		const plan = parsePlan(`## Milestones
+- **P1 — One.**
+- **P2 — Two.**
+
+## Open work
+
+| Next step by | Items |
+|---|---|
+| Open-work folders | P1-A1 [one](openspec/changes/p1-one/); P2-A1 [two](openspec/changes/p2-two/) |
+`);
+		const rounded = planProgress(
+			plan,
+			{ "p1-one": { done: 1, total: 8 }, "p2-two": { done: 3, total: 8 } },
+			() => null,
+		);
+		assert.equal(rounded.milestones.P1!.pct, 13);
+		assert.equal(rounded.milestones.P2!.pct, 38);
+		assert.equal(rounded.overall.pct, 25);
+	});
+
+	it("handles an empty plan and absent counts", () => {
+		assert.deepEqual(
+			planProgress(parsePlan(""), {}, () => null),
+			{
+				overall: { done: 0, total: 0, pct: null, changes: [], mode: "open-work" },
+				milestones: {},
+			},
+		);
+		const plan = parsePlan(`## Milestones
+- **P9 — Empty.** Nothing to count yet.
+`);
+		assert.deepEqual(
+			planProgress(plan, undefined, () => null),
+			{
+				overall: { done: 0, total: 0, pct: null, changes: [], mode: "open-work" },
+				milestones: { P9: { done: 0, total: 0, pct: null, changes: [], mode: "all", state: null } },
+			},
+		);
+	});
+});
+
+describe("archiveBase, changeIndex and matchChangeIn", () => {
+	it("strips only the leading date prefix", () => {
+		assert.equal(archiveBase("2026-11-28-os-0"), "os-0");
+		assert.equal(archiveBase("osrs-m"), "osrs-m");
+		assert.equal(archiveBase("2026-12-01-2026-report"), "2026-report");
+		assert.equal(archiveBase(""), "");
+	});
+
+	it("matches exact names, slice prefixes, archive bases and active first", () => {
+		const index = changeIndex(
+			["p4-d1-databento", "p5-l-live", "osrs-m", "shared", "p4-d1-a", "p4-d1-long", "p4-d1-b"],
+			["2026-11-28-os-0", "2026-11-29-os-1", "2026-10-01-shared", "2026-01-01-p5-l2-live"],
+		);
+		assert.deepEqual(matchChangeIn("p4-d1-databento", index), { name: "p4-d1-databento", archived: false });
+		assert.deepEqual(matchChangeIn("P4-D1", index), { name: "p4-d1-a", archived: false });
+		assert.deepEqual(matchChangeIn("P5-L2", index), { name: "2026-01-01-p5-l2-live", archived: true });
+		assert.equal(matchChangeIn("P5-L1", index), null);
+		assert.deepEqual(matchChangeIn("OS-0", index), { name: "2026-11-28-os-0", archived: true });
+		assert.deepEqual(matchChangeIn("osrs-m", index), { name: "osrs-m", archived: false });
+		assert.deepEqual(matchChangeIn("shared", index), { name: "shared", archived: false });
+		assert.equal(matchChangeIn("P4", index), null);
+		assert.equal(matchChangeIn("OS-9", index), null);
+		assert.equal(matchChangeIn("", index), null);
+	});
+
+	it("resolves a prefix tie by the shortest folder, then by name", () => {
+		assert.deepEqual(matchChangeIn("P4-D1", changeIndex(["p4-d1-long", "p4-d1-a", "p4-d1-b"], [])), {
+			name: "p4-d1-a",
+			archived: false,
+		});
+		assert.deepEqual(matchChangeIn("P4-D1", changeIndex(["p4-d1-b", "p4-d1-a"], [])), {
+			name: "p4-d1-a",
+			archived: false,
+		});
+	});
+
+	it("matches a bare milestone id only as an exact folder", () => {
+		const index = changeIndex(["P4", "p4-d1-x"], []);
+		assert.deepEqual(matchChangeIn("P4", index), { name: "P4", archived: false });
+		assert.deepEqual(matchChangeIn("P5", index), null);
+	});
+
+	it("handles empty or absent folder lists", () => {
+		assert.deepEqual(changeIndex(), { active: [], archived: [] });
+		assert.deepEqual(changeIndex(null, null), { active: [], archived: [] });
+		assert.equal(matchChangeIn("x", changeIndex()), null);
+		assert.equal(matchChangeIn(undefined, undefined), null);
+	});
+});
+
+describe("classifyLink and resolveLinkPath", () => {
+	it("resolves root-relative and document-relative hrefs", () => {
+		assert.equal(resolveLinkPath(""), "");
+		assert.equal(resolveLinkPath("docs/guide.md"), "docs/guide.md");
+		assert.equal(resolveLinkPath("openspec/specs/engine/spec.md"), "openspec/specs/engine/spec.md");
+		assert.equal(resolveLinkPath("PLAN.md"), "PLAN.md");
+		assert.equal(resolveLinkPath("README.md", "docs/guide.md"), "docs/README.md");
+		assert.equal(resolveLinkPath("AGENTS.md", "docs/guide.md"), "docs/AGENTS.md");
+		assert.equal(resolveLinkPath("docs/a.md", "docs/guide.md"), "docs/docs/a.md");
+		assert.equal(resolveLinkPath("openspec/specs/engine/spec.md", "docs/guide.md"), "openspec/specs/engine/spec.md");
+		assert.equal(resolveLinkPath("PLAN.md", "docs/guide.md"), "PLAN.md");
+		assert.equal(resolveLinkPath("docs/guide.md", "PLAN.md"), "docs/guide.md");
+		assert.equal(resolveLinkPath("README.md", "PLAN.md"), "README.md");
+		assert.equal(resolveLinkPath("tools/x.py", "PLAN.md"), "tools/x.py");
+		assert.equal(resolveLinkPath("openspec/specs/my%20cap/spec.md"), "openspec/specs/my cap/spec.md");
+		assert.equal(resolveLinkPath("docs/a%2Eb.md"), "docs/a.b.md");
+		assert.equal(resolveLinkPath("docs/a%ZZb.md"), "docs/a%ZZb.md");
+		assert.equal(resolveLinkPath("/openspec/specs/a/spec.md"), "openspec/specs/a/spec.md");
+		assert.equal(resolveLinkPath("./docs/a.md"), "docs/a.md");
+		assert.equal(resolveLinkPath("./a.md", "docs/guide.md"), "docs/a.md");
+		assert.equal(
+			resolveLinkPath("../openspec/specs/engine/spec.md", "docs/architecture.md"),
+			"openspec/specs/engine/spec.md",
+		);
+		assert.equal(resolveLinkPath("../../a.md", "docs/x/y.md"), "a.md");
+		assert.equal(resolveLinkPath("other.md", "docs/guide.md"), "docs/other.md");
+		assert.equal(resolveLinkPath("/a//b/./c"), "a/b/c");
+		assert.equal(resolveLinkPath("  docs/a.md  "), "docs/a.md");
+		assert.equal(resolveLinkPath("skills/x/SKILL.md"), "skills/x/SKILL.md");
+	});
+
+	it("classifies spec, active change, archived change, doc, raw, anchor and url links", () => {
+		assert.deepEqual(classifyLink("openspec/specs/engine/spec.md"), { kind: "spec", cap: "engine" });
+		assert.deepEqual(classifyLink("openspec/specs/engine"), { kind: "spec", cap: "engine" });
+		assert.deepEqual(classifyLink("openspec/specs/a/b/spec.md"), { kind: "spec", cap: "a/b" });
+		assert.deepEqual(classifyLink("openspec/specs/my%20cap/spec.md"), { kind: "spec", cap: "my cap" });
+		assert.deepEqual(classifyLink("./openspec/changes/u1-cards/"), {
+			kind: "change",
+			id: "u1-cards",
+			archived: false,
+		});
+		assert.deepEqual(classifyLink("openspec/changes/archive/2026-11-28-os-0"), {
+			kind: "change",
+			id: "2026-11-28-os-0",
+			archived: true,
+		});
+		assert.deepEqual(classifyLink("docs/runbook.md#status"), {
+			kind: "doc",
+			path: "docs/runbook.md",
+			anchor: "status",
+		});
+		assert.deepEqual(classifyLink("docs/runbook.md#"), { kind: "doc", path: "docs/runbook.md", anchor: null });
+		assert.deepEqual(classifyLink("#open-work"), { kind: "anchor", name: "open-work" });
+		assert.deepEqual(classifyLink("https://example.com/x"), { kind: "url" });
+		assert.deepEqual(classifyLink("http://example.com/x"), { kind: "url" });
+		assert.deepEqual(classifyLink("mailto:someone@example.com"), { kind: "other" });
+		assert.deepEqual(classifyLink("PLAN.md"), { kind: "raw", anchor: null });
+		assert.deepEqual(classifyLink("plan.md#milestones"), { kind: "raw", anchor: "milestones" });
+		assert.deepEqual(classifyLink(""), { kind: "other" });
+	});
+
+	it("names a change's artifact tab and leaves any other file a document", () => {
+		assert.deepEqual(classifyLink("openspec/changes/u1-cards/proposal.md"), {
+			kind: "change",
+			id: "u1-cards",
+			archived: false,
+			tab: "proposal",
+		});
+		assert.deepEqual(classifyLink("openspec/changes/u1-cards/design.md"), {
+			kind: "change",
+			id: "u1-cards",
+			archived: false,
+			tab: "design",
+		});
+		assert.deepEqual(classifyLink("openspec/changes/u1-cards/TASKS.MD"), {
+			kind: "change",
+			id: "u1-cards",
+			archived: false,
+			tab: "tasks",
+		});
+		assert.deepEqual(classifyLink("openspec/changes/archive/2026-11-28-os-0/specs/api/spec.md"), {
+			kind: "change",
+			id: "2026-11-28-os-0",
+			archived: true,
+			tab: "specs",
+		});
+		assert.deepEqual(classifyLink("openspec/changes/u1-cards/specs/auth/spec.md"), {
+			kind: "change",
+			id: "u1-cards",
+			archived: false,
+			tab: "specs",
+		});
+		assert.deepEqual(classifyLink("openspec/changes/u1-cards/specs/a/b/spec.md"), {
+			kind: "change",
+			id: "u1-cards",
+			archived: false,
+			tab: "specs",
+		});
+		assert.deepEqual(classifyLink("openspec/changes/u1-cards/notes.md"), {
+			kind: "doc",
+			path: "openspec/changes/u1-cards/notes.md",
+			anchor: null,
+		});
+		assert.deepEqual(classifyLink("openspec/changes/archive/2026-11-28-os-0/notes.md"), {
+			kind: "doc",
+			path: "openspec/changes/archive/2026-11-28-os-0/notes.md",
+			anchor: null,
+		});
+	});
+
+	it("resolves links against the document they were rendered from", () => {
+		assert.deepEqual(classifyLink("../openspec/specs/engine/spec.md", "docs/architecture.md"), {
+			kind: "spec",
+			cap: "engine",
+		});
+		assert.deepEqual(classifyLink("../../specs/billing/spec.md", "openspec/changes/u1-cards/proposal.md"), {
+			kind: "spec",
+			cap: "billing",
+		});
+		assert.deepEqual(classifyLink("../../specs/a/b/spec.md", "openspec/changes/u1-cards/proposal.md"), {
+			kind: "spec",
+			cap: "a/b",
+		});
+		assert.deepEqual(classifyLink("tasks.md", "openspec/changes/u1-cards/proposal.md"), {
+			kind: "change",
+			id: "u1-cards",
+			archived: false,
+			tab: "tasks",
+		});
+		assert.deepEqual(classifyLink("notes.md", "openspec/changes/u1-cards/proposal.md"), {
+			kind: "doc",
+			path: "openspec/changes/u1-cards/notes.md",
+			anchor: null,
+		});
+		assert.deepEqual(classifyLink("other.md#part", "docs/guide.md"), {
+			kind: "doc",
+			path: "docs/other.md",
+			anchor: "part",
+		});
+		assert.deepEqual(classifyLink("#part", "openspec/specs/engine/spec.md"), { kind: "anchor", name: "part" });
+	});
+});
+
+describe("parseSpec", () => {
+	it("splits purpose, owns and requirements", () => {
+		const spec = parseSpec(`# engine Specification
+
+## Purpose
+
+The engine capability runs a strategy spec as data.
+Owns: \`engine/\`, \`tools/runner.py\`
+
+## Requirements
+
+### Requirement: One JSON request in, one JSON result out
+
+The launcher passes one request.
+**Code:** \`engine/run.py\`
+
+#### Details stay in the requirement
+
+The body keeps nested headings.
+
+### Requirement: Every lane declares its provider
+
+A lane names its provider in its pins file.
+
+## Notes
+
+Not a requirement.
+`);
+		assert.equal(spec.purpose, "The engine capability runs a strategy spec as data.");
+		assert.equal(spec.owns, "`engine/`, `tools/runner.py`");
+		assert.deepEqual(
+			spec.requirements.map((r) => r.title),
+			["One JSON request in, one JSON result out", "Every lane declares its provider"],
+		);
+		assert.equal(
+			spec.requirements[0]!.body,
+			"The launcher passes one request.\n**Code:** `engine/run.py`\n\n" +
+				"#### Details stay in the requirement\n\nThe body keeps nested headings.",
+		);
+		assert.equal(spec.requirements[1]!.body, "A lane names its provider in its pins file.");
+	});
+
+	it("stops an Owns paragraph at its end", () => {
+		const spec = parseSpec(`# Spec
+
+## Purpose
+
+The capability runs one thing.
+Owns: \`engine/\`
+
+A later paragraph stays in the purpose.
+
+## Requirements
+
+### Requirement: One
+
+Works.
+`);
+		assert.equal(spec.owns, "`engine/`");
+		assert.equal(spec.purpose, "The capability runs one thing.\n\nA later paragraph stays in the purpose.");
+	});
+
+	it("finds Owns outside Purpose when the section has none", () => {
+		const spec = parseSpec(`# tool Specification
+
+Owns: \`tool/\`
+
+## Purpose
+
+A tool with its ownership line elsewhere.
+
+## Requirements
+
+### Requirement: Works
+
+It works.
+`);
+		assert.equal(spec.purpose, "A tool with its ownership line elsewhere.");
+		assert.equal(spec.owns, "`tool/`");
+		assert.deepEqual(spec.requirements, [{ title: "Works", body: "It works." }]);
+	});
+
+	it("handles an empty document", () => {
+		assert.deepEqual(parseSpec(""), { purpose: "", owns: "", requirements: [] });
+		assert.deepEqual(parseSpec("## Purpose\n\nOnly purpose.\n"), {
+			purpose: "Only purpose.",
+			owns: "",
+			requirements: [],
+		});
+	});
+});
+
+// A smoke check that the exported Plan type is usable from a typed caller.
+it("types a parsed plan as Plan", () => {
+	const plan: Plan = parsePlan(PLAN);
+	assert.equal(plan.milestones.length, 3);
+});

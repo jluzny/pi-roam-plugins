@@ -1,19 +1,22 @@
 // Where a project's view is, as its piece of the address: a list, and in it the change or spec open, at one of its
-// files. The app's piece starts with the project's folder, as one segment; the view beside a chat names a folder only
-// where it is not the chat's own.
+// files; for the plan, a milestone, a task or the raw PLAN.md. The app's piece starts with the project's folder, as one
+// segment; the view beside a chat names a folder only where it is not the chat's own.
 
 import type { RouteShape } from "@earendil-works/pi-roam/v1/web";
 
 /** The lists of a project. */
-export type ListName = "active" | "archived" | "specs";
+export type ListName = "active" | "archived" | "specs" | "plan";
 
-/** Where a project's view is: a list, the item open in it (a change's name, an archive folder's, a spec's), its part. */
+/**
+ * Where a project's view is: a list, the item open in it (a change's name, an archive folder's, a spec's, a milestone's
+ * or task's id, or `PLAN.md`), its part.
+ */
 export type SpotValue = { readonly list: ListName; readonly item?: string; readonly part?: string };
 
 /** Where a view starts: the open changes. */
 export const START: SpotValue = { list: "active" };
 
-const LISTS: readonly ListName[] = ["active", "archived", "specs"];
+const LISTS: readonly ListName[] = ["active", "archived", "specs", "plan"];
 
 /** A project view's piece: `[]` for the start. */
 export const spotRoute: RouteShape<SpotValue | undefined> = {

@@ -194,7 +194,9 @@
 .link:focus-visible,
 .linkQuiet:focus-visible,
 .groupHead:focus-visible,
-.folded > summary:focus-visible {
+.folded > summary:focus-visible,
+.planRow:focus-visible,
+.chip:focus-visible {
 	outline: 2px solid var(--semantic-color-focus-ring);
 	outline-offset: 1px;
 }
@@ -234,6 +236,8 @@
 	color: inherit;
 	font: inherit;
 	text-align: start;
+	text-decoration: underline;
+	text-underline-offset: 0.2em;
 	cursor: pointer;
 }
 
@@ -952,4 +956,389 @@
 	.pin[data-alone] .artifact > span:not(.hidden) {
 		display: none;
 	}
+}
+
+/* The plan: its index, one milestone or task, and the strips other pages carry */
+
+.root {
+	display: flex;
+	flex-direction: column;
+	min-inline-size: 0;
+}
+
+.plan {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-medium);
+	min-inline-size: 0;
+}
+
+.planSection {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.planSectionTitle {
+	margin: 0;
+	font: var(--semantic-typography-ui-label);
+	color: var(--semantic-color-text-secondary);
+	overflow-wrap: anywhere;
+}
+
+.planCard {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-medium);
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-surface);
+}
+
+.planProgressHead {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.planSpacer {
+	flex: 1 1 auto;
+}
+
+.planLabel {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	overflow-wrap: anywhere;
+}
+
+.planPercent {
+	font: var(--semantic-typography-ui-primary);
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	color: var(--semantic-color-text-primary);
+}
+
+.planBar {
+	display: block;
+	min-inline-size: 0;
+}
+
+.planBarRow {
+	padding: 0 var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-x-small);
+}
+
+.planBarBlock {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.planList {
+	display: flex;
+	flex-direction: column;
+	min-inline-size: 0;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.planList > li + li {
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+}
+
+.planItem {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.planRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	box-sizing: border-box;
+	inline-size: 100%;
+	min-block-size: 2.25rem;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: none;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-primary);
+	text-align: start;
+	cursor: pointer;
+}
+
+.planRow:hover {
+	background: var(--semantic-color-background-fill-ghost-hover);
+}
+
+.planId {
+	flex: none;
+	font: var(--semantic-typography-code-secondary);
+	font-weight: 600;
+	color: var(--semantic-color-text-primary);
+	white-space: nowrap;
+}
+
+.planRowMain,
+.planRowText {
+	flex: 1 1 10rem;
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+
+.planRowMain {
+	font-weight: 600;
+}
+
+.planRowText {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.planCount {
+	flex: none;
+	font: var(--semantic-typography-ui-secondary);
+	font-variant-numeric: tabular-nums;
+	color: var(--semantic-color-text-secondary);
+	white-space: nowrap;
+}
+
+.planCount[data-complete] {
+	color: var(--semantic-color-text-positive);
+}
+
+.planState,
+.planTag {
+	flex: none;
+	max-inline-size: 100%;
+	padding: 0 0.5em;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	font-size: 0.75rem;
+	line-height: 1.25rem;
+	overflow-wrap: anywhere;
+}
+
+.planState[data-kind="done"] {
+	background: var(--semantic-color-background-fill-secondary-positive);
+	color: var(--semantic-color-text-primary);
+}
+
+.planState[data-kind="open"],
+.planTag[data-kind="open-work"] {
+	background: var(--semantic-color-background-fill-secondary-information);
+	color: var(--semantic-color-text-on-secondary-fill-information);
+}
+
+.planTag[data-kind="waits"] {
+	background: var(--semantic-color-background-fill-secondary-warning);
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+}
+
+.waitRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-block-size: 2.25rem;
+	padding: var(--semantic-dimension-space-padding-x-small) 0;
+}
+
+.openWork {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-small) 0;
+}
+
+.openWorkWho {
+	font: var(--semantic-typography-ui-primary);
+	font-weight: 600;
+	color: var(--semantic-color-text-primary);
+	overflow-wrap: anywhere;
+}
+
+.planFoot {
+	display: flex;
+	align-items: center;
+}
+
+.planDetailHead {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.planTitleRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.planSubtitle {
+	margin: 0;
+	font: var(--semantic-typography-ui-primary);
+	font-weight: 600;
+	color: var(--semantic-color-text-secondary);
+	overflow-wrap: anywhere;
+}
+
+.planMeta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.chipRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.chip {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 0.35em;
+	max-inline-size: 100%;
+	min-block-size: 1.75rem;
+	padding: 0 var(--semantic-dimension-space-padding-x-small);
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-surface);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-code-secondary);
+	text-align: start;
+	overflow-wrap: anywhere;
+	cursor: pointer;
+}
+
+button.chip:hover {
+	background: var(--semantic-color-background-fill-ghost-hover);
+	border-color: var(--semantic-color-border-primary);
+}
+
+span.chip {
+	border-style: dashed;
+	background: none;
+	cursor: default;
+	color: var(--semantic-color-text-secondary);
+}
+
+@media (pointer: coarse) {
+	.chip {
+		justify-content: center;
+		min-block-size: var(--semantic-dimension-size-x-large);
+		min-inline-size: calc(var(--semantic-dimension-size-x-large) * 2);
+	}
+}
+
+.chipCount {
+	font: var(--semantic-typography-ui-secondary);
+	font-variant-numeric: tabular-nums;
+	color: var(--semantic-color-text-secondary);
+	white-space: nowrap;
+}
+
+.planStrip {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	box-sizing: border-box;
+	inline-size: 100%;
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-surface);
+}
+
+.changeStrip {
+	inline-size: 100%;
+	max-inline-size: 48rem;
+	margin-inline: auto;
+}
+
+.planStripGroup {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.depList {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.depGroup {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.depLabel {
+	flex: none;
+	min-inline-size: 5.5rem;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.depItems {
+	display: flex;
+	flex: 1 1 12rem;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.depItem {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.planEvidence {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	overflow-wrap: anywhere;
+}
+
+.requirements {
+	display: flex;
+	flex-direction: column;
+	min-inline-size: 0;
+}
+
+.requirements .markdown {
+	padding-block-end: var(--semantic-dimension-space-padding-small);
 }

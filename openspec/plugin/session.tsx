@@ -6,10 +6,12 @@ import type { Context, SessionId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey, Location } from "@earendil-works/pi-roam/v1/harness";
 import {
 	ArrowBackIcon,
+	type Command,
 	ErrorLine,
 	NotAvailable,
 	TaskAltIcon,
 	useAction,
+	useCommand,
 	useHeld,
 	useMessages,
 	useNarrowViewport,
@@ -20,6 +22,7 @@ import { FilePane } from "@earendil-works/pi-roam/v1/web/files";
 import { useConversationLocation, useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
 import {
 	type ComposerButtonProps,
+	type SideCommandsProps,
 	type SidePartProps,
 	useSessionSide,
 } from "@earendil-works/pi-roam/v1/web/transcript";
@@ -32,10 +35,28 @@ import { messages } from "./messages.ts";
 import styles from "./openspec.module.css";
 import { leave, onLeft, take } from "./pending.ts";
 import { PinnedChanges, pinToggle, useChatPins } from "./pinned.tsx";
+import { openspecPlugin } from "./plugin.ts";
 import { ProjectView } from "./project-view.tsx";
 import { type PaneSpot, type SpotValue, START } from "./spot.ts";
 
 const READ = ["read"] as const;
+
+/** Opens the OpenSpec pane beside the session shown, at its start or where it was. */
+export const OpenOpenSpec: Command = {
+	id: openspecPlugin.id("open-pane"),
+	title: messages.message("openPane"),
+	icon: TaskAltIcon,
+	keys: ["ctrl+alt+o"],
+};
+
+/**
+ * The pane's command (`Open OpenSpec`): mounted by the session's area with the pane's opener, so it works whether the
+ * project has changes or none, and from whichever view the session shows.
+ */
+export function PlanningCommands({ open }: SideCommandsProps<PaneSpot | undefined>) {
+	useCommand(OpenOpenSpec, () => open());
+	return null;
+}
 
 /** The view beside the chat: the OpenSpec of the folder the conversation works in, or of the one its route names. */
 export function PlanningPaneView({ session, conversation, route }: SidePartProps<PaneSpot | undefined>) {

@@ -2,8 +2,7 @@
 // other steps in a menu beside it. Its tasks show by group, a finished group folded; its other files (notes, reviews, pictures) are listed, each opened in
 // the File pane beside a session, or shown here as text where there is none.
 
-import { Markdown, type MarkdownTasks } from "@earendil-works/elanor-markdown/react";
-import { Button, CopyButton, IconButton, Menu, Switch, Tabs } from "@earendil-works/elanor-react";
+import { Button, CopyButton, IconButton, Menu, Stack, Switch, Tabs } from "@earendil-works/elanor-react";
 import {
 	ArrowBackIcon,
 	DescriptionIcon,
@@ -16,9 +15,10 @@ import {
 	useAction,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
-import { createContext, type MouseEvent, memo, useContext, useMemo, useState } from "react";
+import { createContext, type MouseEvent, memo, type ReactNode, useContext, useMemo, useState } from "react";
 import { type Action, attentionOf } from "./actions.ts";
 import type { Archived, Artifact, Change, Checked, Planning } from "./contract.ts";
+import { LinkedMarkdown } from "./links.tsx";
 import { type Loaded, useLoad } from "./load.ts";
 import { messages } from "./messages.ts";
 import styles from "./openspec.module.css";
@@ -57,11 +57,13 @@ export type ChangeViewProps = {
 	readonly onFile?: ((path: string) => void) | undefined;
 	/** Pins it to the chat; none outside one, and for who may not. */
 	readonly pin?: PinToggle | undefined;
+	/** What stands right below Back: the change's Plan item and Cited by strip. */
+	readonly strip?: ReactNode;
 };
 
 /** The change (see the file's head). */
 export function ChangeView(props: ChangeViewProps) {
-	const { change, methods, part, onPart, onBack, onAction, onFile, pin } = props;
+	const { change, methods, part, onPart, onBack, onAction, onFile, pin, strip } = props;
 	const { t } = useMessages(messages);
 	const { path, stamp } = change;
 	const files = useLoad(methods, path, stamp, (ctx) => methods.files({ path }, ctx));
@@ -97,6 +99,7 @@ export function ChangeView(props: ChangeViewProps) {
 						{t("back")}
 					</Button>
 				</div>
+				{strip ?? null}
 				<header className={styles.changeHead}>
 					<span className={styles.cardTop}>
 						<IdTag name={change.name} />
@@ -320,7 +323,13 @@ function PartContent({
 			</p>
 		);
 	if (file !== undefined)
-		return <LoadedText file={file} name={first} tasks={artifact.id === "tasks" || artifact.output === "tasks.md"} />;
+		return (
+			<LoadedText
+				file={file}
+				name={`${folder}/${first}`}
+				tasks={artifact.id === "tasks" || artifact.output === "tasks.md"}
+			/>
+		);
 	return (
 		<div className={styles.files}>
 			{files.map((each) => (
@@ -378,7 +387,7 @@ export function FileText({
 	return <LoadedText file={useLoad(methods, path, stamp, (ctx) => methods.text({ path }, ctx))} name={path} />;
 }
 
-/** What was answered of file `name`, as formatted text; `tasks`: by its groups. */
+/** What was answered of file `name` (its absolute path), as formatted text; `tasks`: by its groups. */
 function LoadedText({
 	file,
 	name,
@@ -393,8 +402,24 @@ function LoadedText({
 	if (file.kind === "failed") return <ErrorLine text={file.error} />;
 	if (file.kind === "loading") return <p className={styles.quiet}>{t("loading")}</p>;
 	if (text === undefined) return <p className={styles.quiet}>{t("notText")}</p>;
-	if (tasks) return <Tasks text={text} />;
-	return <Formatted code={!/\.(md|markdown)$/i.test(name)} text={text} />;
+	return (
+		<div className={styles.files} data-openspec-file={name}>
+			<Stack align="end">
+				<CopyButton
+					aria-label={t("copyFile")}
+					data-openspec-copy=""
+					density="compact"
+					hierarchy="tertiary"
+					value={text}
+				/>
+			</Stack>
+			{tasks ? (
+				<Tasks from={name} text={text} />
+			) : (
+				<Formatted code={!/\.(md|markdown)$/i.test(name)} from={name} text={text} />
+			)}
+		</div>
+	);
 }
 
 /** A file's text, or none to show here. */
@@ -405,22 +430,27 @@ function textOf(file: Loaded<FileAnswer>): string | undefined {
 	return file.kind === "ready" && file.value.kind === "text" ? file.value.text : undefined;
 }
 
-/** The boxes of tasks show what the file says: a press on one here would tick nothing. */
-const AS_WRITTEN: MarkdownTasks = { ticked: new Map(), onChange: () => {} };
-
 /** `text` as Markdown (without its comments, notes to the writer, and a first heading that only repeats the tab's name), or as it is. */
-const Formatted = memo(function Formatted({ text, code = false }: { readonly text: string; readonly code?: boolean }) {
+const Formatted = memo(function Formatted({
+	text,
+	from,
+	code = false,
+}: {
+	readonly text: string;
+	readonly from: string;
+	readonly code?: boolean;
+}) {
 	const shown = useMemo(() => withoutComments(text).replace(/^\s*# (?:Proposal|Design|Tasks)[ \t]*\n/, ""), [text]);
 	if (code) return <pre className={styles.code}>{text}</pre>;
 	return (
 		<div className={styles.markdown}>
-			<Markdown tasks={AS_WRITTEN} text={shown} />
+			<LinkedMarkdown from={from} text={shown} />
 		</div>
 	);
 });
 
 /** Tasks by group: a finished one folded, its count beside each. */
-const Tasks = memo(function Tasks({ text }: { readonly text: string }) {
+const Tasks = memo(function Tasks({ text, from }: { readonly text: string; readonly from: string }) {
 	const { t } = useMessages(messages);
 	const [open, setOpen] = useState(false);
 	const groups = useMemo(() => groupsOf(text, open), [text, open]);
@@ -437,9 +467,9 @@ const Tasks = memo(function Tasks({ text }: { readonly text: string }) {
 			{shown.length === 0 ? <p className={styles.quiet}>{t("allDone")}</p> : null}
 			{shown.map((group) =>
 				group.title === "" ? (
-					<TaskList key="" loose text={group.text.replace(/^# .*$/m, "")} />
+					<TaskList from={from} key="" loose text={group.text.replace(/^# .*$/m, "")} />
 				) : (
-					<Group group={group} key={group.title} />
+					<Group from={from} group={group} key={group.title} />
 				),
 			)}
 		</div>
@@ -448,7 +478,7 @@ const Tasks = memo(function Tasks({ text }: { readonly text: string }) {
 
 /** One group of tasks, open while something in it is; drawn again only when its own text or count changed. */
 const Group = memo(
-	function Group({ group }: { readonly group: TaskGroup }) {
+	function Group({ group, from }: { readonly group: TaskGroup; readonly from: string }) {
 		const { title, done, total, text } = group;
 		const finished = total > 0 && done === total;
 		const folds = useContext(Folds);
@@ -461,20 +491,29 @@ const Group = memo(
 					<h3 className={styles.groupTitle}>{inlineCode(title)}</h3>
 					{total === 0 ? null : <Count done={done} total={total} />}
 				</summary>
-				{open ? <TaskList text={text} /> : null}
+				{open ? <TaskList from={from} text={text} /> : null}
 			</details>
 		);
 	},
-	({ group: a }, { group: b }) => a.title === b.title && a.done === b.done && a.total === b.total && a.text === b.text,
+	({ group: a, from: fa }, { group: b, from: fb }) =>
+		fa === fb && a.title === b.title && a.done === b.done && a.total === b.total && a.text === b.text,
 );
 
 /** The tasks of a group, each drawn on its own (`blocksOf`); `loose`: under no heading, in no box. */
-function TaskList({ text, loose = false }: { readonly text: string; readonly loose?: boolean }) {
+function TaskList({
+	text,
+	from,
+	loose = false,
+}: {
+	readonly text: string;
+	readonly from: string;
+	readonly loose?: boolean;
+}) {
 	const blocks = useMemo(() => blocksOf(text), [text]);
 	return (
 		<div className={styles.tasks} data-loose={loose || undefined}>
 			{blocks.map((block) => (
-				<Formatted key={block.key} text={block.text} />
+				<Formatted from={from} key={block.key} text={block.text} />
 			))}
 		</div>
 	);

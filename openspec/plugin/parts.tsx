@@ -70,12 +70,20 @@ export function Artifacts({
 	);
 }
 
-/** Ticked tasks of all, as a bar. */
-export function ProgressBar({ done, total }: { readonly done: number; readonly total: number }) {
+/** Ticked tasks of all, as a bar; `label`: what the bar is of, for a screen reader. */
+export function ProgressBar({
+	done,
+	total,
+	label,
+}: {
+	readonly done: number;
+	readonly total: number;
+	readonly label?: string;
+}) {
 	const { t } = useMessages(messages);
 	return (
 		<Meter.Root
-			aria-label={t("tasksLabel", done, total)}
+			aria-label={label ?? t("tasksLabel", done, total)}
 			className={styles.bar}
 			data-complete={(total > 0 && done === total) || undefined}
 			data-openspec-progress={`${done}/${total}`}

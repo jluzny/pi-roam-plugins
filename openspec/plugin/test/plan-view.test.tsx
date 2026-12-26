@@ -1,0 +1,457 @@
+// The Plan section and a project's view on page stand-ins: the Plan segment and index, a milestone, a task, the raw
+// PLAN.md, a spec page, the strips a change page carries, and the trail back through them.
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import type { PageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
+import { waitFor } from "@testing-library/dom";
+import { useState } from "react";
+import type { Methods } from "../change-view.tsx";
+import type { Archived, Change, Project, Spec } from "../contract.ts";
+import { type SpotValue, spotRoute } from "../spot.ts";
+
+const { pageStandIns } = await import("@earendil-works/pi-roam/v1/testing/page");
+const { ProjectView } = await import("../project-view.tsx");
+
+const ROOT = "/work/demo";
+const PLAN_PATH = `${ROOT}/PLAN.md`;
+
+const PLAN_TEXT = `# PLAN — Demo
+
+## Milestones
+- **P1 — First phase.** Build the base ([base](openspec/specs/base/spec.md)).
+- **P2 — Second phase.** Ship it ([ship](openspec/specs/ship/spec.md)).
+
+**P1 tasks**
+- **P1-A1** First task [base](openspec/specs/base/spec.md)
+- **P1-A2** Second task after P1-A1 [base](openspec/specs/base/spec.md) [other](openspec/changes/other-change/)
+- **P1-A3** Legacy task replaced by P1-A1 and installs with P1-A2 [old](openspec/changes/archive/2026-02-01-old-work/)
+
+**P2 tasks**
+- **P2-B1** Wait for first task. needs P1-A1 [ship](openspec/specs/ship/spec.md)
+
+## Status
+| Milestone | State |
+|---|---|
+| P1 | Done 2026-01-01: wrapped up |
+| P2 | Open |
+
+## Open work
+| Next step by | Work |
+|---|---|
+| Ada | P2-B1 needs P1-A1 [p2-b1-ship](openspec/changes/p2-b1-ship/) |
+| Open-work folders | P2-B1 [p2-b1-ship](openspec/changes/p2-b1-ship/); P1-A2 [p1-a2-other](openspec/changes/p1-a2-other/) |
+`;
+
+const BASE_SPEC = `# base
+
+## Purpose
+Keeps things steady, see [ship](../ship/spec.md).
+Owns: the base
+
+## Requirements
+
+### Requirement: Steady
+The system SHALL stay steady.
+
+#### Scenario: Still
+- **WHEN** left alone
+- **THEN** it stays
+
+### Requirement: Linked
+See [ship](../ship/spec.md).
+`;
+
+const SHIP_SPEC = `# ship
+
+## Purpose
+Ships the result.
+
+## Requirements
+
+### Requirement: Ships
+It SHALL ship.
+`;
+
+function change(name: string, done: number, total: number): Change {
+	return {
+		name,
+		path: `${ROOT}/openspec/changes/${name}`,
+		root: ROOT,
+		worktree: "",
+		artifacts: name === "p2-b1-ship" ? [{ id: "proposal", output: "proposal.md", state: "done" }] : [],
+		done,
+		total,
+		modified: 0,
+		stamp: "c1",
+		own: false,
+	};
+}
+
+function archived(id: string, name: string, done: number, total: number): Archived {
+	return {
+		id,
+		name,
+		date: "2026-02-01",
+		path: `${ROOT}/openspec/changes/archive/${id}`,
+		artifacts: [],
+		done,
+		total,
+		stamp: "a1",
+	};
+}
+
+function spec(name: string): Spec {
+	return { name, path: `${ROOT}/openspec/specs/${name}/spec.md`, stamp: "s1" };
+}
+
+function project(over: Partial<Project> = {}): Project {
+	return {
+		kind: "ready",
+		name: "Demo",
+		root: ROOT,
+		main: ROOT,
+		store: "",
+		worktrees: 1,
+		commands: false,
+		changes: [change("p2-b1-ship", 1, 3), change("p1-a2-other", 2, 2), change("other-change", 0, 2)],
+		archived: [archived("2026-02-01-old-work", "old-work", 0, 3)],
+		specs: [spec("base"), spec("ship")],
+		live: true,
+		plan: { path: PLAN_PATH, stamp: "p1" },
+		...over,
+	};
+}
+
+const TEXTS: Record<string, string> = {
+	[PLAN_PATH]: PLAN_TEXT,
+	[`${ROOT}/openspec/specs/base/spec.md`]: BASE_SPEC,
+	[`${ROOT}/openspec/specs/ship/spec.md`]: SHIP_SPEC,
+	[`${ROOT}/openspec/changes/p2-b1-ship/proposal.md`]: "# The proposal\n\nSome words.\n",
+};
+
+function methodsFor(texts: Readonly<Record<string, string>> = TEXTS): Methods {
+	return {
+		refresh: async () => null,
+		files: async () => ["proposal.md"],
+		text: async ({ path }: { path: string }) => ({ kind: "text", text: texts[path] ?? "" }),
+		check: async () => ({ valid: true, issues: [] }),
+		commands: async () => false,
+	} as unknown as Methods;
+}
+
+const methods = methodsFor();
+
+let page: PageStandIns | undefined;
+
+afterEach(() => {
+	page?.close(context);
+	page = undefined;
+});
+
+async function open(): Promise<PageStandIns> {
+	page = await pageStandIns({}, context);
+	return page;
+}
+
+function Harness({
+	project: shown,
+	initial,
+	went,
+	methods: reader = methods,
+}: {
+	readonly project: Project;
+	readonly initial: SpotValue | undefined;
+	readonly went: (spot: SpotValue | undefined) => void;
+	readonly methods?: Methods;
+}) {
+	const [spot, setSpot] = useState<SpotValue | undefined>(initial);
+	return (
+		<div style={{ overflowY: "auto" }}>
+			<ProjectView
+				folder={ROOT}
+				go={(next) => {
+					went(next);
+					setSpot(next);
+				}}
+				methods={reader}
+				onAction={async () => {}}
+				onNew={async () => {}}
+				read={shown}
+				spot={spot}
+			/>
+		</div>
+	);
+}
+
+const click = async (on: PageStandIns, selector: string) => {
+	const element = await waitFor(() => {
+		const found = document.querySelector<HTMLElement>(selector);
+		assert.ok(found, `missing ${selector}`);
+		return found;
+	});
+	await on.user.click(element);
+};
+
+const text = () => document.body.textContent ?? "";
+
+describe("project view: plan", () => {
+	it("shows a Plan segment before Active only with a PLAN.md", async () => {
+		const on = await open();
+		on.render(<Harness initial={{ list: "active" }} project={project()} went={() => {}} />);
+		await waitFor(() => assert.ok(document.querySelector("[data-openspec-list]")));
+		assert.deepEqual(
+			[...document.querySelectorAll("[data-openspec-list]")].map((item) => item.getAttribute("data-openspec-list")),
+			["plan", "active", "archived", "specs"],
+		);
+		on.render(<Harness initial={{ list: "active" }} project={project({ plan: undefined })} went={() => {}} />);
+		await waitFor(() =>
+			assert.deepEqual(
+				[...document.querySelectorAll("[data-openspec-list]")].map((item) =>
+					item.getAttribute("data-openspec-list"),
+				),
+				["active", "archived", "specs"],
+			),
+		);
+	});
+
+	it("shows the index, the raw file and the trail back", async () => {
+		const on = await open();
+		const went: (SpotValue | undefined)[] = [];
+		on.render(<Harness initial={{ list: "active" }} project={project()} went={(spot) => went.push(spot)} />);
+		await click(on, '[data-openspec-list="plan"]');
+		await waitFor(() => assert.ok(document.querySelector("[data-openspec-plan-progress]")));
+		assert.equal(
+			document.querySelector("[data-openspec-plan-progress]")?.getAttribute("data-openspec-plan-progress"),
+			"1/3",
+		);
+		assert.ok(document.querySelector('[data-openspec-wait="P2-B1>P1-A1"]'));
+		assert.ok(document.querySelector('[data-openspec-wait="P1-A2>P1-A1"]'));
+		assert.match(
+			document.querySelector('[data-openspec-wait="P2-B1>P1-A1"]')?.textContent ?? "",
+			/P2-B1.*waits for.*P1-A1/,
+		);
+		assert.ok(document.querySelector('[data-openspec-open-work="Open-work folders"]'));
+		assert.ok(document.querySelector('[data-openspec-open-work="Ada"]'));
+		const p1 = document.querySelector('[data-openspec-milestone="P1"]');
+		const p2 = document.querySelector('[data-openspec-milestone="P2"]');
+		assert.ok(p1 && p2);
+		assert.ok(document.querySelector('[data-openspec-milestone-progress="done"]'));
+		assert.match(p1.textContent ?? "", /Done/);
+		assert.match(p1.textContent ?? "", /done/);
+		assert.match(p2.textContent ?? "", /Open/);
+		assert.match(p2.textContent ?? "", /1\/3/);
+		assert.deepEqual(went, [{ list: "plan" }]);
+		await click(on, "[data-openspec-plan-raw-link]");
+		await waitFor(() => assert.ok(document.querySelector("[data-openspec-plan-raw]")));
+		assert.match(text(), /PLAN — Demo/);
+		await click(on, "[data-openspec-back]");
+		await waitFor(() => assert.ok(document.querySelector("[data-openspec-plan-progress]")));
+	});
+
+	it("opens a milestone, a task with its dependencies and citations, and opens cited specs", async () => {
+		const on = await open();
+		on.render(<Harness initial={{ list: "plan" }} project={project()} went={() => {}} />);
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-milestone="P2"]')));
+		await click(on, '[data-openspec-milestone="P2"]');
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-milestone-page="P2"]')));
+		const milestoneText = text();
+		assert.match(milestoneText, /Second phase/);
+		assert.match(milestoneText, /Ship it/);
+		assert.match(milestoneText, /Open/);
+		const row = document.querySelector('[data-openspec-task="P2-B1"]');
+		assert.ok(row);
+		assert.match(row.textContent ?? "", /Wait for first task/);
+		assert.match(row.querySelector('[data-kind="open-work"]')?.textContent ?? "", /Ada/);
+		assert.match(row.textContent ?? "", /waits P1-A1/);
+		await click(on, '[data-openspec-task="P2-B1"]');
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-task-page="P2-B1"]')));
+		assert.match(text(), /Wait for first task\. needs P1-A1/);
+		assert.ok(document.querySelector('[data-openspec-edge="waits"]'));
+		assert.equal(document.querySelector("[data-openspec-dependencies]")?.textContent?.includes("P1-A1"), true);
+		assert.match(document.querySelector('[data-openspec-lands-in="p2-b1-ship"]')?.textContent ?? "", /p2-b1-ship/);
+		assert.match(document.querySelector('[data-openspec-lands-in="p2-b1-ship"]')?.textContent ?? "", /1\/3/);
+		await click(on, "[data-openspec-spec-link]");
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-spec-page="ship"]')));
+		await click(on, "[data-openspec-back]");
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-task-page="P2-B1"]')));
+		await click(on, "[data-openspec-back]");
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-milestone-page="P2"]')));
+		await click(on, "[data-openspec-back]");
+		await waitFor(() => assert.ok(document.querySelector("[data-openspec-plan-progress]")));
+		// P1-A2's other cited change and its own citation.
+		await click(on, '[data-openspec-milestone="P1"]');
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-milestone-page="P1"]')));
+		assert.match(text(), /Done 2026-01-01: wrapped up/);
+		await click(on, '[data-openspec-task="P1-A2"]');
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-task-page="P1-A2"]')));
+		assert.ok(document.querySelector('[data-openspec-change-link="p1-a2-other"]'));
+		assert.ok(document.querySelector('[data-openspec-change-link="other-change"]'));
+		assert.ok(document.querySelector('[data-openspec-edge="waits"]'));
+		await click(on, "[data-openspec-back]");
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-milestone-page="P1"]')));
+		await click(on, '[data-openspec-task="P1-A3"]');
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-task-page="P1-A3"]')));
+		assert.ok(document.querySelector('[data-openspec-edge="replaced-by"]'));
+		assert.ok(document.querySelector('[data-openspec-edge="ships-with"]'));
+		assert.match(document.querySelector('[data-openspec-edge="replaced-by"]')?.textContent ?? "", /P1-A1/);
+		assert.match(document.querySelector('[data-openspec-edge="ships-with"]')?.textContent ?? "", /P1-A2/);
+		const citedArchived = document.querySelector('[data-openspec-change-link="2026-02-01-old-work"]');
+		assert.ok(citedArchived);
+		assert.match(citedArchived.textContent ?? "", /old-work/);
+		assert.match(citedArchived.textContent ?? "", /0\/3/);
+		await click(on, '[data-openspec-edge="replaced-by"] [data-openspec-task-link="P1-A1"]');
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-task-page="P1-A1"]')));
+		assert.ok(document.querySelector('[data-openspec-edge="unblocks"]'));
+		assert.ok(document.querySelector('[data-openspec-edge="replaces"]'));
+	});
+
+	it("draws a spec page with cited by, purpose first and folded requirements", async () => {
+		const on = await open();
+		on.render(<Harness initial={{ list: "specs" }} project={project()} went={() => {}} />);
+		await click(on, '[data-openspec-spec="base"]');
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-spec-page="base"]')));
+		const cited = document.querySelector('[data-openspec-spec-cited="base"]');
+		assert.ok(cited);
+		assert.match(cited.textContent ?? "", /Cited by/);
+		assert.match(cited.textContent ?? "", /P1-A1/);
+		assert.match(cited.textContent ?? "", /P1-A2/);
+		const purpose = document.querySelector("[data-openspec-purpose]");
+		const requirements = document.querySelector("[data-openspec-requirements]");
+		assert.ok(purpose && requirements);
+		assert.ok(
+			(purpose.compareDocumentPosition(requirements) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+			"purpose comes first",
+		);
+		assert.match(purpose.textContent ?? "", /Keeps things steady/);
+		assert.match(purpose.textContent ?? "", /Owns: the base/);
+		assert.match(requirements.textContent ?? "", /Requirements 2/);
+		assert.equal(document.querySelectorAll('[data-openspec-folded="Steady"]').length, 1);
+		assert.equal(text().includes("The system SHALL stay steady."), false);
+		await on.user.click(document.querySelector('[data-openspec-folded="Steady"]')!);
+		await waitFor(() => assert.match(text(), /The system SHALL stay steady\./));
+		// The whole file is offered as a folded row, with its copy button, so no section is lost.
+		const whole = document.querySelector('[data-openspec-folded="Whole file"]');
+		assert.ok(whole);
+		await on.user.click(whole);
+		await waitFor(() => assert.ok(document.querySelector("[data-openspec-spec-whole] [data-openspec-copy]")));
+		assert.match(document.querySelector("[data-openspec-spec-whole]")?.textContent ?? "", /Requirements/);
+		// The purpose's relative link opens the other spec page.
+		await click(on, '[data-openspec-link="../ship/spec.md"]');
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-spec-page="ship"]')));
+		await click(on, "[data-openspec-back]");
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-spec-page="base"]')));
+		await click(on, "[data-openspec-back]");
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-spec="base"]')));
+	});
+
+	it("shows Plan item and Cited by strips on a change page, and follows their task links", async () => {
+		const on = await open();
+		on.render(<Harness initial={{ list: "active" }} project={project()} went={() => {}} />);
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-change="p2-b1-ship"]')));
+		await click(on, '[data-openspec-change="p2-b1-ship"]');
+		await waitFor(() => assert.ok(document.querySelector("[data-openspec-plan-strip]")));
+		const strip = document.querySelector("[data-openspec-plan-strip]");
+		assert.ok(strip);
+		const back = document.querySelector("[data-openspec-back]");
+		assert.ok(back);
+		assert.ok(
+			(back.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+			"the strip comes below Back",
+		);
+		assert.match(strip.textContent ?? "", /Plan item/);
+		assert.match(strip.textContent ?? "", /P2-B1/);
+		await click(on, '[data-openspec-plan-strip] [data-openspec-task-link="P2-B1"]');
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-task-page="P2-B1"]')));
+		await click(on, "[data-openspec-back]");
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-open="p2-b1-ship"]')));
+		await click(on, "[data-openspec-back]");
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-change="other-change"]')));
+		await click(on, '[data-openspec-change="other-change"]');
+		await waitFor(() => assert.ok(document.querySelector("[data-openspec-plan-strip]")));
+		assert.match(document.querySelector("[data-openspec-plan-strip]")?.textContent ?? "", /Cited by/);
+		assert.match(document.querySelector("[data-openspec-strip]")?.textContent ?? "", /Cited by/);
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-strip="cited-by"]')));
+		assert.ok(document.querySelector('[data-openspec-strip="cited-by"] [data-openspec-task-link="P1-A2"]'));
+		// An archived change carries the same strip, with the task citing its archive folder.
+		await click(on, "[data-openspec-back]");
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-list="archived"]')));
+		await click(on, '[data-openspec-list="archived"]');
+		await click(on, '[data-openspec-archived="2026-02-01-old-work"]');
+		await waitFor(() => assert.ok(document.querySelector("[data-openspec-plan-strip]")));
+		await waitFor(() =>
+			assert.ok(document.querySelector('[data-openspec-strip="cited-by"] [data-openspec-task-link="P1-A3"]')),
+		);
+	});
+
+	it("shows only the raw PLAN.md when no milestones parse", async () => {
+		const on = await open();
+		const notePath = `${ROOT}/NOTE.md`;
+		const noMilestones = project({ plan: { path: notePath, stamp: "n1" } });
+		const noteMethods = methodsFor({ ...TEXTS, [notePath]: "# Just notes\n\nSome words.\n" });
+		on.render(<Harness initial={{ list: "plan" }} methods={noteMethods} project={noMilestones} went={() => {}} />);
+		await waitFor(() => assert.ok(document.querySelector("[data-openspec-plan-raw]")));
+		assert.match(text(), /Just notes/);
+		assert.equal(document.querySelector("[data-openspec-plan-progress]"), null);
+		assert.equal(document.querySelector("[data-openspec-plan-raw-link]"), null);
+	});
+
+	it("keeps a plan spot through the address", () => {
+		for (const spot of [
+			{ list: "plan" },
+			{ list: "plan", item: "P2" },
+			{ list: "plan", item: "P2-B1" },
+			{ list: "plan", item: "PLAN.md" },
+		] as const) {
+			assert.deepEqual(spotRoute.parse(spotRoute.format(spot))?.value, spot);
+		}
+	});
+
+	it("does not push a trail entry for a change tab", async () => {
+		const on = await open();
+		const tabbed = project({
+			changes: [
+				{
+					...change("p2-b1-ship", 1, 3),
+					artifacts: [
+						{ id: "proposal", output: "proposal.md", state: "done" },
+						{ id: "tasks", output: "tasks.md", state: "done" },
+					],
+				},
+			],
+		});
+		const texts = {
+			...TEXTS,
+			[`${ROOT}/openspec/changes/p2-b1-ship/tasks.md`]: "# Tasks\n\n## 1. All\n- [ ] a\n",
+		};
+		const tabMethods = {
+			...methodsFor(texts),
+			files: async () => ["proposal.md", "tasks.md"],
+		} as unknown as Methods;
+		on.render(<Harness initial={{ list: "active" }} methods={tabMethods} project={tabbed} went={() => {}} />);
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-change="p2-b1-ship"]')));
+		await click(on, '[data-openspec-change="p2-b1-ship"]');
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-open="p2-b1-ship"]')));
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-part="tasks"]')));
+		await click(on, '[data-openspec-part="tasks"]');
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-file$="/tasks.md"]')));
+		await click(on, "[data-openspec-back]");
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-change="p2-b1-ship"]')));
+	});
+
+	it("returns to the page left with its scroll", async () => {
+		const on = await open();
+		on.render(<Harness initial={{ list: "active" }} project={project()} went={() => {}} />);
+		await click(on, '[data-openspec-list="plan"]');
+		await waitFor(() => assert.ok(document.querySelector("[data-openspec-plan-progress]")));
+		const scroller = document.querySelector<HTMLElement>('[style*="overflow-y"]');
+		assert.ok(scroller);
+		Object.defineProperty(scroller, "scrollTop", { configurable: true, writable: true, value: 40 });
+		await click(on, '[data-openspec-milestone="P2"]');
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-milestone-page="P2"]')));
+		scroller.scrollTop = 0;
+		await click(on, "[data-openspec-back]");
+		await waitFor(() => assert.ok(document.querySelector("[data-openspec-plan-progress]")));
+		await waitFor(() => assert.equal(scroller.scrollTop, 40));
+	});
+});
