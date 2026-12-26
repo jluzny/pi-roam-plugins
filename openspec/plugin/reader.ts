@@ -361,8 +361,11 @@ async function checkoutsOf(env: ExecutionEnv, root: string, context: Context): P
 		const lines = block.split("\n");
 		const top = lines[0]?.replace(/^worktree /, "");
 		if (top === undefined || lines.includes("bare") || lines.some((line) => line.startsWith("prunable"))) continue;
+		const here = below === "" ? top : `${top}/${below}`;
+		// A detached worktree is a snapshot (a deploy, a pinned build), its copies stale: read only when asked from it.
+		if (at > 0 && here !== root && lines.includes("detached")) continue;
 		checkouts.push({
-			root: below === "" ? top : `${top}/${below}`,
+			root: here,
 			worktree: at === 0 ? "" : nameOf(top),
 			branch: lines.find((line) => line.startsWith("branch "))?.replace("branch refs/heads/", "") ?? "",
 		});

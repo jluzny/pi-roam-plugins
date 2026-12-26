@@ -23,15 +23,17 @@ export function requestFor(action: Action, change: Pick<Change, "name" | "root">
 	if (from.commands) return `/${COMMANDS[action]} ${name}${elsewhere} `;
 	const at = from.store === "" ? "" : ` in the OpenSpec store "${from.store}"`;
 	const what = `the OpenSpec change "${name}"${at}${elsewhere}`;
+	// A project may have its own way (branches, review, merge) that `openspec` knows nothing of.
+	const rules = action === "implement" || action === "archive" ? " Where the project's AGENTS.md says how, do it that way." : "";
 	switch (action) {
 		case "implement":
-			return `Implement ${what}. Start with \`openspec instructions apply --change "${name}" --json\` and follow what it says. `;
+			return `Implement ${what}. Start with \`openspec instructions apply --change "${name}" --json\` and follow what it says.${rules} `;
 		case "update":
 			return `Update the plan of ${what}: read its files (\`openspec status --change "${name}" --json\` lists them), then change this: `;
 		case "explore":
 			return `Let's think through ${what}. Read its files first and change nothing. My question: `;
 		case "archive":
-			return `Archive ${what}. Start with \`openspec instructions archive --change "${name}" --json\` and follow what it says. `;
+			return `Archive ${what}. Start with \`openspec instructions archive --change "${name}" --json\` and follow what it says.${rules} `;
 	}
 }
 

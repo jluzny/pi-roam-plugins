@@ -161,6 +161,26 @@ it("follows the files: a ticked task shows by itself, within 5 seconds", async (
 	});
 });
 
+it("leaves out a detached worktree's copy, unless asked from it", async () => {
+	const deploy = join(repo, ".worktrees/deploy");
+	run(repo, "git", "worktree", "add", "-q", "--detach", deploy);
+	try {
+		await put(deploy, { "openspec/changes/dev-9-stale/proposal.md": "# Stale\n" });
+		await as(owner, async (ctx) => {
+			const names = async (folder: string) => {
+				const ref = await planning(ctx, folder);
+				await ref.refresh(ctx);
+				const read = (await until(ref.read, ready, within("the project", ctx))) as Project;
+				return read.changes.map(({ name }) => name);
+			};
+			assert.ok(!(await names(repo)).includes("dev-9-stale"));
+			assert.ok((await names(deploy)).includes("dev-9-stale"));
+		});
+	} finally {
+		run(repo, "git", "worktree", "remove", "--force", deploy);
+	}
+});
+
 it("lists and reads a change's files, checks it, and writes nothing", async () => {
 	const before = await everything(repo);
 	await as(owner, async (ctx) => {
