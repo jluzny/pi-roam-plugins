@@ -23,10 +23,11 @@ Git subtrees: ordinary folders here, linked to their upstream's history. Keep th
 | Folder | Upstream repository and folder |
 | --- | --- |
 | `alerts/` | <https://github.com/jan-bures/pi-roam-plugins> `alerts/` |
+| `tasks/plugin/` | <https://github.com/shariqriazz/pi-roam-power-pack> `plugins/tasks/` (name stays `powerpack.tasks`) |
 | `compaction/` | <https://github.com/jan-bures/pi-roam-plugins> `compaction/` |
 | `openspec/plugin/` | <https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins> `openspec-view/` (plugin name stays `superdao.openspec`) |
 
-- From upstream: `scripts/upstream.sh alerts|compaction|openspec`, on a clean tree; then resolve, check and test.
+- From upstream: `scripts/upstream.sh alerts|compaction|openspec|tasks`, on a clean tree; then resolve, check and test.
 - Never squash or rebase away the link and upstream merge commits: they are the next update's base.
 - Commit general fixes apart from our own (IBKR or owner-specific) changes, so they can go upstream.
 - To upstream: `git format-patch --relative=<folder>`, then `git am --directory=<upstream folder>` in a GitHub fork of

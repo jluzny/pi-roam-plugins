@@ -25,7 +25,6 @@ import {
 	thingTools,
 	WORKSPACE_FROM,
 } from "@earendil-works/pi-roam/v1/worker/harness";
-import { truncateText } from "../../shared/text.ts";
 import {
 	MAX_TASK_ITEMS,
 	summarizeTasks,
@@ -38,6 +37,7 @@ import {
 	TaskStatus,
 	TaskSummary,
 } from "./contract.ts";
+import { truncateText } from "./text.ts";
 
 type Held = HeldThing<typeof TaskListKind>;
 

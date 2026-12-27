@@ -1,0 +1,10 @@
+{
+	"name": "powerpack-tasks",
+	"version": "0.2.1",
+	"private": true,
+	"type": "module",
+	"license": "MIT",
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.10.0"
+	}
+}

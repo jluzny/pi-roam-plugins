@@ -8,6 +8,7 @@ The plugins I use in [Pi Roam](https://pi.dev).
 | [`compaction`](compaction/plugin/README.md) | Long conversations summarized earlier, from a size you choose | [jan-bures](https://github.com/jan-bures/pi-roam-plugins), with changes |
 | [`maki-memory`](maki-memory/plugin/README.md) | maki's project memory notes, shared with maki | this repository |
 | [`openspec`](openspec/plugin/README.md) | A project's OpenSpec changes and specs beside the chat | [Superdao](https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins) (MIT), with changes |
+| [`tasks`](tasks/plugin/README.md) | A session's checklist, shared by the agent and you | [Shariq Riaz](https://github.com/shariqriazz/pi-roam-power-pack) (MIT) |
 | [`switcher`](switcher/plugin/README.md) | Ctrl+Tab through sessions and subagents | this repository |
 
 Each folder has `plugin/`, which Pi runs, and its tests. The plugins work without each other.
@@ -30,7 +31,7 @@ Pi runs the plugins from these folders: keep them where they are. After an edit,
 
 After a Pi Roam update look first at `switcher`, which reads marks in Pi's own page.
 
-`alerts`, `compaction` and `openspec` are git subtrees of their sources: `scripts/upstream.sh <name>` merges what is new there.
+`alerts`, `compaction`, `openspec` and `tasks` are git subtrees of their sources: `scripts/upstream.sh <name>` merges what is new there.
 
 ## Credits
 
@@ -40,15 +41,16 @@ Much of the work here is other people's.
   and this repository began as a fork of his, with its tooling and ways of testing.
 - **Superdao** and [T3 Labs](https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins): `openspec` is their
   `openspec-view`.
+- **Shariq Riaz**, [pi-roam-power-pack](https://github.com/shariqriazz/pi-roam-power-pack): `tasks` is his plugin.
 - **Tony Solomonik**: `maki-memory` is a port of the memory plugin of his maki.
 - **Dan Bachelder**, [pi-roam-threads](https://github.com/dbachelder/pi-roam-threads): `switcher` adapts his work to
   tell what is waiting for you.
 
-I follow the upstream of `alerts`, `compaction` and `openspec`, and will offer any relevant
+I follow the upstream of `alerts`, `compaction`, `openspec` and `tasks`, and will offer any relevant
 fix or improvement made here to its authors. If you are one of them and see something you want, or something I should
 credit differently, a pull request is welcome.
 
 ## License
 
-[MIT](LICENSE). `openspec` and `maki-memory` keep their authors' notices
-([openspec](openspec/plugin/LICENSE), [maki-memory](maki-memory/plugin/LICENSE)).
+[MIT](LICENSE). `openspec`, `maki-memory` and `tasks` keep their authors' notices
+([openspec](openspec/plugin/LICENSE), [maki-memory](maki-memory/plugin/LICENSE), [tasks](tasks/plugin/LICENSE)).
