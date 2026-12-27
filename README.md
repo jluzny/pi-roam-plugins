@@ -31,19 +31,19 @@ After a Pi Roam update look first at `switcher`, which reads marks in Pi's own p
 
 `compaction` and `openspec` are git subtrees of their sources: `scripts/upstream.sh <name>` merges what is new there.
 
-## Thanks
+## Credits
 
-Much of the good work here is other people's, and I am grateful to them for sharing it.
+Much of the work here is other people's.
 
 - **Jan Bureš**, [pi-roam-plugins](https://github.com/jan-bures/pi-roam-plugins): `compaction` is his plugin, and this
-  repository began as a fork of his, with its tooling and ways of testing. Thank you, Jan.
+  repository began as a fork of his, with its tooling and ways of testing.
 - **Superdao** and [T3 Labs](https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins): `openspec` is their
-  `openspec-view`, which gave me a solid OpenSpec pane to build on. Thank you.
-- **Tony Solomonik**: `maki-memory` is a port of the memory plugin of his maki. Thank you, Tony.
+  `openspec-view`.
+- **Tony Solomonik**: `maki-memory` is a port of the memory plugin of his maki.
 - **Dan Bachelder**, [pi-roam-threads](https://github.com/dbachelder/pi-roam-threads): `switcher` adapts his work to
-  tell what is waiting for you. Thank you, Dan.
+  tell what is waiting for you.
 
-I mean to give back, not only take: I follow the upstream of `compaction` and `openspec`, and will offer any relevant
+I follow the upstream of `compaction` and `openspec`, and will offer any relevant
 fix or improvement made here to its authors. If you are one of them and see something you want, or something I should
 credit differently, a pull request is welcome.
 
