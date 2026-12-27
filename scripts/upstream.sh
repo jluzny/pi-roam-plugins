@@ -1,11 +1,12 @@
 #!/bin/sh
-# Merges a borrowed plugin's upstream changes into its folder: `scripts/upstream.sh compaction|openspec`.
+# Merges a borrowed plugin's upstream changes into its folder: `scripts/upstream.sh alerts|compaction|openspec`.
 # Upstream is a monorepo, so its one folder is split out first; the split always gives the same commits.
 set -eu
 case "${1:-}" in
+alerts) url=https://github.com/jan-bures/pi-roam-plugins from=alerts to=alerts ;;
 compaction) url=https://github.com/jan-bures/pi-roam-plugins from=compaction to=compaction ;;
 openspec) url=https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins from=openspec-view to=openspec/plugin ;;
-*) echo "usage: $0 compaction|openspec" >&2; exit 2 ;;
+*) echo "usage: $0 alerts|compaction|openspec" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
 [ -z "$(git status --porcelain)" ] || { echo "commit or stash your changes first" >&2; exit 1; }

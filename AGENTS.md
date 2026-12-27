@@ -17,15 +17,16 @@ folders, and any apply delivers every pending edit in all of them, so finish and
   (`HEAVY_TIMEOUT` seconds, 420 by default). Plain `tsc` and `biome` need no lock.
 
 ## Borrowed plugins
-Git subtrees: ordinary folders here, linked to their upstream's history. Keep their `LICENSE` (compaction's is the root
-one).
+Git subtrees: ordinary folders here, linked to their upstream's history. Keep their `LICENSE` (the root one covers
+`alerts` and `compaction`).
 
 | Folder | Upstream repository and folder |
 | --- | --- |
+| `alerts/` | <https://github.com/jan-bures/pi-roam-plugins> `alerts/` |
 | `compaction/` | <https://github.com/jan-bures/pi-roam-plugins> `compaction/` |
 | `openspec/plugin/` | <https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins> `openspec-view/` (plugin name stays `superdao.openspec`) |
 
-- From upstream: `scripts/upstream.sh compaction|openspec`, on a clean tree; then resolve, check and test.
+- From upstream: `scripts/upstream.sh alerts|compaction|openspec`, on a clean tree; then resolve, check and test.
 - Never squash or rebase away the link and upstream merge commits: they are the next update's base.
 - Commit general fixes apart from our own (IBKR or owner-specific) changes, so they can go upstream.
 - To upstream: `git format-patch --relative=<folder>`, then `git am --directory=<upstream folder>` in a GitHub fork of

@@ -4,6 +4,7 @@ The plugins I use in [Pi Roam](https://pi.dev).
 
 | Folder | What it does | Source |
 | --- | --- | --- |
+| [`alerts`](alerts/plugin/README.md) | Push alerts on phone and desktop when an agent needs you, fails or finishes | [jan-bures](https://github.com/jan-bures/pi-roam-plugins) |
 | [`compaction`](compaction/plugin/README.md) | Long conversations summarized earlier, from a size you choose | [jan-bures](https://github.com/jan-bures/pi-roam-plugins), with changes |
 | [`maki-memory`](maki-memory/plugin/README.md) | maki's project memory notes, shared with maki | this repository |
 | [`openspec`](openspec/plugin/README.md) | A project's OpenSpec changes and specs beside the chat | [Superdao](https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins) (MIT), with changes |
@@ -29,21 +30,21 @@ Pi runs the plugins from these folders: keep them where they are. After an edit,
 
 After a Pi Roam update look first at `switcher`, which reads marks in Pi's own page.
 
-`compaction` and `openspec` are git subtrees of their sources: `scripts/upstream.sh <name>` merges what is new there.
+`alerts`, `compaction` and `openspec` are git subtrees of their sources: `scripts/upstream.sh <name>` merges what is new there.
 
 ## Credits
 
 Much of the work here is other people's.
 
-- **Jan Bureš**, [pi-roam-plugins](https://github.com/jan-bures/pi-roam-plugins): `compaction` is his plugin, and this
-  repository began as a fork of his, with its tooling and ways of testing.
+- **Jan Bureš**, [pi-roam-plugins](https://github.com/jan-bures/pi-roam-plugins): `alerts` and `compaction` are his plugins,
+  and this repository began as a fork of his, with its tooling and ways of testing.
 - **Superdao** and [T3 Labs](https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins): `openspec` is their
   `openspec-view`.
 - **Tony Solomonik**: `maki-memory` is a port of the memory plugin of his maki.
 - **Dan Bachelder**, [pi-roam-threads](https://github.com/dbachelder/pi-roam-threads): `switcher` adapts his work to
   tell what is waiting for you.
 
-I follow the upstream of `compaction` and `openspec`, and will offer any relevant
+I follow the upstream of `alerts`, `compaction` and `openspec`, and will offer any relevant
 fix or improvement made here to its authors. If you are one of them and see something you want, or something I should
 credit differently, a pull request is welcome.
 
