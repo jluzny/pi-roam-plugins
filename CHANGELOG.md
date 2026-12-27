@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.1]
+
+- Version bump to match workspace release.
+
 ## [0.2.0]
 
 - Version bump to match `pi-roam-power-pack` `0.2.0`.
