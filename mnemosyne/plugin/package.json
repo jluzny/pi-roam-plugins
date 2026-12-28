@@ -1,0 +1,20 @@
+{
+	"name": "pi-mnemosyne",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"license": "MIT",
+	"description": "Agents recall and read facts from a Hermes Mnemosyne profile mapped to the place, read-only, through a small Python bridge that uses Hermes's own Mnemosyne.",
+	"keywords": [
+		"pi-roam-plugin"
+	],
+	"exports": {
+		"./contract": "./contract.ts"
+	},
+	"engines": {
+		"node": ">=26.15.1"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.11.0"
+	}
+}
