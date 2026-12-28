@@ -4,7 +4,7 @@
 	"private": true,
 	"type": "module",
 	"license": "MIT",
-	"description": "Agents recall and read facts from a Hermes Mnemosyne profile mapped to the place, read-only, through a small Python bridge that uses Hermes's own Mnemosyne.",
+	"description": "Agents recall, read and save facts in a Hermes Mnemosyne profile mapped to the place, through a small Python bridge that uses Hermes's own Mnemosyne.",
 	"keywords": [
 		"pi-roam-plugin"
 	],

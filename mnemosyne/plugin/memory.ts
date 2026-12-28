@@ -4,7 +4,7 @@
 import type { MemoryItem } from "./contract.ts";
 
 /** A profile that has never been chosen. */
-export const EMPTY_MEMORY = { profile: "", includeRaw: false } as const;
+export const EMPTY_MEMORY = { profile: "", includeRaw: false, allowSaving: false } as const;
 
 /** A Hermes profile name as the bridge accepts it: a folder name, never a path. */
 export const PROFILE_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -176,4 +176,35 @@ export function readText(profile: string, item: MemoryItem, pinned: boolean): st
 		item.project ? "for this project" : "",
 	].filter((part) => part !== "");
 	return `Hermes memory — profile "${profile}". ${meta.join(", ")}.\n${item.content}`;
+}
+
+/** The model's text for `remember`'s answer. */
+export function rememberText(profile: string, item: MemoryItem, duplicate: boolean): string {
+	const meta = [
+		item.source || "fact",
+		dayOf(item.timestamp),
+		`from ${originOf(item)}`,
+		`id ${item.id}`,
+		item.project ? "for this project" : "",
+	].filter((part) => part !== "");
+	const head = duplicate ? "Already in Hermes memory" : "Saved in Hermes memory";
+	return `${head} — profile "${profile}". ${meta.join(", ")}.\n${item.content}`;
+}
+
+/** The model's text for `correct`'s answer. */
+export function correctText(profile: string, item: MemoryItem, pinned: boolean): string {
+	const meta = [
+		item.source || "fact",
+		dayOf(item.timestamp),
+		`from ${originOf(item)}`,
+		`id ${item.id}`,
+		pinned ? "pinned" : "",
+		item.project ? "for this project" : "",
+	].filter((part) => part !== "");
+	return `Corrected in Hermes memory — profile "${profile}". ${meta.join(", ")}.\n${item.content}`;
+}
+
+/** The model's text for `forget`'s answer. */
+export function forgetText(profile: string, id: string): string {
+	return `Forgot id ${id} from Hermes memory — profile "${profile}".`;
 }

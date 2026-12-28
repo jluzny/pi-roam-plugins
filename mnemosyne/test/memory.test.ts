@@ -6,8 +6,11 @@ import { describe, it } from "node:test";
 import type { MemoryItem } from "../plugin/contract.ts";
 import {
 	CUT_MARK,
+	correctText,
+	forgetText,
 	readText,
 	recallText,
+	rememberText,
 	SECTION_LIMIT,
 	type SectionFact,
 	sectionText,
@@ -117,6 +120,35 @@ describe("tool answer wording", () => {
 		assert.ok(read.includes('profile "alpha"'));
 		assert.ok(read.includes("pinned"));
 		assert.ok(read.endsWith("Project Laps builds into dist/."));
+	});
+
+	it("names the profile, id and origin in remember, correct and forget answers", () => {
+		const saved = {
+			id: "abc123",
+			content: "Project Laps uses zephyr calibration.",
+			source: "preference",
+			timestamp: "2026-12-20T10:00:00.000000",
+			importance: 0.8,
+			scope: "global",
+			channelId: "project:laps",
+			authorId: "pi-roam",
+			veracity: "stated",
+			tier: "working",
+			raw: false,
+			project: true,
+		} satisfies MemoryItem;
+		const fresh = rememberText("alpha", saved, false);
+		assert.ok(fresh.startsWith('Saved in Hermes memory — profile "alpha".'));
+		assert.ok(fresh.includes("from Pi Roam"));
+		assert.ok(fresh.includes("id abc123"));
+		assert.ok(fresh.includes("for this project"));
+		assert.ok(fresh.endsWith("Project Laps uses zephyr calibration."));
+		const duplicate = rememberText("alpha", saved, true);
+		assert.ok(duplicate.startsWith('Already in Hermes memory — profile "alpha".'));
+		const corrected = correctText("alpha", saved, true);
+		assert.ok(corrected.startsWith('Corrected in Hermes memory — profile "alpha".'));
+		assert.ok(corrected.includes("pinned"));
+		assert.equal(forgetText("alpha", "abc123"), 'Forgot id abc123 from Hermes memory — profile "alpha".');
 	});
 
 	it("says plainly when nothing matched and raw rows were omitted", () => {

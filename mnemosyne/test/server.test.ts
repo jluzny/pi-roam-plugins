@@ -60,7 +60,7 @@ describe(
 			fixture?.close();
 		});
 
-		it("seeds one fixed Hermes memory thing at Pi, with no profile chosen and raw rows off", async () => {
+		it("seeds one fixed Hermes memory thing at Pi, with no profile chosen, raw rows off and saving off", async () => {
 			const place = await things.placeOf(seed, context);
 			assert.equal(place?.workspace, pi);
 			assert.equal(place?.name, "Hermes memory");
@@ -70,9 +70,10 @@ describe(
 					const ref = await c.get(HermesMemoryKind.contract, { workspace: pi, thing: seed });
 					const profile = await until(ref.profile!, (v) => v !== undefined, c);
 					const includeRaw = await until(ref.includeRaw!, (v) => v !== undefined, c);
-					return { profile, includeRaw };
+					const allowSaving = await until(ref.allowSaving!, (v) => v !== undefined, c);
+					return { profile, includeRaw, allowSaving };
 				}, context);
-				assert.deepEqual(value, { profile: "", includeRaw: false });
+				assert.deepEqual(value, { profile: "", includeRaw: false, allowSaving: false });
 			} finally {
 				await client.close(context);
 			}
@@ -89,12 +90,13 @@ describe(
 				assert.equal(afterProfile, "alpha");
 				const afterBoth = await client.root(async (c) => {
 					const ref = await c.get(HermesMemoryKind.contract, { workspace: pi, thing: seed });
-					await ref.set!({ includeRaw: true }, c);
+					await ref.set!({ includeRaw: true, allowSaving: true }, c);
 					const profile = await until(ref.profile!, (v) => v === "alpha", c);
 					const includeRaw = await until(ref.includeRaw!, (v) => v === true, c);
-					return { profile, includeRaw };
+					const allowSaving = await until(ref.allowSaving!, (v) => v === true, c);
+					return { profile, includeRaw, allowSaving };
 				}, context);
-				assert.deepEqual(afterBoth, { profile: "alpha", includeRaw: true });
+				assert.deepEqual(afterBoth, { profile: "alpha", includeRaw: true, allowSaving: true });
 				await assert.rejects(
 					client.root(async (c) => {
 						const ref = await c.get(HermesMemoryKind.contract, { workspace: pi, thing: seed });
@@ -104,7 +106,7 @@ describe(
 				// Back to a clean state for later tests.
 				await client.root(async (c) => {
 					const ref = await c.get(HermesMemoryKind.contract, { workspace: pi, thing: seed });
-					await ref.set!({ profile: "", includeRaw: false }, c);
+					await ref.set!({ profile: "", includeRaw: false, allowSaving: false }, c);
 				}, context);
 			} finally {
 				await client.close(context);

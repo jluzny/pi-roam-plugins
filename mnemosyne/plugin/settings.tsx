@@ -24,10 +24,10 @@ import { EMPTY_MEMORY } from "./memory.ts";
 import { messages } from "./messages.ts";
 
 /** The fields the form edits. */
-type Fields = { readonly profile: string; readonly includeRaw: boolean };
+type Fields = { readonly profile: string; readonly includeRaw: boolean; readonly allowSaving: boolean };
 
 /** What the Settings part reads of its thing. */
-export const SETTINGS_READ = ["profile", "includeRaw"] as const;
+export const SETTINGS_READ = ["profile", "includeRaw", "allowSaving"] as const;
 
 /** What the profile picker reads of the server's list. */
 const PROFILES_READ = ["profiles", "problem"] as const;
@@ -51,7 +51,7 @@ function FromThing({ thing, ...props }: Props & { readonly thing: ThingId }) {
 		props.workspace,
 		thing,
 		SETTINGS_READ,
-		(data): Fields => ({ profile: data.profile, includeRaw: data.includeRaw }),
+		(data): Fields => ({ profile: data.profile, includeRaw: data.includeRaw, allowSaving: data.allowSaving }),
 		EMPTY_MEMORY,
 	);
 	return start === undefined ? null : <MakeForm {...props} start={start} />;
@@ -66,7 +66,14 @@ function MakeForm({ blocked, onState, prefill, start }: Props & { readonly start
 		() =>
 			fields.profile === ""
 				? { kind: "missing", line: t("missingProfile") }
-				: { kind: "ready", input: { profile: fields.profile as ProfileName, includeRaw: fields.includeRaw } },
+				: {
+						kind: "ready",
+						input: {
+							profile: fields.profile as ProfileName,
+							includeRaw: fields.includeRaw,
+							allowSaving: fields.allowSaving,
+						},
+					},
 		[fields, t],
 	);
 	return (
@@ -81,6 +88,10 @@ function MakeForm({ blocked, onState, prefill, start }: Props & { readonly start
 				includeRaw={fields.includeRaw}
 				onRaw={blocked ? undefined : (on) => setFields({ ...fields, includeRaw: on })}
 			/>
+			<SavingRows
+				allowSaving={fields.allowSaving}
+				onSaving={blocked ? undefined : (on) => setFields({ ...fields, allowSaving: on })}
+			/>
 		</Stack>
 	);
 }
@@ -93,11 +104,13 @@ export function HermesMemorySettings({
 	const { t } = useMessages(messages);
 	const profile = useWatch(held.can.read?.profile);
 	const includeRaw = useWatch(held.can.read?.includeRaw);
+	const allowSaving = useWatch(held.can.read?.allowSaving);
 	const edit = readOnly ? undefined : held.can.edit;
 	const pickProfile = useAction(held);
 	const pickRaw = useAction(held);
-	if (profile === undefined || includeRaw === undefined) return null;
-	const pending = pickProfile.pending || pickRaw.pending;
+	const pickSaving = useAction(held);
+	if (profile === undefined || includeRaw === undefined || allowSaving === undefined) return null;
+	const pending = pickProfile.pending || pickRaw.pending || pickSaving.pending;
 	return (
 		<Stack aria-busy={pending} data-mnemosyne-settings="" gap="xxSmall">
 			<RowNote>{t("settingsNote")}</RowNote>
@@ -117,6 +130,13 @@ export function HermesMemorySettings({
 				onRaw={edit === undefined ? undefined : (on) => pickRaw.run((ctx) => edit.set({ includeRaw: on }, ctx))}
 			/>
 			<ErrorLine text={pickRaw.error} />
+			<SavingRows
+				allowSaving={allowSaving}
+				onSaving={
+					edit === undefined ? undefined : (on) => pickSaving.run((ctx) => edit.set({ allowSaving: on }, ctx))
+				}
+			/>
+			<ErrorLine text={pickSaving.error} />
 		</Stack>
 	);
 }
@@ -187,6 +207,28 @@ function RawRows({
 				description={t("includeRawLine")}
 				label={t("includeRawLabel")}
 				onChange={onRaw}
+			/>
+		</RowList>
+	);
+}
+
+/** The saving switch, as a row of its own. */
+function SavingRows({
+	allowSaving,
+	onSaving,
+}: {
+	readonly allowSaving: boolean;
+	readonly onSaving: ((on: boolean) => void) | undefined;
+}) {
+	const { t } = useMessages(messages);
+	return (
+		<RowList>
+			<SwitchRow
+				checked={allowSaving}
+				data={{ "data-mnemosyne-saving": "" }}
+				description={t("savingLine")}
+				label={t("savingLabel")}
+				onChange={onSaving}
 			/>
 		</RowList>
 	);

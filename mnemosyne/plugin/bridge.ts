@@ -1,7 +1,10 @@
-// The Python bridge process on the server: one process for every profile of one Hermes home, started on first use,
-// stopped when idle and started again after a crash or a timeout. JSON lines over stdin and stdout; no port, no token.
-// Every request waits at most `DEADLINE_MS` (half a second) once the bridge is ready; a start waits up to `START_MS`
-// once, since Python takes a moment to import Mnemosyne. A broken or slow bridge answers `unavailable`, never throws.
+// The Python bridge processes on the server: one read process and one write process per Hermes home, started lazily,
+// stopped when idle and started again after a crash or a timeout. Reads and writes have separate processes so a read
+// timeout (half a second) can never kill a write waiting for Hermes's database lock; writes run one at a time on the
+// write process. JSON lines over stdin and stdout; no port, no token. Every read waits at most `DEADLINE_MS` (half a
+// second) once the bridge is ready; a write waits up to `WRITE_DEADLINE_MS` (8 s) and a timeout tells the model the
+// write may or may not have been saved. A start waits up to `START_MS` once, since Python takes a moment to import
+// Mnemosyne. A broken or slow bridge answers `unavailable`, never throws.
 
 import { type ChildProcessByStdio, spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -10,12 +13,14 @@ import type { Readable, Writable } from "node:stream";
 import { BRIDGE_PYTHON } from "./bridge-script.ts";
 import { profileDbPath } from "./memory.ts";
 
-/** How long a request waits for a ready bridge: half a second. */
+/** How long a read waits for a ready bridge: half a second. */
 export const DEADLINE_MS = 500;
-/** How long a request that starts the bridge waits for Python to import Mnemosyne: a moment, once. */
+/** How long a request that starts a bridge waits for Python to import Mnemosyne: a moment, once. */
 export const START_MS = 5000;
 /** How long an unused bridge stays up. */
 export const DEFAULT_IDLE_MS = 5 * 60_000;
+/** How long a write may wait for the SQLite write lock and answer: 5 s busy timeout plus margin. */
+export const WRITE_DEADLINE_MS = 8000;
 
 export type BridgeReason =
 	| "no-python"
@@ -24,7 +29,15 @@ export type BridgeReason =
 	| "missing-profile"
 	| "raw-hidden"
 	| "bad-request"
-	| "bridge-error";
+	| "bridge-error"
+	| "too-long"
+	| "secret"
+	| "not-found"
+	| "not-ours"
+	| "missing-project"
+	| "no-project"
+	| "untested-version"
+	| "busy";
 
 /** Why the bridge gave no answer. */
 export type BridgeFailure = { readonly kind: "unavailable"; readonly reason: BridgeReason; readonly message: string };
@@ -36,12 +49,18 @@ export type BridgeOptions = {
 	/** This device's Hermes folder (`~/.hermes`), read when the bridge starts. */
 	readonly hermesHome: () => string;
 	readonly idleMs?: number;
+	/** The read deadline; writes use `WRITE_DEADLINE_MS` unless a request names its own. */
 	readonly deadlineMs?: number;
 	readonly startMs?: number;
 };
 
 /** A request line the bridge understands. */
 export type BridgeRequest = { readonly op: string } & Record<string, unknown>;
+
+/** The operations that write; they use the write process and never the read process. */
+const WRITE_OPS = new Set(["remember", "correct", "forget"]);
+
+type ProcKind = "read" | "write";
 
 /** The Hermes folder on This device: the plugin's override, Hermes's own variable, else `<home>/.hermes`. */
 export function resolveHermesHome(home: string): string {
@@ -117,6 +136,7 @@ type Pending = {
 };
 
 type Proc = {
+	readonly kind: ProcKind;
 	readonly child: ChildProcessByStdio<Writable, Readable, Readable>;
 	ready: boolean;
 	error: string | undefined;
@@ -126,13 +146,17 @@ type Proc = {
 	readonly waiters: { resolve: (outcome: true | BridgeFailure) => void; timer: ReturnType<typeof setTimeout> }[];
 };
 
-/** One Python bridge process, started lazily. */
+/** The Python bridge processes, started lazily: a read process (recall, read, pinned) and a write process (writes). */
 export class BridgeManager {
 	readonly #options: BridgeOptions;
-	#proc: Proc | undefined;
+	#procs: { read?: Proc; write?: Proc } = {};
 	#pending = new Map<number, Pending>();
 	#nextId = 1;
 	#idle: ReturnType<typeof setTimeout> | undefined;
+	/** Writes run one at a time on the write process, so a timeout's kill cannot lose an unsent queued write. */
+	#writeQueue: Promise<void> = Promise.resolve();
+	/** Bumped by `stop()`: writes queued before a stop never run or start a process after it. */
+	#stopEpoch = 0;
 
 	constructor(options: BridgeOptions) {
 		this.#options = options;
@@ -140,13 +164,58 @@ export class BridgeManager {
 
 	/** The Mnemosyne version the running bridge reported, when one ran. */
 	get version(): string | undefined {
-		return this.#proc?.version;
+		return this.#procs.read?.version ?? this.#procs.write?.version;
 	}
 
-	/** Sends one request. Never throws: a missing Python, a crash or the deadline answer `unavailable`. */
-	async request<T>(payload: BridgeRequest): Promise<BridgeOutcome<T>> {
+	/**
+	 * Sends one request. Never throws: a missing Python, a crash or the deadline answer `unavailable`. Reads use the
+	 * half-second read deadline (or `deadlineMs`); writes run on the separate write process with `WRITE_DEADLINE_MS`
+	 * unless `deadlineMs` is given. A write that times out reports that it may or may not have been saved.
+	 */
+	async request<T>(payload: BridgeRequest, options: { readonly deadlineMs?: number } = {}): Promise<BridgeOutcome<T>> {
+		const kind: ProcKind = WRITE_OPS.has(payload.op) ? "write" : "read";
+		const deadline =
+			options.deadlineMs ?? (kind === "write" ? WRITE_DEADLINE_MS : (this.#options.deadlineMs ?? DEADLINE_MS));
+		if (kind === "write") {
+			const epoch = this.#stopEpoch;
+			const run = this.#writeQueue.then(() => {
+				if (epoch !== this.#stopEpoch) return unavailable("broken", "the memory bridge was stopped");
+				return this.#requestOn("write", payload, deadline, epoch);
+			});
+			this.#writeQueue = run.then(
+				() => {},
+				() => {},
+			);
+			return run as Promise<BridgeOutcome<T>>;
+		}
+		return this.#requestOn("read", payload, deadline) as Promise<BridgeOutcome<T>>;
+	}
+
+	/** Stops both bridge processes now (a reload, the server stopping, a test's cleanup). Safe to call twice. */
+	stop(): void {
+		this.#stopEpoch++;
 		this.#clearIdle();
-		const started = this.#start();
+		const procs = new Set<Proc>();
+		for (const proc of [this.#procs.read, this.#procs.write]) if (proc !== undefined) procs.add(proc);
+		this.#procs = {};
+		for (const proc of procs) {
+			this.#settlePending(proc, unavailable("broken", "the memory bridge was stopped"));
+			this.#failWaiters(proc, unavailable("broken", "the memory bridge was stopped"));
+			this.#close(proc);
+		}
+	}
+
+	async #requestOn(
+		kind: ProcKind,
+		payload: BridgeRequest,
+		deadline: number,
+		epoch?: number,
+	): Promise<BridgeOutcome<unknown>> {
+		if (kind === "write" && epoch !== undefined && epoch !== this.#stopEpoch) {
+			return unavailable("broken", "the memory bridge was stopped");
+		}
+		this.#clearIdle();
+		const started = this.#start(kind);
 		if ("problem" in started) return unavailable("no-python", started.problem);
 		const proc = started.proc;
 		if (!proc.ready) {
@@ -154,24 +223,22 @@ export class BridgeManager {
 			if (ready !== true) return ready;
 		}
 		if (proc.error !== undefined) return unavailable("broken", proc.error);
-		const outcome = await this.#send(proc, payload);
+		const outcome = await this.#send(proc, payload, deadline);
+		if (
+			kind === "write" &&
+			outcome.kind === "unavailable" &&
+			(outcome.reason === "timeout" || outcome.reason === "broken")
+		) {
+			if (outcome.reason === "timeout") this.#kill(proc);
+			return unavailable(outcome.reason, `${outcome.message}; the write may or may not have been saved`);
+		}
 		if (outcome.kind === "unavailable" && outcome.reason === "timeout") this.#kill(proc);
-		return outcome as BridgeOutcome<T>;
+		return outcome;
 	}
 
-	/** Stops the bridge now (a reload, the server stopping, a test's cleanup). Safe to call twice. */
-	stop(): void {
-		this.#clearIdle();
-		const proc = this.#proc;
-		if (proc === undefined) return;
-		this.#proc = undefined;
-		this.#settlePending(proc, unavailable("broken", "the memory bridge was stopped"));
-		this.#failWaiters(proc, unavailable("broken", "the memory bridge was stopped"));
-		this.#close(proc);
-	}
-
-	#start(): { readonly proc: Proc } | { readonly problem: string } {
-		if (this.#proc !== undefined && !this.#proc.exited) return { proc: this.#proc };
+	#start(kind: ProcKind): { readonly proc: Proc } | { readonly problem: string } {
+		const existing = this.#procs[kind];
+		if (existing !== undefined && !existing.exited) return { proc: existing };
 		const hermesHome = this.#options.hermesHome();
 		const python = resolvePython(hermesHome);
 		if ("problem" in python) return { problem: python.problem };
@@ -199,6 +266,7 @@ export class BridgeManager {
 			return { problem: `the memory bridge could not start: ${(error as Error).message}` };
 		}
 		const proc: Proc = {
+			kind,
 			child,
 			ready: false,
 			error: undefined,
@@ -207,7 +275,7 @@ export class BridgeManager {
 			exited: false,
 			waiters: [],
 		};
-		this.#proc = proc;
+		this.#procs[kind] = proc;
 		let buffer = "";
 		child.stdout.setEncoding("utf8");
 		child.stdout.on("data", (chunk: string) => {
@@ -226,14 +294,14 @@ export class BridgeManager {
 		});
 		child.on("error", (error) => {
 			proc.exited = true;
-			if (this.#proc === proc) this.#proc = undefined;
+			this.#drop(kind, proc);
 			const failure = unavailable("no-python", `the memory bridge could not start: ${error.message}`);
 			this.#settlePending(proc, failure);
 			this.#failWaiters(proc, failure);
 		});
 		child.on("exit", (code, signal) => {
 			proc.exited = true;
-			if (this.#proc === proc) this.#proc = undefined;
+			this.#drop(kind, proc);
 			const detail = lastLine(proc.stderr) ?? `code ${code ?? "none"}, signal ${signal ?? "none"}`;
 			const failure = unavailable("broken", `the memory bridge stopped (${detail})`);
 			this.#settlePending(proc, failure);
@@ -243,6 +311,10 @@ export class BridgeManager {
 		child.unref();
 		child.stdin.on("error", () => {});
 		return { proc };
+	}
+
+	#drop(kind: ProcKind, proc: Proc): void {
+		if (this.#procs[kind] === proc) delete this.#procs[kind];
 	}
 
 	#onLine(proc: Proc, line: string): void {
@@ -264,13 +336,13 @@ export class BridgeManager {
 				clearTimeout(waiter.timer);
 				waiter.resolve(true);
 			}
-			this.#scheduleIdle();
+			if (this.#pending.size === 0) this.#scheduleIdle();
 			return;
 		}
 		const id = msg.req;
 		if (typeof id !== "number") return;
 		const entry = this.#pending.get(id);
-		if (entry === undefined) return;
+		if (entry === undefined || entry.proc !== proc) return;
 		this.#pending.delete(id);
 		clearTimeout(entry.timer);
 		if (msg.ok === true) {
@@ -296,9 +368,9 @@ export class BridgeManager {
 		});
 	}
 
-	#send(proc: Proc, payload: BridgeRequest): Promise<BridgeOutcome<unknown>> {
+	#send(proc: Proc, payload: BridgeRequest, deadline: number): Promise<BridgeOutcome<unknown>> {
+		this.#clearIdle();
 		const id = this.#nextId++;
-		const deadline = this.#options.deadlineMs ?? DEADLINE_MS;
 		return new Promise((resolve) => {
 			const timer = setTimeout(() => {
 				if (!this.#pending.delete(id)) return;
@@ -318,12 +390,18 @@ export class BridgeManager {
 
 	#scheduleIdle(): void {
 		this.#clearIdle();
-		const proc = this.#proc;
-		if (proc === undefined || this.#pending.size > 0) return;
+		if (this.#pending.size > 0) return;
 		const idle = this.#options.idleMs ?? DEFAULT_IDLE_MS;
 		this.#idle = setTimeout(() => {
 			this.#idle = undefined;
-			if (this.#proc === proc && this.#pending.size === 0) this.#stopChild(proc);
+			const procs = new Set<Proc>();
+			for (const proc of [this.#procs.read, this.#procs.write]) if (proc !== undefined) procs.add(proc);
+			if (this.#pending.size > 0) return;
+			this.#procs = {};
+			for (const proc of procs) {
+				this.#failWaiters(proc, unavailable("broken", "the memory bridge was stopped"));
+				this.#close(proc);
+			}
 		}, idle);
 		this.#idle.unref?.();
 	}
@@ -335,15 +413,8 @@ export class BridgeManager {
 		}
 	}
 
-	/** Stops an idle bridge: closing its stdin lets the loop end and the process exit; a stuck one is killed. */
-	#stopChild(proc: Proc): void {
-		if (this.#proc === proc) this.#proc = undefined;
-		this.#failWaiters(proc, unavailable("broken", "the memory bridge was stopped"));
-		this.#close(proc);
-	}
-
 	#kill(proc: Proc): void {
-		if (this.#proc === proc) this.#proc = undefined;
+		this.#drop(proc.kind, proc);
 		this.#settlePending(proc, unavailable("broken", "the memory bridge was stopped after a timeout"));
 		this.#failWaiters(proc, unavailable("broken", "the memory bridge was stopped after a timeout"));
 		this.#close(proc, true);
@@ -396,6 +467,14 @@ function reasonOf(kind: unknown): BridgeReason {
 		kind === "raw-hidden" ||
 		kind === "bad-request" ||
 		kind === "bridge-error" ||
+		kind === "too-long" ||
+		kind === "secret" ||
+		kind === "not-found" ||
+		kind === "not-ours" ||
+		kind === "missing-project" ||
+		kind === "no-project" ||
+		kind === "untested-version" ||
+		kind === "busy" ||
 		kind === "no-python" ||
 		kind === "timeout" ||
 		kind === "broken"
@@ -425,7 +504,7 @@ export function activeBridge(): BridgeManager | undefined {
 	return (globalThis as unknown as Record<symbol, BridgeManager | undefined>)[ACTIVE];
 }
 
-/** Stops the active bridge's process now, keeping it installed (its next request starts a new one). */
+/** Stops the active bridge's processes now, keeping it installed (its next request starts a new process). */
 export function stopActiveBridge(): void {
 	(globalThis as unknown as Record<symbol, BridgeManager | undefined>)[ACTIVE]?.stop();
 }

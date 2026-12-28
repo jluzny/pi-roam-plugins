@@ -28,6 +28,8 @@ export type Mapping =
 			readonly thing: HermesMemoryId;
 			readonly profile: string;
 			readonly includeRaw: boolean;
+			/** Whether agents may remember, correct and forget facts in this profile (off until a person turns it on). */
+			readonly allowSaving: boolean;
 			/** The project the session belongs to (its name, the same on both machines); `undefined` below Pi directly. */
 			readonly project: string | undefined;
 	  };
@@ -52,13 +54,17 @@ export async function resolveMapping(root: Ctx<PiRoamPrincipal>, session: Sessio
 	const thing = nearest === undefined ? undefined : idOf(HermesMemoryKind, nearest);
 	if (thing === undefined) return { kind: "none" };
 	const store = await root.get(HermesMemoryStore, {});
-	const value = (await store.values.get(thing, root)) ?? EMPTY_MEMORY;
-	if (value.profile === "") return { kind: "no-profile", thing };
+	const value = await store.values.get(thing, root);
+	const profile = value?.profile ?? EMPTY_MEMORY.profile;
+	const includeRaw = value?.includeRaw ?? EMPTY_MEMORY.includeRaw;
+	if (profile === "") return { kind: "no-profile", thing };
+	const saving = await store.saving.get(thing, root);
 	return {
 		kind: "profile",
 		thing,
-		profile: value.profile,
-		includeRaw: value.includeRaw,
+		profile,
+		includeRaw,
+		allowSaving: saving?.allowSaving ?? EMPTY_MEMORY.allowSaving,
 		project: await projectOf(root, workspace),
 	};
 }

@@ -1,28 +1,45 @@
 // The Python bridge script, run by Hermes's own Python (`mnemosyne-wrapper.json`) with `python -u -c <script>`. It is
 // kept in a TypeScript string so the server facet's bundle carries it: a bundled facet cannot read a file beside its
-// source. Read-only: it opens each profile's database with `mode=ro` and `PRAGMA query_only=ON`, never initializes a
-// database (no `init_db`, no `BeamMemory.__init__`), never migrates, never writes. It prints one JSON `ready` line,
-// then answers each JSON request line.
+// source. Reads open each profile's database read-only (`mode=ro`, `PRAGMA query_only=ON`) and never initialize a
+// database (no `init_db`, no `BeamMemory.__init__`), migrate or write. Writes use one separate read-write connection
+// per profile, only when the Mnemosyne version is the tested one (4.2.5), only on rows Pi Roam wrote, in short
+// transactions with `BEGIN IMMEDIATE` that also run Mnemosyne's own working-memory trim. It prints one JSON `ready`
+// line, then answers each JSON request line.
 
 export const BRIDGE_PYTHON = String.raw`import json
 import os
 import re
 import sqlite3
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
-# Read-only Mnemosyne bridge for Pi Roam. One process answers for every profile of one Hermes home.
+# Hermes memory bridge for Pi Roam. Each process answers for every profile of one Hermes home (a read process and a
+# write process, so a read timeout never kills a write in flight).
 #
-# Hermes notices nothing: every database is opened read-only (mode=ro, PRAGMA query_only=ON), recall is asked not to
-# count recalls (_track_recall=False) and not to write a provenance line (_skip_provenance=True). Embeddings are off in
-# this process (the server sets MNEMOSYNE_EMBEDDINGS_OFF=1), so no model is loaded, downloaded or cached and recall is
-# lexical (FTS5) only. The Mnemosyne classes are used without their constructors, which run DDL and migrations; this
-# file was written and tested against mnemosyne-memory 4.2.5 and reports its version on the ready line.
+# Hermes notices nothing: reads are read-only (mode=ro, PRAGMA query_only=ON) and recall is asked not to count recalls
+# (_track_recall=False) or write a provenance line (_skip_provenance=True). Embeddings are off in this process (the
+# server sets MNEMOSYNE_EMBEDDINGS_OFF=1), so no model is loaded, downloaded or cached and recall is lexical (FTS5)
+# only. Writes are Pi Roam's own rows (author_id='pi-roam', session_id='pi-roam', scope='global', pinned=1 in the same
+# insert), short BEGIN IMMEDIATE transactions on a separate connection, with no schema changes and no sleep, repair,
+# import or export. The Mnemosyne classes are used without their constructors, which run DDL and migrations; this file
+# was written and tested against mnemosyne-memory 4.2.5 and reports its version on the ready line. Writing is refused
+# on any other version; reading continues.
 
 PROFILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 RECALL_LIMIT_MAX = 20
 PINNED_ROWS_MAX = 200
+
+WRITE_TESTED_VERSION = "4.2.5"
+TEXT_LIMIT = 400
+PI_AUTHOR = "pi-roam"
+PI_SESSION = "pi-roam"
+SOURCES = {"identity": 0.9, "preference": 0.8, "fact": 0.7, "insight": 0.7}
+CORRECTION_IMPORTANCE = 0.8
+VERACITIES = ("stated", "tool", "inferred")
+TAGS_MAX = 8
+TAG_LENGTH_MAX = 32
 
 IMPORT_ERROR = None
 VERSION = None
@@ -67,6 +84,27 @@ def _load_vec(conn):
         pass  # vector tables need the extension; FTS5 recall works without it
 
 
+def _new_beam(conn, path):
+    beam = object.__new__(_beam.BeamMemory)
+    # What BeamMemory.__init__ would set, without its init_beam() DDL and migrations.
+    beam.session_id = PI_SESSION
+    beam.author_id = None
+    beam.author_type = None
+    beam.channel_id = None
+    beam.db_path = path
+    beam.use_cloud = False
+    beam.episodic_graph = None
+    beam.veracity_consolidator = None
+    beam.canonical = None
+    beam.annotations = None
+    beam.media = None
+    beam._event_emitter = None
+    beam._extraction_client = None
+    beam._extraction_buffer = []
+    beam.conn = conn
+    return beam
+
+
 _OPEN = {}
 
 
@@ -100,24 +138,61 @@ def _beam_for(profile):
         _load_vec(conn)
         conn.execute("PRAGMA query_only = ON")
         conn.execute("PRAGMA busy_timeout = 500")
-        beam = object.__new__(_beam.BeamMemory)
-        # What BeamMemory.__init__ would set, without its init_beam() DDL and migrations.
-        beam.session_id = "pi-roam"
-        beam.author_id = None
-        beam.author_type = None
-        beam.channel_id = None
-        beam.db_path = path
-        beam.use_cloud = False
-        beam.episodic_graph = None
-        beam.veracity_consolidator = None
-        beam.canonical = None
-        beam.annotations = None
-        beam.media = None
-        beam._event_emitter = None
-        beam._extraction_client = None
-        beam._extraction_buffer = []
-        beam.conn = conn
+        beam = _new_beam(conn, path)
         _OPEN[profile] = {"key": key, "conn": conn, "beam": beam}
+        return beam
+    except BadRequest:
+        raise
+    except Exception as exc:
+        raise BadRequest("bridge-error", "%s: %s" % (type(exc).__name__, exc))
+
+
+_WRITE = {}
+
+
+def _write_beam(profile):
+    """A read-write BeamMemory for profile, cached while its database file stays the same.
+
+    Only the tested Mnemosyne version may write; reads keep working on any version. The database is opened mode=rw so
+    a missing one is never created, WAL is left as Hermes set it, and every transaction is short.
+    """
+    if VERSION != WRITE_TESTED_VERSION:
+        raise BadRequest(
+            "untested-version",
+            "Saving is off: this bridge was tested with Mnemosyne %s and Hermes has %s. Reading still works."
+            % (WRITE_TESTED_VERSION, VERSION),
+        )
+    path = db_path(profile)
+    if not path.is_file():
+        raise BadRequest("missing-profile", "profile %r has no Mnemosyne database on this machine" % (profile,))
+    if _beam is None:
+        raise BadRequest("bridge-error", "Mnemosyne could not be loaded: %s" % (IMPORT_ERROR,))
+    try:
+        st = path.stat()
+        key = (st.st_dev, st.st_ino)
+        cached = _WRITE.get(profile)
+        if cached is not None and cached["key"] == key:
+            return cached["beam"]
+        if cached is not None:
+            try:
+                cached["conn"].close()
+            except Exception:
+                pass
+        factory = getattr(_beam, "_BeamConnection", sqlite3.Connection)
+        conn = sqlite3.connect(
+            "file:%s?mode=rw" % quote(str(path)),
+            uri=True,
+            check_same_thread=False,
+            factory=factory,
+            timeout=5.0,
+        )
+        conn.row_factory = sqlite3.Row
+        _load_vec(conn)
+        conn.execute("PRAGMA busy_timeout = 5000")
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA secure_delete = ON")
+        beam = _new_beam(conn, path)
+        _WRITE[profile] = {"key": key, "conn": conn, "beam": beam}
         return beam
     except BadRequest:
         raise
@@ -140,6 +215,15 @@ def _item(row, project):
         "raw": str(row.get("source") or "") == "conversation",
         "project": bool(project),
     }
+
+
+def _row_item(row, tier, project=None):
+    copied = dict(row)
+    copied["tier"] = tier
+    channel = str(copied.get("channel_id") or "")
+    if project is None:
+        project = channel.startswith("project:")
+    return _item(copied, bool(project))
 
 
 def _recall(beam, query, top_k, channel):
@@ -277,7 +361,7 @@ def op_read(args):
         if got is not None:
             row = dict(got)
             pinned = bool(row.pop("pinned", 0) or 0) if table == "working_memory" else False
-            row["tier"] = table
+            row["tier"] = "working" if table == "working_memory" else "episodic"
             break
     if row is None:
         return {"found": False}
@@ -313,7 +397,537 @@ def op_pinned(args):
     return {"facts": facts}
 
 
-HANDLERS = {"recall": op_recall, "read": op_read, "pinned": op_pinned}
+# --- Saving: the rules, refusals and writes -----------------------------------
+
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+DATE_LIKE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+UUID_RE = re.compile(r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
+IBAN_CANDIDATE_RE = re.compile(r"(?i)(?<![A-Z0-9])[A-Z]{2}\d{2}(?:[ .\-]?[A-Z0-9]){11,30}(?![A-Z0-9])")
+CARD_CANDIDATE_RE = re.compile(r"(?<![0-9A-Za-z])(?:\d[ .\-]?){13,19}(?![0-9A-Za-z])")
+PHONE_PAREN_RE = re.compile(r"(?<![\w+])(?:\+?\d{1,3}[ .\-]?)?\(\d{2,4}\)[ .\-]?\d{3,4}[ .\-]?\d{3,4}(?![\w-])")
+PHONE_SEPARATED_RE = re.compile(r"(?<![\w+-])(?:\+\d{1,3}[ .\-])?\d{3}[ .\-]\d{3}[ .\-]\d{4}(?![\w-])")
+ACCOUNT_CONTEXT_RE = re.compile(
+    r"(?i)\b(?:account|acct|routing|sort[\s-]?code|card)\b\s*(?:number|no\.?|num|#|id)?\s*(?:is|[:=])?\s*(?:\d[ .\-]?){6,}\d"
+)
+CREDENTIAL_ASSIGN_RE = re.compile(
+    r"""(?i)(?<![A-Za-z0-9_])["']?(?:password|passwd|pwd|passphrase|passcode|pass|secret|token|api[_\-\s]?key|access[_\-\s]?key|auth[_\-\s]?token|access[_\-\s]?token|refresh[_\-\s]?token|client[_\-\s]?secret|private[_\-\s]?key|secret[_\-\s]?key|credentials?)["']?\s*(?::|=|->)\s*(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)"""
+)
+BEARER_RE = re.compile(r"""(?i)\bbearer\s+(?:"[^"]+"|'[^']+'|[A-Za-z0-9._~+/=\-]{6,})""")
+SECRET_PATTERNS = (
+    ("a private key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+    ("a JSON web token", re.compile(r"\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{5,}")),
+    ("a bearer token", BEARER_RE),
+    ("an API key", re.compile(r"\b(?:sk|pk|rk)-(?:live-|test-|proj-)?[A-Za-z0-9_\-]{12,}")),
+    ("a GitHub token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")),
+    ("a Slack token", re.compile(r"\bxox[abprs]-[A-Za-z0-9\-]{10,}")),
+    ("an AWS key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("a Google key", re.compile(r"\bAIza[0-9A-Za-z_\-]{20,}")),
+    ("a long hex key", re.compile(r"\b[0-9a-fA-F]{32,}\b")),
+    (
+        "a token",
+        re.compile(
+            r"(?<![A-Za-z0-9_\-])(?=[A-Za-z0-9_\-]{32,}(?![A-Za-z0-9_\-]))"
+            r"(?=[A-Za-z0-9_\-]*[a-z])(?=[A-Za-z0-9_\-]*[A-Z])(?=[A-Za-z0-9_\-]*[0-9])"
+            r"[A-Za-z0-9_\-]{32,}"
+        ),
+    ),
+    ("a credential", CREDENTIAL_ASSIGN_RE),
+    (
+        "a password",
+        re.compile(r"(?i)\b(?:password|passwd|pwd|passphrase|passcode)\b\s*(?:is|was|[:=]|->)\s*\S+"),
+    ),
+    (
+        "a secret",
+        re.compile(
+            r"(?i)\b(?:api[\s_\-]?key|secret|token|access[\s_\-]?key|auth[\s_\-]?token|client[\s_\-]?secret"
+            r"|private[\s_\-]?key)\b\s*(?:is|was|[:=])\s*[A-Za-z0-9._\-/+]{8,}={0,2}"
+        ),
+    ),
+)
+
+
+def _luhn_valid(digits):
+    total = 0
+    double = False
+    for ch in reversed(digits):
+        value = ord(ch) - 48
+        if double:
+            value *= 2
+            if value > 9:
+                value -= 9
+        total += value
+        double = not double
+    return total % 10 == 0
+
+
+def _iban_valid(raw):
+    compact = re.sub(r"[ .\-]", "", raw).upper()
+    if not 15 <= len(compact) <= 34:
+        return False
+    if not re.match(r"^[A-Z]{2}\d{2}[A-Z0-9]+$", compact):
+        return False
+    rearranged = compact[4:] + compact[:4]
+    digits = "".join(str(ord(ch) - 55) if "A" <= ch <= "Z" else ch for ch in rearranged)
+    if not digits.isdigit():
+        return False
+    return int(digits) % 97 == 1
+
+
+def _phone_like(rx, text):
+    for match in rx.finditer(text):
+        digits = re.sub(r"\D", "", match.group(0))
+        if 8 <= len(digits) <= 15:
+            return True
+    return False
+
+
+def _has_account_number(text):
+    """A card, IBAN, account/routing number with context, or phone number; plain numbers stay facts."""
+    scrubbed = DATE_LIKE_RE.sub(" ", UUID_RE.sub(" ", text))
+    if ACCOUNT_CONTEXT_RE.search(scrubbed):
+        return True
+    for match in IBAN_CANDIDATE_RE.finditer(scrubbed):
+        if _iban_valid(match.group(0)):
+            return True
+    for match in CARD_CANDIDATE_RE.finditer(scrubbed):
+        digits = re.sub(r"[ .\-]", "", match.group(0))
+        if 13 <= len(digits) <= 19 and _luhn_valid(digits):
+            return True
+    return _phone_like(PHONE_PAREN_RE, scrubbed) or _phone_like(PHONE_SEPARATED_RE, scrubbed)
+
+
+def _secret_problem(text):
+    """What makes text look like a secret or personal contact data, or None when it is fine to save."""
+    if EMAIL_RE.search(text):
+        return "an email address"
+    for name, rx in SECRET_PATTERNS:
+        if rx.search(text):
+            return name
+    if _has_account_number(text):
+        return "an account, card or phone number"
+    return None
+
+def _clean_text(raw):
+    if not isinstance(raw, str):
+        raise BadRequest("bad-request", "text is required")
+    content = " ".join(raw.split())
+    if not content:
+        raise BadRequest("bad-request", "text is empty")
+    if len(content) > TEXT_LIMIT:
+        raise BadRequest(
+            "too-long",
+            "The fact is %d characters; the most is %d. Save one short fact at a time." % (len(content), TEXT_LIMIT),
+        )
+    problem = _secret_problem(content)
+    if problem is not None:
+        raise BadRequest(
+            "secret",
+            "That looks like %s; Pi Roam does not save secrets, passwords, keys, tokens, account or phone numbers "
+            "or email addresses." % problem,
+        )
+    return content
+
+
+def _require_project_named(content, project):
+    if not isinstance(project, str) or not project.strip():
+        return
+    if project.casefold() not in content.casefold():
+        raise BadRequest(
+            "missing-project",
+            "The fact must name its project \"%s\" in its text, because Hermes shows only the text." % project,
+        )
+
+
+def _parse_valid_until(value):
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise BadRequest("bad-request", "validUntil must be a YYYY-MM-DD date")
+    value = value.strip()
+    if not DATE_ONLY_RE.match(value):
+        raise BadRequest("bad-request", "validUntil must be a YYYY-MM-DD date")
+    try:
+        datetime.strptime(value, "%Y-%m-%d")
+    except ValueError:
+        raise BadRequest("bad-request", "validUntil is not a real date")
+    normalizer = getattr(_beam, "_normalize_valid_until", None)
+    return normalizer(value) if callable(normalizer) else value
+
+
+def _parse_tags(value):
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise BadRequest("bad-request", "tags must be a list")
+    if len(value) > TAGS_MAX:
+        raise BadRequest("bad-request", "at most %d tags may be stored" % TAGS_MAX)
+    clean = []
+    for tag in value:
+        if not isinstance(tag, str):
+            raise BadRequest("bad-request", "a tag must be text")
+        text = " ".join(tag.split())
+        if not text:
+            continue
+        if len(text) > TAG_LENGTH_MAX:
+            raise BadRequest("bad-request", "a tag may be at most %d characters" % TAG_LENGTH_MAX)
+        problem = _secret_problem(text)
+        if problem is not None:
+            raise BadRequest("secret", "A tag looks like %s; Pi Roam does not save secrets or email addresses." % problem)
+        if text not in clean:
+            clean.append(text)
+    return clean
+
+
+def _is_busy(exc):
+    message = str(exc).lower()
+    return "locked" in message or "busy" in message
+
+
+def _write_transaction(conn, work):
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+    except sqlite3.OperationalError as exc:
+        if _is_busy(exc):
+            raise BadRequest("busy", "The Mnemosyne database is busy; try again.")
+        raise BadRequest("bridge-error", "%s: %s" % (type(exc).__name__, exc))
+    try:
+        result = work()
+        conn.commit()
+        return result
+    except BadRequest:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    except sqlite3.OperationalError as exc:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        if _is_busy(exc):
+            raise BadRequest("busy", "The Mnemosyne database is busy; try again.")
+        raise BadRequest("bridge-error", "%s: %s" % (type(exc).__name__, exc))
+    except Exception as exc:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise BadRequest("bridge-error", "%s: %s" % (type(exc).__name__, exc))
+
+
+def _invalidate_cache(conn, operation):
+    fn = getattr(_beam, "_invalidate_query_cache_for_conn", None)
+    if callable(fn):
+        try:
+            fn(conn, operation)
+        except Exception:
+            pass
+
+
+def _duplicate_row(conn, content, channel):
+    """An active duplicate for this project's save, in the same project or not in any project."""
+    now = datetime.now(timezone.utc).isoformat()
+    row = conn.execute(
+        "SELECT id, content, source, timestamp, importance, scope, channel_id, author_id, veracity, pinned "
+        "FROM working_memory WHERE lower(trim(content)) = lower(?) AND superseded_by IS NULL "
+        "AND (valid_until IS NULL OR julianday(valid_until) > julianday(?)) "
+        "AND (channel_id IS NULL OR channel_id NOT LIKE 'project:%' OR channel_id = ?) "
+        "ORDER BY CASE WHEN channel_id = ? THEN 0 ELSE 1 END, id LIMIT 1",
+        (content, now, channel, channel),
+    ).fetchone()
+    if row is not None:
+        return dict(row), "working_memory"
+    row = conn.execute(
+        "SELECT id, content, source, timestamp, importance, scope, channel_id, author_id, veracity "
+        "FROM episodic_memory WHERE lower(trim(content)) = lower(?) AND superseded_by IS NULL "
+        "AND (valid_until IS NULL OR julianday(valid_until) > julianday(?)) "
+        "AND (channel_id IS NULL OR channel_id NOT LIKE 'project:%' OR channel_id = ?) "
+        "ORDER BY CASE WHEN channel_id = ? THEN 0 ELSE 1 END, id LIMIT 1",
+        (content, now, channel, channel),
+    ).fetchone()
+    if row is not None:
+        return dict(row), "episodic_memory"
+    return None, None
+
+
+def _find_any(conn, rid):
+    row = conn.execute(
+        "SELECT rowid, id, content, source, timestamp, importance, scope, channel_id, author_id, veracity, pinned "
+        "FROM working_memory WHERE id = ?",
+        (rid,),
+    ).fetchone()
+    if row is not None:
+        return dict(row), "working_memory"
+    row = conn.execute(
+        "SELECT rowid, id, content, source, timestamp, importance, scope, channel_id, author_id, veracity "
+        "FROM episodic_memory WHERE id = ?",
+        (rid,),
+    ).fetchone()
+    if row is not None:
+        return dict(row), "episodic_memory"
+    return None, None
+
+
+def _surviving_parent(conn, rid, excluding=None):
+    """Whether a parent row with this id still exists in either tier (other than the excluded table)."""
+    for table in ("working_memory", "episodic_memory"):
+        if table == excluding:
+            continue
+        if conn.execute("SELECT 1 FROM %s WHERE id = ? LIMIT 1" % table, (rid,)).fetchone() is not None:
+            return True
+    return False
+
+
+def _trim_after_write(beam):
+    trim = getattr(beam, "_trim_working_memory", None)
+    if not callable(trim):
+        return
+    try:
+        # Called inside our open transaction, Mnemosyne isolates the trim in its own savepoint and keeps this write.
+        trim()
+    except Exception:
+        pass
+
+
+def _new_memory_id(conn, content):
+    generator = getattr(_beam, "_generate_id", None)
+    if not callable(generator):
+        raise BadRequest("bridge-error", "Mnemosyne has no memory id generator")
+    for _ in range(5):
+        candidate = generator(content)
+        if conn.execute("SELECT 1 FROM working_memory WHERE id = ?", (candidate,)).fetchone() is not None:
+            continue
+        if conn.execute("SELECT 1 FROM episodic_memory WHERE id = ?", (candidate,)).fetchone() is not None:
+            continue
+        return candidate
+    raise BadRequest("bridge-error", "could not make a new fact id")
+
+
+def op_remember(args):
+    profile = args.get("profile")
+    project = args.get("project")
+    session = args.get("session")
+    if not isinstance(project, str) or not project.strip():
+        raise BadRequest("no-project", "Saving needs a project: this session is not in a project.")
+    project = project.strip()
+    content = _clean_text(args.get("text"))
+    _require_project_named(content, project)
+    source = args.get("source")
+    if source not in SOURCES:
+        raise BadRequest("bad-request", "source must be identity, preference, fact or insight")
+    veracity = args.get("veracity")
+    if veracity not in VERACITIES:
+        raise BadRequest("bad-request", "veracity must be stated, tool or inferred")
+    valid_until = _parse_valid_until(args.get("validUntil"))
+    tags = _parse_tags(args.get("tags"))
+    channel = "project:" + project
+    importance = SOURCES[source]
+    metadata = {
+        "origin": "pi-roam",
+        "pi_session": session if isinstance(session, str) else "",
+        "tags": tags,
+    }
+    beam = _write_beam(profile)
+    conn = beam.conn
+    trust_tier_fn = getattr(_beam, "_source_to_trust_tier", None)
+    trust_tier = trust_tier_fn(source) if callable(trust_tier_fn) else "STATED"
+    if trust_tier not in ("STATED", "DERIVED", "EXTERNAL_WRITE", "IMPORTED"):
+        trust_tier = "STATED"
+
+    def work():
+        duplicate, table = _duplicate_row(conn, content, channel)
+        if duplicate is not None:
+            pinned = bool(duplicate.get("pinned") or 0) if table == "working_memory" else False
+            tier = "working" if table == "working_memory" else "episodic"
+            same_project = str(duplicate.get("channel_id") or "") == channel
+            return {"duplicate": True, "pinned": pinned, "item": _row_item(duplicate, tier, same_project)}
+        now = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+        memory_id = _new_memory_id(conn, content)
+        conn.execute(
+            "INSERT INTO working_memory "
+            "(id, content, source, timestamp, session_id, importance, metadata_json, valid_until, scope, "
+            "author_id, author_type, channel_id, veracity, memory_type, trust_tier, pinned) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+            (
+                memory_id,
+                content,
+                source,
+                now,
+                PI_SESSION,
+                float(importance),
+                json.dumps(metadata, ensure_ascii=False),
+                valid_until,
+                "global",
+                PI_AUTHOR,
+                None,
+                channel,
+                veracity,
+                None,
+                trust_tier,
+            ),
+        )
+        row = conn.execute(
+            "SELECT id, content, source, timestamp, importance, scope, channel_id, author_id, veracity, pinned "
+            "FROM working_memory WHERE id = ?",
+            (memory_id,),
+        ).fetchone()
+        # Mnemosyne's own working-memory trim runs on writes for this session; pinned rows are exempt from it. Our
+        # row is pinned and committed in this transaction, so an aged unpinned pi-roam row is cleaned while it stays.
+        _trim_after_write(beam)
+        return {"duplicate": False, "pinned": True, "item": _row_item(dict(row), "working", True)}
+
+    result = _write_transaction(conn, work)
+    _invalidate_cache(conn, "pi-roam-remember")
+    return result
+
+
+def op_correct(args):
+    profile = args.get("profile")
+    rid = args.get("id")
+    if not isinstance(rid, str) or not rid:
+        raise BadRequest("bad-request", "missing id")
+    content = _clean_text(args.get("text"))
+    veracity = args.get("veracity")
+    if veracity is not None and veracity not in VERACITIES:
+        raise BadRequest("bad-request", "veracity must be stated, tool or inferred")
+    project = args.get("project")
+    project = project.strip() if isinstance(project, str) and project.strip() else None
+    beam = _write_beam(profile)
+    conn = beam.conn
+
+    def work():
+        row, table = _find_any(conn, rid)
+        if row is None:
+            raise BadRequest("not-found", "No fact with id \"%s\" is in Hermes profile \"%s\"." % (rid, profile))
+        if str(row.get("author_id") or "") != PI_AUTHOR:
+            raise BadRequest(
+                "not-ours",
+                "Only facts Pi Roam wrote can be corrected; that one came from Hermes. Mark it wrong with a new fact, "
+                "or correct it in Hermes.",
+            )
+        channel = str(row.get("channel_id") or "")
+        if channel.startswith("project:"):
+            _require_project_named(content, channel[len("project:"):])
+        importance = max(float(row.get("importance") or 0.0), CORRECTION_IMPORTANCE)
+        next_veracity = str(row.get("veracity") or "unknown") if veracity is None else veracity
+        rowid = row.get("rowid")
+        conn.execute(
+            "UPDATE %s SET content = ?, importance = ?, veracity = ? WHERE id = ? AND author_id = ?" % table,
+            (content, importance, next_veracity, rid, PI_AUTHOR),
+        )
+        # The text changed: drop the tier's vector, and the shared embedding only when no other tier owns the same id.
+        if not _surviving_parent(conn, rid, excluding=table):
+            try:
+                conn.execute("DELETE FROM memory_embeddings WHERE memory_id = ?", (rid,))
+            except Exception:
+                pass
+        if table == "working_memory":
+            updated = conn.execute(
+                "SELECT id, content, source, timestamp, importance, scope, channel_id, author_id, veracity, pinned "
+                "FROM working_memory WHERE id = ?",
+                (rid,),
+            ).fetchone()
+            pinned = bool(updated["pinned"] or 0)
+            try:
+                conn.execute("DELETE FROM vec_working WHERE rowid = ?", (rowid,))
+            except Exception:
+                pass
+        else:
+            updated = conn.execute(
+                "SELECT id, content, source, timestamp, importance, scope, channel_id, author_id, veracity "
+                "FROM episodic_memory WHERE id = ?",
+                (rid,),
+            ).fetchone()
+            pinned = False
+            try:
+                conn.execute("UPDATE episodic_memory SET binary_vector = NULL WHERE id = ?", (rid,))
+            except Exception:
+                pass
+            try:
+                conn.execute("DELETE FROM vec_episodes WHERE rowid = ?", (rowid,))
+            except Exception:
+                pass
+        project_flag = None
+        if project is not None:
+            project_flag = str(updated["channel_id"] or "") == ("project:" + project)
+        tier = "working" if table == "working_memory" else "episodic"
+        return {"pinned": pinned, "item": _row_item(dict(updated), tier, project_flag)}
+
+    result = _write_transaction(conn, work)
+    _invalidate_cache(conn, "pi-roam-correct")
+    return result
+
+
+def _cleanup_after_delete(conn, table, rid, rowid):
+    # The tier's own vector goes with its row. Shared child rows (annotations, gists, embeddings, derived rows) go only
+    # when no parent row with this id remains in either tier.
+    vec_table = "vec_working" if table == "working_memory" else "vec_episodes"
+    try:
+        conn.execute("DELETE FROM %s WHERE rowid = ?" % vec_table, (rowid,))
+    except Exception:
+        pass
+    if _surviving_parent(conn, rid):
+        return
+    cleanup = getattr(_beam.BeamMemory, "_delete_unambiguous_memory_children", None)
+    if callable(cleanup):
+        try:
+            cleanup(conn, rid)
+            return
+        except Exception:
+            pass
+    for sql in (
+        "DELETE FROM annotations WHERE memory_id = ?",
+        "DELETE FROM memory_embeddings WHERE memory_id = ?",
+        "DELETE FROM gists WHERE memory_id = ?",
+    ):
+        try:
+            conn.execute(sql, (rid,))
+        except Exception:
+            pass
+    for name in ("_delete_derived_memory_rows", "_delete_orphaned_legacy_mirror"):
+        fn = getattr(_beam.BeamMemory, name, None)
+        if callable(fn):
+            try:
+                fn(conn, rid)
+            except Exception:
+                pass
+
+
+def op_forget(args):
+    profile = args.get("profile")
+    rid = args.get("id")
+    if not isinstance(rid, str) or not rid:
+        raise BadRequest("bad-request", "missing id")
+    beam = _write_beam(profile)
+    conn = beam.conn
+
+    def work():
+        row, table = _find_any(conn, rid)
+        if row is None:
+            # Idempotent on purpose: a retry after an unknown outcome (a timeout) succeeds when the first try saved it.
+            return {"id": rid}
+        if str(row.get("author_id") or "") != PI_AUTHOR:
+            raise BadRequest("not-ours", "Only facts Pi Roam wrote can be forgotten; that one came from Hermes.")
+        rowid = row.get("rowid")
+        conn.execute("DELETE FROM %s WHERE id = ? AND author_id = ?" % table, (rid, PI_AUTHOR))
+        _cleanup_after_delete(conn, table, rid, rowid)
+        return {"id": rid}
+
+    result = _write_transaction(conn, work)
+    _invalidate_cache(conn, "pi-roam-forget")
+    return result
+
+
+HANDLERS = {
+    "recall": op_recall,
+    "read": op_read,
+    "pinned": op_pinned,
+    "remember": op_remember,
+    "correct": op_correct,
+    "forget": op_forget,
+}
 
 
 def _write(payload):

@@ -3,6 +3,6 @@
 	"name": "local.mnemosyne",
 	"version": "0.1.0",
 	"title": "Hermes memory",
-	"description": "Agents recall and read facts from a Hermes Mnemosyne profile mapped to the place, read-only, through a small Python bridge that uses Hermes's own Mnemosyne.",
+	"description": "Agents recall, read and save facts in a Hermes Mnemosyne profile mapped to the place, through a small Python bridge that uses Hermes's own Mnemosyne.",
 	"icon": "memory"
 }
