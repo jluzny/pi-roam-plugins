@@ -110,7 +110,7 @@ from mnemosyne.core.memory import Mnemosyne
 ids = {}
 made = {}
 for profile, entries in facts.items():
-    db = home / "profiles" / profile / "mnemosyne" / "data" / "mnemosyne.db"
+    db = home / "profiles" / profile / "mnemosyne" / "data" / "banks" / profile / "mnemosyne.db"
     db.parent.mkdir(parents=True, exist_ok=True)
     for entry in entries:
         key = (str(db), entry["channel"])
@@ -134,6 +134,32 @@ for profile, entries in facts.items():
 print(json.dumps(ids))
 `;
 
+/** A throwaway Hermes home with only Hermes's wrapper manifest: a test can place its own profile databases in it. */
+export type HermesDir = {
+	readonly dir: string;
+	readonly wrapper: string;
+	readonly close: () => void;
+};
+
+/** Makes a throwaway Hermes home with Hermes's wrapper manifest and no profiles yet. */
+export function makeHermesDir(python: string): HermesDir {
+	const dir = mkdtempSync(join(tmpdir(), "mnemosyne-test-"));
+	const wrapper = join(dir, "plugins", "mnemosyne", "mnemosyne-wrapper.json");
+	mkdirSync(dirname(wrapper), { recursive: true });
+	writeFileSync(wrapper, JSON.stringify({ package: "mnemosyne_hermes", python, schema_version: 1 }));
+	return { dir, wrapper, close: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+/** Where Hermes keeps a named profile's live database when profile isolation is on. */
+export function bankDb(dir: string, profile: string): string {
+	return join(dir, "profiles", profile, "mnemosyne", "data", "banks", profile, "mnemosyne.db");
+}
+
+/** The pre-isolation path of a named profile's database (live when the profile has isolation off). */
+export function oldDb(dir: string, profile: string): string {
+	return join(dir, "profiles", profile, "mnemosyne", "data", "mnemosyne.db");
+}
+
 export type HermesFixture = {
 	/** The temporary Hermes home (`HERMES_HOME`). */
 	readonly dir: string;
@@ -149,10 +175,9 @@ export type HermesFixture = {
 
 /** Makes a temporary Hermes home with Hermes's wrapper manifest and the alpha and beta databases. */
 export function makeHermesHome(python: string): HermesFixture {
-	const dir = mkdtempSync(join(tmpdir(), "mnemosyne-test-"));
-	const wrapper = join(dir, "plugins", "mnemosyne", "mnemosyne-wrapper.json");
-	mkdirSync(dirname(wrapper), { recursive: true });
-	writeFileSync(wrapper, JSON.stringify({ package: "mnemosyne_hermes", python, schema_version: 1 }));
+	const home = makeHermesDir(python);
+	const dir = home.dir;
+	const wrapper = home.wrapper;
 	const scratch = join(dir, ".fixture-data");
 	mkdirSync(scratch, { recursive: true });
 	const out = execFileSync(python, ["-c", BUILD_DB], {
@@ -170,9 +195,9 @@ export function makeHermesHome(python: string): HermesFixture {
 	rmSync(scratch, { recursive: true, force: true });
 	const db: Record<string, string> = {};
 	for (const profile of Object.keys(FACTS)) {
-		db[profile] = join(dir, "profiles", profile, "mnemosyne", "data", "mnemosyne.db");
+		db[profile] = bankDb(dir, profile);
 	}
-	return { dir, python, db, ids, wrapper, close: () => rmSync(dir, { recursive: true, force: true }) };
+	return { dir, python, db, ids, wrapper, close: home.close };
 }
 
 /** Makes an executable tiny shell wrapper that runs `nodeScript` with Node (a fake bridge Python for failure tests). */

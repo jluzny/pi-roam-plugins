@@ -11,7 +11,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { BRIDGE_PYTHON } from "./bridge-script.ts";
-import { profileDbPath } from "./memory.ts";
+import { profileDbRelativePaths } from "./memory.ts";
 
 /** How long a read waits for a ready bridge: half a second. */
 export const DEADLINE_MS = 500;
@@ -101,6 +101,28 @@ export function resolvePython(hermesHome: string): { readonly python: string } |
 	}
 }
 
+function isFile(path: string): boolean {
+	try {
+		return statSync(path).isFile();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The profile's Mnemosyne database under `hermesHome`, chosen the way the Python bridge chooses it: the bank file
+ * when it exists as a file, else the old pre-isolation file when that exists as a file, else `undefined`. Never
+ * creates anything.
+ */
+export function resolveProfileDbPath(hermesHome: string, profile: string): string | undefined {
+	const home = hermesHome.replace(/\/+$/, "");
+	for (const relative of profileDbRelativePaths(profile) ?? []) {
+		const path = `${home}/${relative}`;
+		if (isFile(path)) return path;
+	}
+	return undefined;
+}
+
 /** The Hermes profiles whose Mnemosyne database exists on This device: `default` (if present) and `profiles/*`. */
 export function listProfiles(hermesHome: string): { readonly profiles: string[]; readonly problem: string | null } {
 	if (!existsSync(hermesHome)) {
@@ -117,13 +139,7 @@ export function listProfiles(hermesHome: string): { readonly profiles: string[];
 			entries = [];
 		}
 		for (const name of entries.sort()) {
-			const db = profileDbPath(hermesHome, name);
-			if (db === undefined) continue;
-			try {
-				if (statSync(db).isFile()) profiles.push(name);
-			} catch {
-				// no database in this folder: not a profile with memory
-			}
+			if (resolveProfileDbPath(hermesHome, name) !== undefined) profiles.push(name);
 		}
 	}
 	return { profiles, problem: null };

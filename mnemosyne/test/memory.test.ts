@@ -8,6 +8,7 @@ import {
 	CUT_MARK,
 	correctText,
 	forgetText,
+	profileDbRelativePaths,
 	readText,
 	recallText,
 	rememberText,
@@ -184,5 +185,16 @@ describe("within: a deadline on a promise", () => {
 	it("answers undefined for a failed work without an unhandled rejection", async () => {
 		const failure = within(Promise.reject(new Error("boom")), 50);
 		assert.equal(await failure, undefined);
+	});
+});
+
+describe("where a profile's database sits", () => {
+	it("tries the bank path before the old path for a named profile, and leaves default where it always was", () => {
+		assert.deepEqual(profileDbRelativePaths("default"), ["mnemosyne/data/mnemosyne.db"]);
+		assert.deepEqual(profileDbRelativePaths("developer"), [
+			"profiles/developer/mnemosyne/data/banks/developer/mnemosyne.db",
+			"profiles/developer/mnemosyne/data/mnemosyne.db",
+		]);
+		assert.equal(profileDbRelativePaths("../x"), undefined);
 	});
 });

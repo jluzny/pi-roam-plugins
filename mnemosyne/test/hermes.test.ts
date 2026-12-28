@@ -43,7 +43,7 @@ mode = sys.argv[1]
 session = sys.argv[2]
 home = sys.argv[3]
 provider = MnemosyneMemoryProvider()
-provider.initialize(session, hermes_home=home, profile_isolation=False, agent_context="primary")
+provider.initialize(session, hermes_home=home, profile_isolation=True, agent_context="primary")
 if mode == "recall":
     query = sys.argv[4]
     recalled = json.loads(provider.handle_tool_call("mnemosyne_recall", {"query": query, "limit": 10}))

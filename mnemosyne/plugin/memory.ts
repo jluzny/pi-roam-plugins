@@ -13,16 +13,17 @@ export function isProfileName(name: string): boolean {
 	return PROFILE_NAME.test(name);
 }
 
-/** `profile`'s Mnemosyne database relative to the Hermes home (`default` at the top, others under `profiles/`). */
-export function profileDbRelativePath(profile: string): string | undefined {
+/**
+ * Where `profile`'s Mnemosyne database may sit relative to the Hermes home, best first, or `undefined` for a name the
+ * bridge would refuse. Hermes keeps a named profile's live database under `banks/<profile>/` when profile isolation
+ * is on; the pre-isolation file beside it can still exist as a stale leftover, so it comes second. `default` has
+ * never moved.
+ */
+export function profileDbRelativePaths(profile: string): readonly string[] | undefined {
 	if (!isProfileName(profile)) return undefined;
-	return profile === "default" ? "mnemosyne/data/mnemosyne.db" : `profiles/${profile}/mnemosyne/data/mnemosyne.db`;
-}
-
-/** Where the profile's database sits under `hermesHome`, or `undefined` for a name the bridge would refuse. */
-export function profileDbPath(hermesHome: string, profile: string): string | undefined {
-	const relative = profileDbRelativePath(profile);
-	return relative === undefined ? undefined : `${hermesHome.replace(/\/+$/, "")}/${relative}`;
+	if (profile === "default") return ["mnemosyne/data/mnemosyne.db"];
+	const data = `profiles/${profile}/mnemosyne/data`;
+	return [`${data}/banks/${profile}/mnemosyne.db`, `${data}/mnemosyne.db`];
 }
 
 /** Who wrote a fact: Pi Roam's own rows carry `author_id`; Hermes's have none. */

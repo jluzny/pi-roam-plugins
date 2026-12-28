@@ -3,7 +3,6 @@
 // contracts the worker and the page read here. The mapping is read on the server from the caller's session
 // (`mapping.ts`): a worker's request never names a profile.
 
-import { existsSync } from "node:fs";
 import { allow, type Ctx, constant, defineFacet, deny, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
 import {
@@ -12,6 +11,7 @@ import {
 	installBridge,
 	listProfiles,
 	resolveHermesHome,
+	resolveProfileDbPath,
 	stopActiveBridge,
 	WRITE_DEADLINE_MS,
 } from "./bridge.ts";
@@ -32,7 +32,7 @@ import {
 	type Unavailable,
 } from "./contract.ts";
 import { type Mapping, resolveMapping } from "./mapping.ts";
-import { profileDbPath, sectionText } from "./memory.ts";
+import { isProfileName, sectionText } from "./memory.ts";
 import { HermesMemoryStore, serveMemoryStore } from "./store.ts";
 
 export default defineFacet((host) => {
@@ -172,11 +172,10 @@ function chosen(hermesHome: string, mapping: Mapping): Chosen | Unavailable {
 			"No Hermes profile is chosen for Hermes memory here; a person chooses one in its Settings.",
 		);
 	}
-	const db = profileDbPath(hermesHome, mapping.profile);
-	if (db === undefined) {
+	if (!isProfileName(mapping.profile)) {
 		return unavailable("bad-request", `"${mapping.profile}" is not a valid Hermes profile name.`);
 	}
-	if (!existsSync(db)) {
+	if (resolveProfileDbPath(hermesHome, mapping.profile) === undefined) {
 		return unavailable(
 			"missing-profile",
 			`Hermes profile "${mapping.profile}" has no Mnemosyne database on this machine; Hermes memory is off here.`,

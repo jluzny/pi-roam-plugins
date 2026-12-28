@@ -71,7 +71,11 @@ def db_path(profile):
     home = _hermes_home()
     if profile == "default":
         return home / "mnemosyne" / "data" / "mnemosyne.db"
-    return home / "profiles" / profile / "mnemosyne" / "data" / "mnemosyne.db"
+    data = home / "profiles" / profile / "mnemosyne" / "data"
+    # Hermes keeps a named profile's live database under banks/<profile>/ when profile isolation is on; the
+    # pre-isolation file beside it can still exist as a stale leftover, so it is used only when the bank file is absent.
+    bank = data / "banks" / profile / "mnemosyne.db"
+    return bank if bank.is_file() else data / "mnemosyne.db"
 
 
 def _load_vec(conn):

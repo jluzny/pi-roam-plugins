@@ -6,7 +6,9 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
 	chmodSync,
+	copyFileSync,
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
@@ -15,18 +17,22 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { after, before, describe, it } from "node:test";
+import { after, afterEach, before, describe, it } from "node:test";
 import { activeBridge, BridgeManager, installBridge, listProfiles } from "../plugin/bridge.ts";
 import { BRIDGE_PYTHON } from "../plugin/bridge-script.ts";
 import {
+	bankDb,
 	fakePython,
 	findHermesPython,
+	type HermesDir,
 	type HermesFixture,
 	LONG_TEXT_LENGTH,
+	makeHermesDir,
 	makeHermesHome,
 	NOISY_RAW_ROWS,
+	oldDb,
 } from "./fixture.ts";
 
 const python = findHermesPython();
@@ -108,7 +114,8 @@ describe(
 			const db = fixture.db.alpha;
 			const beforeSha = sha(db);
 			const beforeRows = countingRows(db);
-			const beforeFiles = filesIn(join(fixture.dir, "profiles", "alpha", "mnemosyne", "data"));
+			const dataDir = dirname(db);
+			const beforeFiles = filesIn(dataDir);
 
 			const found = await recall("alpha", "widgets");
 			assert.equal(found.kind, "ok");
@@ -131,12 +138,12 @@ describe(
 
 			assert.equal(sha(db), beforeSha, "the database file is byte-identical");
 			assert.deepEqual(countingRows(db), beforeRows, "recall_body rows unchanged");
-			const afterFiles = filesIn(join(fixture.dir, "profiles", "alpha", "mnemosyne", "data"));
+			const afterFiles = filesIn(dataDir);
 			const added = afterFiles.filter((name) => !beforeFiles.includes(name));
 			// SQLite creates empty -wal/-shm sidecars when a WAL database has none; nothing else may appear.
 			for (const name of added) assert.match(name, /^mnemosyne\.db-(wal|shm)$/);
 			for (const name of added.filter((n) => n.endsWith("-wal"))) {
-				assert.equal(statSync(join(fixture.dir, "profiles", "alpha", "mnemosyne", "data", name)).size, 0);
+				assert.equal(statSync(join(dataDir, name)).size, 0);
 			}
 		});
 
@@ -1526,5 +1533,145 @@ describe("the profile list", { skip: python === undefined ? "Hermes not installe
 		} finally {
 			fixture.close();
 		}
+	});
+});
+
+/** A copy of one fixture database at `to`, with its WAL merged into the main file. */
+function copyDb(from: string, to: string): void {
+	mkdirSync(dirname(to), { recursive: true });
+	copyFileSync(from, to);
+	if (existsSync(`${from}-wal`)) copyFileSync(`${from}-wal`, `${to}-wal`);
+	const conn = new DatabaseSync(to);
+	try {
+		conn.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+	} finally {
+		conn.close();
+	}
+}
+
+describe("where a profile's database lives", { skip: python === undefined ? "Hermes not installed" : false }, () => {
+	let fixture: HermesFixture;
+	let home: HermesDir | undefined;
+	let bridge: BridgeManager | undefined;
+
+	before(() => {
+		fixture = makeHermesHome(python!);
+	});
+
+	afterEach(() => {
+		bridge?.stop();
+		bridge = undefined;
+		home?.close();
+		home = undefined;
+	});
+
+	after(() => {
+		fixture.close();
+	});
+
+	function start(): string {
+		home = makeHermesDir(python!);
+		bridge = new BridgeManager({ hermesHome: () => home!.dir, deadlineMs: 4000 });
+		return home.dir;
+	}
+
+	function recall(profile: string, query: string) {
+		return bridge!.request<{ results: Array<{ id: string; content: string }>; hiddenRaw: number }>({
+			op: "recall",
+			profile,
+			query,
+			limit: 8,
+			includeRaw: false,
+			project: null,
+		});
+	}
+
+	it("uses and lists a profile whose database is only at the bank path", async () => {
+		const dir = start();
+		copyDb(fixture.db.alpha, bankDb(dir, "developer"));
+		const out = await recall("developer", "widgets");
+		assert.equal(out.kind, "ok", JSON.stringify(out));
+		if (out.kind === "ok") {
+			assert.ok(out.result.results.some((row) => row.id === fixture.ids.alphaProject1));
+		}
+		assert.equal(existsSync(oldDb(dir, "developer")), false, "no old-path file is created");
+		assert.deepEqual(listProfiles(dir).profiles, ["developer"]);
+	});
+
+	it("uses the bank database when a stale old-path file also exists", async () => {
+		const dir = start();
+		const stale = oldDb(dir, "reviewer");
+		copyDb(fixture.db.alpha, bankDb(dir, "reviewer"));
+		copyDb(fixture.db.beta, stale);
+		const staleSha = sha(stale);
+		const out = await recall("reviewer", "widgets");
+		assert.equal(out.kind, "ok", JSON.stringify(out));
+		if (out.kind === "ok") {
+			const contents = out.result.results.map((row) => row.content);
+			assert.ok(contents.includes("Project Laps widgets are red."), JSON.stringify(contents));
+			assert.ok(!contents.includes("Beta widgets are green."), "the stale old file is not read");
+		}
+		const tea = await recall("reviewer", "tea");
+		assert.equal(tea.kind, "ok", JSON.stringify(tea));
+		if (tea.kind === "ok") assert.equal(tea.result.results.length, 0, "beta's fact is only in the stale file");
+		assert.equal(sha(stale), staleSha, "the stale file is left untouched");
+		assert.deepEqual(listProfiles(dir).profiles, ["reviewer"]);
+	});
+
+	it("writes to the bank database when a stale old-path file also exists", async () => {
+		const dir = start();
+		const bank = bankDb(dir, "reviewer");
+		const stale = oldDb(dir, "reviewer");
+		copyDb(fixture.db.alpha, bank);
+		copyDb(fixture.db.beta, stale);
+		const staleSha = sha(stale);
+		const saved = await bridge!.request<{ item: { id: string } }>(
+			{
+				op: "remember",
+				profile: "reviewer",
+				project: "laps",
+				session: "layout",
+				text: "Project Laps layout writes hit the bank database.",
+				source: "fact",
+				veracity: "stated",
+			},
+			{ deadlineMs: 8000 },
+		);
+		assert.equal(saved.kind, "ok", JSON.stringify(saved));
+		const conn = new DatabaseSync(bank, { readOnly: true });
+		try {
+			const rows = conn.prepare("SELECT content FROM working_memory WHERE author_id = 'pi-roam'").all() as Array<{
+				content: string;
+			}>;
+			assert.ok(rows.some((row) => row.content === "Project Laps layout writes hit the bank database."));
+		} finally {
+			conn.close();
+		}
+		assert.equal(sha(stale), staleSha, "the stale file is left untouched");
+	});
+
+	it("still uses the old path when only it exists", async () => {
+		const dir = start();
+		copyDb(fixture.db.beta, oldDb(dir, "legacy"));
+		const out = await recall("legacy", "widgets");
+		assert.equal(out.kind, "ok", JSON.stringify(out));
+		if (out.kind === "ok") {
+			assert.ok(out.result.results.some((row) => row.id === fixture.ids.betaProject1));
+		}
+		assert.equal(existsSync(bankDb(dir, "legacy")), false, "no bank file is created");
+		assert.deepEqual(listProfiles(dir).profiles, ["legacy"]);
+	});
+
+	it("answers missing-profile when neither file exists, lists nothing, and creates nothing", async () => {
+		const dir = start();
+		const data = join(dir, "profiles", "ghost", "mnemosyne", "data");
+		mkdirSync(data, { recursive: true });
+		const out = await recall("ghost", "widgets");
+		assert.equal(out.kind, "unavailable");
+		assert.equal(out.kind === "unavailable" ? out.reason : "", "missing-profile");
+		assert.deepEqual(readdirSync(data), [], "no file is created under the profile's data folder");
+		assert.equal(existsSync(bankDb(dir, "ghost")), false);
+		assert.equal(existsSync(oldDb(dir, "ghost")), false);
+		assert.deepEqual(listProfiles(dir).profiles, []);
 	});
 });

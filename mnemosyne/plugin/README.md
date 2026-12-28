@@ -55,8 +55,10 @@ refused on a Mnemosyne version other than 4.2.5; reading continues.
 
 ## How it works
 
-- A profile name maps to `~/.hermes/profiles/<name>/mnemosyne/data/mnemosyne.db` (`default`:
-  `~/.hermes/mnemosyne/data/mnemosyne.db`). The server resolves it from the session; a request cannot name one.
+- A named profile's database is `~/.hermes/profiles/<name>/mnemosyne/data/banks/<name>/mnemosyne.db` when Hermes
+  has profile isolation on (the live file), else the older `~/.hermes/profiles/<name>/mnemosyne/data/mnemosyne.db`;
+  `default` is `~/.hermes/mnemosyne/data/mnemosyne.db`. The server resolves it from the session; a request cannot name
+  one.
 - Two short Python processes per Pi (one for reads, one for writes), run with Hermes's own Python (from
   `mnemosyne-wrapper.json`), talk over stdin/stdout. No port, no token. They start on first use and stop when idle; a
   read timeout kills only the read process, never a write in flight.
