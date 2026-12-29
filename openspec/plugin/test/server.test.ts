@@ -1,40 +1,18 @@
 // The plugin on a real server, over a repository made here with a worktree, read with the real `openspec` and `git`:
 // what is shown and from which checkout, that it follows the files, who may read what, and that nothing is written.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, readdir, readFile, rename, rm, symlink } from "node:fs/promises";
+import { join } from "node:path";
 import { after, before, it } from "node:test";
-import { fileURLToPath } from "node:url";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import {
-	type Ctx,
-	BACKGROUND_CONTEXT as context,
-	idOf,
-	type PiRoamPrincipal,
-	sessionOf,
-	until,
-	type WorkspaceId,
-} from "@earendil-works/pi-roam/v1";
-import { Project as CodingProject } from "@earendil-works/pi-roam/v1/coding";
-import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
-import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import {
-	ids,
-	owner as machineOwner,
-	type PagePerson,
-	person,
-	refused,
-	type TestServer,
-	testServer,
-	within,
-} from "@earendil-works/pi-roam/v1/testing";
-import { AllProjects, Pins, Planning, type Project, type ProjectRead } from "../contract.ts";
-import { followProject } from "../follow-project.ts";
+import { BACKGROUND_CONTEXT as context, sessionOf, until, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
+import { type PagePerson, person, refused, type TestServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { AllProjects, Pins, type Project, type ProjectRead } from "../contract.ts";
 import { nothingKnown, readProject } from "../reader.ts";
+import { put, ready, run, startProjectServer } from "./setup.ts";
 
-const ROOT = fileURLToPath(new URL("../", import.meta.url));
+type Fixture = Awaited<ReturnType<typeof startProjectServer>>;
 
 let t: TestServer;
 let owner: PagePerson;
@@ -46,79 +24,17 @@ let home: WorkspaceId;
 /** A session of the project, working in its folder. */
 let session: WorkspaceId;
 let machine: MachineId;
-
-const run = (cwd: string, command: string, ...args: string[]) =>
-	execFileSync(command, args, { cwd, stdio: "pipe", env: { ...process.env, OPENSPEC_TELEMETRY: "0" } });
-
-async function put(root: string, files: Readonly<Record<string, string>>): Promise<void> {
-	for (const [name, text] of Object.entries(files)) {
-		await mkdir(dirname(join(root, name)), { recursive: true });
-		await writeFile(join(root, name), text);
-	}
-}
+let as: Fixture["as"];
+let planning: Fixture["planning"];
+let close: Fixture["close"] | undefined;
 
 before(async () => {
-	// Not below a home folder: `openspec` looks for a root in every folder above.
-	base = await realpath(await mkdtemp("/tmp/openspec-test-"));
-	repo = join(base, "shop");
-	worktree = join(repo, ".worktrees/dev-2-pay");
-	const spec =
-		"## ADDED Requirements\n\n### Requirement: Pay\nIt SHALL take a payment.\n\n#### Scenario: Paid\n- **WHEN** paid\n- **THEN** done\n";
-	await put(repo, {
-		"openspec/config.yaml": "schema: spec-driven\n",
-		"openspec/specs/cart/spec.md": "# cart\n",
-		"openspec/changes/dev-1-login/.openspec.yaml": "schema: spec-driven\n",
-		"openspec/changes/dev-1-login/proposal.md": "",
-		"openspec/changes/dev-2-pay/.openspec.yaml": "schema: spec-driven\n",
-		"openspec/changes/dev-2-pay/proposal.md": "# Pay\n",
-		"openspec/changes/dev-2-pay/design.md": "# Design\n",
-		"openspec/changes/dev-2-pay/specs/pay/spec.md": spec,
-		"openspec/changes/dev-2-pay/tasks.md": "## 1. All\n- [ ] a\n- [ ] b\n",
-		"openspec/changes/dev-2-pay/notes/review.txt": "fine\n",
-		"openspec/changes/dev-3-gone/proposal.md": "# Gone\n",
-		".gitignore": ".worktrees/\n",
-		"secret.txt": "not OpenSpec's\n",
-	});
-	run(repo, "git", "init", "-q", "-b", "main");
-	run(repo, "git", "add", "-A");
-	run(repo, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "start");
-	run(repo, "git", "worktree", "add", "-q", worktree, "-b", "anna/dev-2-pay");
-	await put(worktree, {
-		"openspec/changes/dev-2-pay/tasks.md": "## 1. All\n- [x] a\n- [ ] b\n",
-		"openspec/changes/archive/2026-12-01-dev-3-gone/tasks.md": "- [x] a\n- [ ] b\n",
-	});
-	await rm(join(worktree, "openspec/changes/dev-3-gone"), { recursive: true });
-	await mkdir(join(base, "empty"));
-
-	t = await testServer({ plugins: [ROOT] }, context);
-	owner = await machineOwner(t, context);
-	const by = { kind: "person", person: owner.person } as const;
-	await t.host.root(async (ctx) => {
-		const things = await ctx.get(Things, {});
-		pi = await things.pi({}, ctx);
-		const { thing } = await ctx.get(OneThing, { kind: ThisDevice.name });
-		const device = await until(thing, (id) => id !== "", within("this device", ctx));
-		machine = idOf(ThisDevice, { thing: ids.thing(device), kind: ThisDevice.name })!;
-		const input = { folder: ids.folder(repo) };
-		home = (await makeWorkspace(things, CodingProject, { workspace: pi, name: "Shop", input, by }, ctx)).workspace;
-		const made = { workspace: home, name: "Work", input: { model: null }, by };
-		session = (await makeWorkspace(things, SessionWorkspace, made, ctx)).workspace;
-	}, context);
+	({ t, owner, base, repo, worktree, pi, home, session, machine, as, planning, close } = await startProjectServer());
 });
 
 after(async () => {
-	await t?.close(context);
-	await rm(base, { recursive: true, force: true });
+	await close?.();
 });
-
-async function as<T>(who: PiRoamPrincipal, fn: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>): Promise<T> {
-	return (await t.client(who, context)).root(fn, context);
-}
-
-const planning = (ctx: Ctx<PiRoamPrincipal>, folder: string, workspace = home) =>
-	ctx.get(Planning, { workspace, machine, folder });
-
-const ready = (read: ProjectRead): read is Project => read.kind === "ready";
 
 it("shows each change once, from the checkout that is furthest, with what is written", async () => {
 	await as(owner, async (ctx) => {
@@ -248,177 +164,6 @@ it("shows a session's Viewer its folders alone, and an outsider nothing", async 
 		await refused(planning(ctx, repo), "forbidden");
 		await refused(ctx.get(AllProjects, { workspace: pi, machine }), "forbidden");
 	});
-});
-
-it("reads only what changed, tells only what differs, and keeps up with a steady stream of changes", async () => {
-	const programs: string[] = [];
-	const real = new NodeExecutionEnv({ cwd: base });
-	const env = new Proxy(real, {
-		get: (on, name) => {
-			const value = Reflect.get(on, name);
-			if (typeof value !== "function") return value;
-			return (...args: unknown[]) => {
-				if (name === "exec") programs.push((args[0] as string[]).slice(0, 2).join(" "));
-				return value.apply(on, args);
-			};
-		},
-	});
-	const told: ProjectRead[] = [];
-	const following = await followProject(
-		{
-			reach: async () => ({ env, home: "/nobody" }),
-			folder: repo,
-			allowed: () => true,
-			tell: (read) => told.push(read),
-		},
-		context,
-	);
-	const settled = () => new Promise((resolve) => setTimeout(resolve, 900));
-	try {
-		await settled();
-		assert.equal(told.length, 1, "the read after the watchers started found the same");
-		programs.length = 0;
-		// The main folder's copy is behind the worktree's: nobody is shown it.
-		const behind = "openspec/changes/dev-2-pay/tasks.md";
-		await put(repo, { [behind]: "## 1. All\n- [ ] a\n- [ ] b2\n" });
-		await settled();
-		assert.equal(told.length, 1);
-		assert.deepEqual(programs, [], "no openspec, no git for a file's change");
-		// Saved every 100 ms: read at least once a second all the same.
-		for (let saved = 0; saved < 20; saved++) {
-			await put(repo, { "openspec/changes/dev-1-login/notes.md": `${saved}` });
-			await new Promise((resolve) => setTimeout(resolve, 100));
-		}
-		assert.ok(told.length > 1, "told while the files still change");
-	} finally {
-		await following.stop();
-		await rm(join(repo, "openspec/changes/dev-1-login/notes.md"));
-		run(repo, "git", "checkout", "-q", "--", "openspec");
-	}
-});
-
-it("ends up with what a fresh read finds, whatever changed", async () => {
-	// Below a folder named as OpenSpec's own, which is no reason to miss anything.
-	const at = join(base, "openspec/yard");
-	const tree = join(at, ".worktrees/dev-7-fence");
-	const change = (name: string) => `openspec/changes/${name}`;
-	await put(at, { "README.md": "# Yard\n", ".gitignore": ".worktrees/\n" });
-	run(at, "git", "init", "-q", "-b", "main");
-	run(at, "git", "add", "-A");
-	run(at, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "start");
-	const real = new NodeExecutionEnv({ cwd: base });
-	const options = () => ({ home: "/nobody", allowed: () => true, known: nothingKnown() });
-	const follow = async (folder: string) => {
-		const heard: { last?: ProjectRead } = {};
-		const following = await followProject(
-			{
-				reach: async () => ({ env: real, home: "/nobody" }),
-				folder,
-				allowed: () => true,
-				tell: (read) => {
-					heard.last = read;
-				},
-			},
-			context,
-		);
-		return { heard, following };
-	};
-	const main = await follow(at);
-	let linked: Awaited<ReturnType<typeof follow>> | undefined;
-	const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-	/** Does `what`, then waits for the followers to say what a read from nothing says. */
-	const same = async (name: string, what: () => Promise<unknown> | unknown) => {
-		await what();
-		for (const [folder, one] of [[at, main] as const, ...(linked === undefined ? [] : [[tree, linked] as const])]) {
-			let fresh: ProjectRead | undefined;
-			for (let tries = 0; tries < 25; tries++) {
-				await pause(200);
-				fresh = (await readProject(real, folder, options(), context)).read;
-				if (JSON.stringify(one.heard.last) === JSON.stringify(fresh)) break;
-			}
-			assert.deepEqual(one.heard.last, fresh, `${name} (${folder === at ? "main folder" : "worktree"})`);
-		}
-	};
-	try {
-		await same("only the folder", () => mkdir(join(at, "openspec")));
-		await pause(600);
-		await same("a first change, no config", () => put(at, { [`${change("a")}/proposal.md`]: "# A\n" }));
-		assert.ok(main.heard.last !== undefined && ready(main.heard.last) && main.heard.last.changes.length === 1);
-		await same("a config", () => put(at, { "openspec/config.yaml": "schema: spec-driven\n" }));
-		await same("a spec named archive", () => put(at, { "openspec/specs/archive/spec.md": "# one\n" }));
-		await same("it edited", () => put(at, { "openspec/specs/archive/spec.md": "# one, longer\n" }));
-		await same("a folder named archive in a change", () => put(at, { [`${change("a")}/archive/old.md`]: "old\n" }));
-		await same("a file in it edited", () => put(at, { [`${change("a")}/archive/old.md`]: "older\n" }));
-		await same("an archive folder", () => mkdir(join(at, change("archive/2026-01-01-b")), { recursive: true }));
-		await pause(600);
-		await same("its tasks later", () =>
-			put(at, { [`${change("archive/2026-01-01-b")}/tasks.md`]: "- [x] a\n- [ ] b\n" }),
-		);
-		await same("them edited", () =>
-			put(at, { [`${change("archive/2026-01-01-b")}/tasks.md`]: "- [x] a\n- [x] b\n" }),
-		);
-		await same("a change renamed", () => rename(join(at, change("a")), join(at, change("dev-7-fence"))));
-		await same("a worktree added", () => {
-			run(at, "git", "add", "-A");
-			run(at, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "more");
-			run(at, "git", "worktree", "add", "-q", tree, "-b", "other");
-		});
-		assert.ok(main.heard.last !== undefined && ready(main.heard.last) && main.heard.last.worktrees === 2);
-		const other = join(at, ".worktrees/spare");
-		run(at, "git", "worktree", "move", tree, other);
-		run(at, "git", "worktree", "move", other, tree);
-		linked = await follow(tree);
-		await same("another branch there", () => run(tree, "git", "switch", "-q", "-c", "anna/dev-7-fence"));
-		await same("a tick there", () => put(tree, { [`${change("dev-7-fence")}/tasks.md`]: "- [x] a\n" }));
-		await same("archived there", () =>
-			rename(join(tree, change("dev-7-fence")), join(tree, change("archive/2026-01-02-dev-7-fence"))),
-		);
-		await same("all of it put back", () => {
-			run(tree, "git", "clean", "-qfd");
-			run(tree, "git", "checkout", "-q", "--", ".");
-		});
-		await linked.following.stop();
-		linked = undefined;
-		await same("the worktree gone", () => run(at, "git", "worktree", "remove", "--force", tree));
-	} finally {
-		await linked?.following.stop();
-		await main.following.stop();
-	}
-});
-
-it("leaves a watcher that can't start alone for a while, whatever else changes", async () => {
-	const starts: string[] = [];
-	const real = new NodeExecutionEnv({ cwd: base });
-	const env = new Proxy(real, {
-		get: (on, name) => {
-			const value = Reflect.get(on, name);
-			if (typeof value !== "function") return value;
-			if (name !== "watch") return value.bind(on);
-			return async (targets: { path: string }[], ...rest: unknown[]) => {
-				const archive = targets[0]!.path.endsWith("/archive");
-				starts.push(archive ? "archive" : "other");
-				if (archive) return { ok: false, error: new Error("no") };
-				return value.call(on, targets, ...rest);
-			};
-		},
-	});
-	let told = 0;
-	const following = await followProject(
-		{ reach: async () => ({ env, home: "/nobody" }), folder: repo, allowed: () => true, tell: () => told++ },
-		context,
-	);
-	try {
-		for (let saved = 0; saved < 4; saved++) {
-			await new Promise((resolve) => setTimeout(resolve, 600));
-			await put(repo, { "openspec/changes/dev-1-login/notes.md": `${saved}` });
-		}
-		await new Promise((resolve) => setTimeout(resolve, 600));
-		assert.ok(told > 2, "the others still follow");
-		assert.deepEqual(starts.sort(), ["archive", "other", "other"]);
-	} finally {
-		await following.stop();
-		await rm(join(repo, "openspec/changes/dev-1-login/notes.md"));
-	}
 });
 
 it("pins changes to a chat for everyone in it, by whoever may write there", async () => {
@@ -668,7 +413,7 @@ it("keeps serving a Read viewer's plan through a transient problem", async () =>
 			assert.equal(read.plan?.path, plan);
 			assert.deepEqual(await ref.text({ path: plan }, ctx), { kind: "text", text: "# Viewer plan\n" });
 			// Let the follower's watchers start before changing files under them.
-			await new Promise((resolve) => setTimeout(resolve, 500));
+			await new Promise((resolve) => setTimeout(resolve, 100));
 			// Moving the changes away while the store is unknown makes the next read fail for a moment: the last
 			// good read still says which path is the plan.
 			await put(lost, { "openspec/config.yaml": "store: no-such-store\n" });
