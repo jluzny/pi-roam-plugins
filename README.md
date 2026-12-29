@@ -17,6 +17,16 @@ Each folder has `plugin/`, which Pi runs, and its tests. The plugins work withou
 
 ## Install on a Pi
 
+The repository as one plugin source, pinned to a commit (its `chord.plugins` lists the plugins):
+
+```sh
+pi-roam plugin install "git:github.com/jluzny/pi-roam-plugins@<commit>" --yes
+```
+
+Or list it in the Pi's `pi.json`: `"plugins": { "sources": ["git:github.com/jluzny/pi-roam-plugins@<commit>"] }`.
+
+Or each plugin as a folder of its own:
+
 ```sh
 git clone https://github.com/jluzny/pi-roam-plugins ~/Projects/pi-roam-plugins
 cd ~/Projects/pi-roam-plugins
