@@ -45,6 +45,8 @@ Pi runs the plugins from these folders: keep them where they are. After an edit,
 After a Pi Roam update look first at `switcher`, which reads marks in Pi's own page.
 
 `alerts`, `compaction`, `openspec`, `tasks` and `web-tools` are git subtrees of their sources: `scripts/upstream.sh <name>` merges what is new there.
+A plugin with a repository of its own is not copied here: it is loaded from upstream, or from a fork while we carry a
+patch ([`AGENTS.md`](AGENTS.md), "Third-party plugins").
 
 ## Credits
 

@@ -16,9 +16,24 @@ folders, and any apply delivers every pending edit in all of them, so finish and
 - Memory is short: run anything heavy (test servers, Chromium, models) as `./heavy.sh <command>`, which queues it
   (`HEAVY_TIMEOUT` seconds, 420 by default). Plain `tsc` and `biome` need no lock.
 
-## Borrowed plugins
-Git subtrees: ordinary folders here, linked to their upstream's history. Keep their `LICENSE` (the root one covers
-`alerts` and `compaction`).
+## Third-party plugins
+Decide before adding one (owner, 2026-12-29). The Pi's `pi.json` `plugins.sources` is the one list of what it loads, each
+entry pinned to a full commit. A git source loads every plugin its repository lists.
+
+| The plugin | Where it lives |
+| --- | --- |
+| Its own repository, unchanged by us | Not here: a `pi.json` line pinned to upstream |
+| Its own repository, patched by us | A GitHub fork, pinned in `pi.json`; open the pull request, and once merged pin upstream again and drop the fork |
+| One folder of a larger repository, or largely rewritten by us | Here, as a git subtree |
+| Our own | Here |
+
+- No git submodules: keep each source its own `pi.json` line.
+- Upstream's code is reviewed before its first pin and before each pin move; try a new source on a throwaway Pi first.
+- In a fork, keep general fixes in their own commits on a branch; keep the licence.
+
+### Subtrees here
+Ordinary folders, linked to their upstream's history. Keep their `LICENSE` (the root one covers `alerts` and
+`compaction`).
 
 | Folder | Upstream repository and folder |
 | --- | --- |
