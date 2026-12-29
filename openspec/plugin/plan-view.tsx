@@ -121,7 +121,7 @@ function factsOf(changes: readonly Change[], archived: readonly Archived[], plan
 	};
 }
 
-/** The Plan index of a project: overall open work, what waits, milestones, Open work, and the raw PLAN.md. */
+/** The Plan index of a project: overall progress, milestones, Open work, what waits, and the raw PLAN.md. */
 export function PlanIndex({
 	project,
 	state,
@@ -170,19 +170,6 @@ export function PlanIndex({
 					/>
 				</div>
 			</section>
-			{waits.length === 0 ? null : (
-				<section className={styles.planSection} data-openspec-waits={waits.length}>
-					<h3 className={styles.planSectionTitle}>{t("waiting")}</h3>
-					<ul className={styles.planList}>
-						{waits.map(({ from, to }) => (
-							<li className={styles.waitRow} data-openspec-wait={`${from}>${to}`} key={`${from}>${to}`}>
-								<TaskChip go={go} id={from} /> <span className={styles.planLabel}>{t("waitsFor")}</span>{" "}
-								<TaskChip go={go} id={to} />
-							</li>
-						))}
-					</ul>
-				</section>
-			)}
 			<section className={styles.planSection}>
 				<h3 className={styles.planSectionTitle}>{t("milestones")}</h3>
 				<ul className={styles.planList}>
@@ -216,6 +203,19 @@ export function PlanIndex({
 					</ul>
 				)}
 			</section>
+			{waits.length === 0 ? null : (
+				<section className={styles.planSection} data-openspec-waits={waits.length}>
+					<h3 className={styles.planSectionTitle}>{t("waiting")}</h3>
+					<ul className={styles.planList}>
+						{waits.map(({ from, to }) => (
+							<li className={styles.waitRow} data-openspec-wait={`${from}>${to}`} key={`${from}>${to}`}>
+								<TaskChip go={go} id={from} /> <span className={styles.planLabel}>{t("waitsFor")}</span>{" "}
+								<TaskChip go={go} id={to} />
+							</li>
+						))}
+					</ul>
+				</section>
+			)}
 			<div className={styles.planFoot}>
 				<Button
 					data-openspec-plan-raw-link=""
