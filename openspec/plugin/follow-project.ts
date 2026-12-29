@@ -28,8 +28,20 @@ const LATEST_MS = 1_000;
 const RETRY_MS = 1_000;
 const REWATCH_MS = 30_000;
 
+/** A timing in milliseconds, overridable in the environment (for tests); only a positive finite number counts. */
+function timingFromEnv(name: string, fallback: number): number {
+	const raw = process.env[name]?.trim();
+	if (raw === undefined || raw === "") return fallback;
+	const value = Number(raw);
+	return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
 /** Follows `at` until stopped or `context` ends; answers once it was read a first time. */
 export async function followProject(at: Following, context: Context): Promise<Followed> {
+	const quietMs = timingFromEnv("PI_OPENSPEC_QUIET_MS", QUIET_MS);
+	const latestMs = timingFromEnv("PI_OPENSPEC_LATEST_MS", LATEST_MS);
+	const retryMs = timingFromEnv("PI_OPENSPEC_RETRY_MS", RETRY_MS);
+	const rewatchMs = timingFromEnv("PI_OPENSPEC_REWATCH_MS", REWATCH_MS);
 	const known = nothingKnown();
 	/** The paths changed since the last read began; `all`: anything may have. */
 	let changed: Set<string> | "all" = "all";
@@ -97,7 +109,7 @@ export async function followProject(at: Following, context: Context): Promise<Fo
 			changed = "all";
 			on = undefined;
 			// One failure after a good read (a file replaced under it) is tried again first: the page keeps what it has.
-			if (found && !failed) later(RETRY_MS);
+			if (found && !failed) later(retryMs);
 			else tell({ kind: "problem", message: error instanceof Error ? error.message : String(error), fix: "" });
 			failed = true;
 		}
@@ -131,15 +143,15 @@ export async function followProject(at: Following, context: Context): Promise<Fo
 	};
 	/** Leaves watcher `name` alone for a while: it couldn't start, or it ended by itself. */
 	const rest = (name: string) => {
-		resting.set(name, performance.now() + REWATCH_MS);
-		later(REWATCH_MS);
+		resting.set(name, performance.now() + rewatchMs);
+		later(rewatchMs);
 	};
 	const soon = () => {
 		if (stopped) return;
 		clearTimeout(timer);
 		const now = performance.now();
 		waiting ||= now;
-		timer = setTimeout(() => void again(), Math.max(0, Math.min(QUIET_MS, waiting + LATEST_MS - now)));
+		timer = setTimeout(() => void again(), Math.max(0, Math.min(quietMs, waiting + latestMs - now)));
 	};
 	const unwatch = async (name: string) => {
 		const watcher = watchers.get(name);

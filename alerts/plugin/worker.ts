@@ -51,6 +51,14 @@ const SETTLE_MS = 1_500;
 /** How long a report may wait for the server. Later it is no news. */
 const REPORT_MS = 60_000;
 
+/** `name` in the environment when it is a positive finite number, else `fallback`: tests shorten the waits. */
+function envMs(name: string, fallback: number): number {
+	const raw = process.env[name]?.trim();
+	if (raw === undefined || raw === "") return fallback;
+	const value = Number(raw);
+	return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
 /** The entry a request's card is (the sessions plugin places it). */
 const REQUEST_ENTRY = "pi.things.request";
 
@@ -91,7 +99,7 @@ export default defineFacet((host, own) => {
 			const goesOn = before !== undefined && (before.queued || !isPersons(first));
 			const startedAt = goesOn ? before.at : (timeOf(first) ?? at);
 
-			await pause(SETTLE_MS, context);
+			await pause(envMs("PI_ALERTS_SETTLE_MS", SETTLE_MS), context);
 			const queued = await isBusy(harness, conversation, context);
 			if (queued || (await subagentsBusy(harness, context))) {
 				since.set(conversation, { at: startedAt, queued });
@@ -103,7 +111,7 @@ export default defineFacet((host, own) => {
 				if (!NO_FAILURE.has(end.reason)) await report({ kind: "failed", event, at, reason: end.reason }, context);
 				return;
 			}
-			if (end.cut === "aborted" || at - startedAt < FINISHED_AFTER_MS) return;
+			if (end.cut === "aborted" || at - startedAt < envMs("PI_ALERTS_FINISHED_AFTER_MS", FINISHED_AFTER_MS)) return;
 			// It ended to wait for a person, who was told so.
 			const { rows } = await requests.page({ closed: false, limit: 20 }, context);
 			if (rows.some(({ raisedAt }) => raisedAt >= startedAt)) return;
@@ -148,7 +156,7 @@ export default defineFacet((host, own) => {
 				await events.report(event, bounded);
 			} catch (error) {
 				if (bounded.abortSignal?.aborted === true) throw error;
-				await pause(SETTLE_MS, bounded);
+				await pause(envMs("PI_ALERTS_SETTLE_MS", SETTLE_MS), bounded);
 				await isLive(events, bounded);
 				await events.report(event, bounded);
 			}

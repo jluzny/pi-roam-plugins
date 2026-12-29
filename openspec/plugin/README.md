@@ -220,7 +220,8 @@ Agents get no tools: they use the `openspec` command and the project's files the
 The plugin keeps two things in Pi Roam's database: which changes are pinned to which chat, and the list of folders to look
 in. It calls no outside service. It runs `openspec` with telemetry off, and `git` with read commands only.
 
-The one setting is the list of folders on the OpenSpec page (at most 50). There are no keys and no environment variables. Each program it runs is stopped after 20 seconds, and only people who may write to a chat can pin in it.
+The one setting is the list of folders on the OpenSpec page (at most 50). There are no keys and no other environment variables. Each program it runs is stopped after 20 seconds, and only people who may write to a chat can pin in it.
+Timing overrides in milliseconds (mainly for tests): `PI_OPENSPEC_QUIET_MS`, `PI_OPENSPEC_LATEST_MS`, `PI_OPENSPEC_RETRY_MS`, `PI_OPENSPEC_REWATCH_MS`.
 
 </details>
 

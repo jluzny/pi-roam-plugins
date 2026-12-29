@@ -34,6 +34,8 @@ messages** switches this off.
 - `push/` is Web Push on Node's crypto alone: RFC 8291 (encryption), RFC 8292 (VAPID), RFC 8030 (delivery).
 - `service-worker.ts` is a worker of its own under `/x/local.alerts/push/`. Pi's `/sw.js` is untouched.
 
+Environment variables, mainly for tests: `PI_ALERTS_FINISHED_AFTER_MS`, `PI_ALERTS_SETTLE_MS`.
+
 ## Security
 
 - The server's private key is made once and kept in Pi's vault, bound to the plugin's "Alerts" thing. It reaches no
