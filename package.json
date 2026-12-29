@@ -12,7 +12,6 @@
 			"alerts/plugin",
 			"compaction/plugin",
 			"maki-memory/plugin",
-			"mnemosyne/plugin",
 			"openspec/plugin",
 			"switcher/plugin",
 			"tasks/plugin",

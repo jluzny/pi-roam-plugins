@@ -7,13 +7,14 @@ The plugins I use in [Pi Roam](https://pi.dev).
 | [`alerts`](alerts/plugin/README.md) | Push alerts on phone and desktop when an agent needs you, fails or finishes | [jan-bures](https://github.com/jan-bures/pi-roam-plugins) |
 | [`compaction`](compaction/plugin/README.md) | Long conversations summarized earlier, from a size you choose | [jan-bures](https://github.com/jan-bures/pi-roam-plugins), with changes |
 | [`maki-memory`](maki-memory/plugin/README.md) | maki's project memory notes, shared with maki | this repository |
-| [`mnemosyne`](mnemosyne/plugin/README.md) | Agents search and, if you allow it, save a Hermes profile's long-term memory | this repository |
+| [`mnemosyne`](mnemosyne/plugin/README.md) — retired, not in `chord.plugins` | Agents search and, if you allow it, save a Hermes profile's long-term memory | this repository |
 | [`openspec`](openspec/plugin/README.md) | A project's OpenSpec changes and specs beside the chat | [Superdao](https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins) (MIT), with changes |
 | [`tasks`](tasks/plugin/README.md) | A session's checklist, shared by the agent and you | [Shariq Riaz](https://github.com/shariqriazz/pi-roam-power-pack) (MIT) |
 | [`switcher`](switcher/plugin/README.md) | Ctrl+Tab through sessions and subagents | this repository |
 | [`web-tools`](web-tools/plugin/README.md) | Web search and page reading for agents, with your Tavily or Exa key | [Irfan Sofyana Putra](https://github.com/irfansofyana/my-pi-roam) (MIT) |
 
-Each folder has `plugin/`, which Pi runs, and its tests. The plugins work without each other.
+Each folder has `plugin/`, which Pi runs, and its tests. The plugins work without each other. `mnemosyne` is kept for
+its history and tests but is not listed in `chord.plugins`, so a Pi installing this repository does not get it.
 
 ## Install on a Pi
 
