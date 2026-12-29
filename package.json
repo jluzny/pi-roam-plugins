@@ -7,6 +7,18 @@
 	"engines": {
 		"node": ">=26.15.1"
 	},
+	"chord": {
+		"plugins": [
+			"alerts/plugin",
+			"compaction/plugin",
+			"maki-memory/plugin",
+			"mnemosyne/plugin",
+			"openspec/plugin",
+			"switcher/plugin",
+			"tasks/plugin",
+			"web-tools/plugin"
+		]
+	},
 	"devDependencies": {
 		"@biomejs/biome": "2.3.5",
 		"@testing-library/dom": "10.4.2",
