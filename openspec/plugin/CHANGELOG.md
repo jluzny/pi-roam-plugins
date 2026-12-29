@@ -10,7 +10,7 @@ Made on 2026-12-22. The version number is still 0.1.0.
   chips and Open), a mark with the agent's name or count on the task rows and change cards they work on, and an Agents
   list on a task's and a change's page, idle agents included, each with Open to its chat or subagent tab. An agent is put
   on a change by its name (a subagent's own, then its session's, or a main agent's session name) or by its worktree; a
-  name matches whole dash-separated words and needs a digit and a dash, so name sessions and subagents
+  name matches whole dash-separated words and needs a digit or a dash, so name sessions and subagents
   `<change>-<role>`. Unrelated changes a name mentions all show; where one hit lies inside another, the checkout's own
   change wins, else the longer.
 - "Implement in a new session" in a change's More steps menu starts a session in the same project with the request in its

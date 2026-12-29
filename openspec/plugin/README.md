@@ -30,7 +30,7 @@ Your project's plan and its progress, right beside the chat. Read OpenSpec chang
   the changes and specs each task names. It expects `## Milestones` bullets (`- **P1 — Title.** purpose`), task blocks
   (`**P1 tasks**`), a `## Status` table and an `## Open work` table; anything else shows as the raw file.
 - **Now**: who is working on what. A strip above the Plan lists the agents of the person's sessions needing you first
-  (● needs you, ◌ working, idle ones too where they are on a change, each with its task chips and **Open**). Changes and
+  (● needs you, ◌ working, each with its task chips and **Open**; idle agents show only in the lists on a task's or change's page). Changes and
   tasks they work on carry a small mark and agent count or name; a task's and a change's page list everyone on it, with
   **Open** to their chat or subagent tab, where the question card waits to be answered.
 - **Implement in a new session** in a change's More steps menu starts a session in the same project with the written-out
@@ -153,11 +153,11 @@ whole disk. An Admin changes that list with the gear button.
 An agent is put on a change by where it works or by its name:
 
 - A subagent's own name is looked at first, then the worktree or checkout its folder is in (a worktree is the change its
-  branch, folder or OpenSpec folder names), then its session's name.
+  branch or folder names), then its session's name.
 - A main agent is put on the change its folder's worktree is for; otherwise its session's name decides.
 - A name matches a change only in full, between dashes or the ends of the name, ignoring case and other separators, so
   `dock-2-gate` is matched by `dock_2_gate`, `DOCK-2 Gate: fix` and `harbor-1-dock-2-gate`, never by `dock-2` or
-  `dock-2-gates`. A name needs a digit and a dash, so `docs-writer` matches nothing.
+  `dock-2-gates`. A name needs a digit or a dash, so `docs-writer` matches nothing.
 - A name may name more than one change: unrelated hits all show (a name mentioning `dock-4` and `dock-42` marks both).
   Only where one hit lies inside another on whole dash-separated words do they compete: the change the checkout is for
   wins, else the longer name.
