@@ -76,9 +76,15 @@ Ordinary folders, linked to their upstream's history. Keep their `LICENSE` (the 
 - Pi's data and state folders are hidden from agents' tools. Files agents must read go elsewhere in the home
   (`ServerRuntime.home`, which is a temporary folder in tests).
 - Every write to a server object is checked there, as the caller (`ctx.principal`): never trust the page.
+- Quick tests: `npm run test:unit` runs the pure tests (~1 s, no lock); `./scripts/test.sh <file>...` runs a file or
+  a few (`browser.test.ts` sets the browser env itself; `--name <pattern>` for one case). `npm test` stays the full gate.
+- Browser tests: `npm run test:browser` (or `./scripts/test.sh <name>/test/browser.test.ts`), which sets
+  `PI_ROAM_BROWSER_TESTS=1` and `PI_ROAM_SHOTS=$PWD/<name>/shots/` for the run. Each browser file runs in a scope
+  of its own, one after another: one browser file peaks near 2 GB of heavy.sh's 3 GB, so they are not in `npm test`.
+- Parallel files share the scope's 3 GB: a server test file peaks near 0.8 GB, so the npm scripts and
+  `scripts/test.sh` keep `--test-concurrency=3` (three files at most at once; more dies in its own scope).
 - Tests: `./heavy.sh node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register
-  --test --test-timeout=120000 "<name>/test/*.test.ts"`; browser tests need `PI_ROAM_BROWSER_TESTS=1` and
-  `PI_ROAM_SHOTS=$PWD/<name>/shots/` in the environment. Session address: `/w/<pi>/<project>/<session>`.
+  --test --test-timeout=120000 "<name>/test/*.test.ts"`. Session address: `/w/<pi>/<project>/<session>`.
 - Look at your own screenshots (desktop and phone, light and dark) with the read tool before you call the page done.
 
 ## Quality

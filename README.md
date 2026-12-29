@@ -39,8 +39,8 @@ Pi runs the plugins from these folders: keep them where they are. After an edit,
 
 ## Work on them
 
-`./setup.sh` once, and after each Pi Roam update. Then `npm run check` and `npm test`; tests in a real page need
-`PI_ROAM_BROWSER_TESTS=1`. [`AGENTS.md`](AGENTS.md) has the rules and what cost time before.
+`./setup.sh` once, and after each Pi Roam update. Then `npm run check` and `npm test`, and `npm run test:browser`
+for the tests in a real page. [`AGENTS.md`](AGENTS.md) has the rules and what cost time before.
 
 After a Pi Roam update look first at `switcher`, which reads marks in Pi's own page.
 
