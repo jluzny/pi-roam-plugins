@@ -20,6 +20,7 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { MachineId } from "@earendil-works/pi-roam/v1/environments";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { messages } from "./messages.ts";
 import { openspecPlugin } from "./plugin.ts";
 import { PROJECT_FOLDERS } from "./profile.ts";
@@ -100,6 +101,15 @@ export const PlanFile = obj({ path: Path, stamp: str() });
 export type PlanFile = Static<typeof PlanFile>;
 
 /**
+ * A checkout of the project: its folder (the worktree's own, above an OpenSpec root in a subfolder) and the open changes
+ * it is for (none: the main folder, or a worktree named like no change).
+ */
+export const Checkout = obj({ folder: Path, changes: arr(str()) });
+
+/** A checkout of the project (see `Checkout`). */
+export type Checkout = Static<typeof Checkout>;
+
+/**
  * A project's OpenSpec: its name, the root its folder leads to, the main checkout's root (`main`), the store it came
  * from (`""`: none), how many worktrees were read, its open changes (newest first), archived ones (newest first) and
  * main specs; `live`: it is read again whenever a file changes (else, on a network drive, only when asked); `commands`: the `/opsx-…` commands are installed in the asked folder; `plan`: the main checkout's `PLAN.md`, when there is one and the reader may see it.
@@ -117,6 +127,7 @@ export const Project = obj({
 	specs: arr(Spec),
 	live: bool(),
 	plan: opt(PlanFile),
+	checkouts: opt(arr(Checkout)),
 });
 
 /** A project's OpenSpec (see `Project`). */
@@ -199,6 +210,16 @@ export const AllProjects = openspecPlugin.remote("projects", {
 		/** Looks for projects again. */
 		refresh: method(),
 	},
+});
+
+/** The sessions a person may see, those with agents at work first, then the last touched. */
+export const WorkingSessions = openspecPlugin.selection("working-sessions", {
+	kinds: [SessionWorkspace],
+	depth: "below",
+	sort: [
+		{ by: "summary", field: "busy", dir: "desc" },
+		{ by: "touchedAt", dir: "desc" },
+	],
 });
 
 /**

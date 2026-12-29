@@ -11,7 +11,7 @@ import { LinkedMarkdown } from "./links.tsx";
 import { useLoad } from "./load.ts";
 import { messages } from "./messages.ts";
 import styles from "./openspec.module.css";
-import { ProgressBar } from "./parts.tsx";
+import { ProgressBar, TaskChip } from "./parts.tsx";
 import {
 	archiveBase,
 	type ChangeIndex,
@@ -35,6 +35,7 @@ import {
 	type TaskCount,
 } from "./plan.ts";
 import type { SpotValue } from "./spot.ts";
+import { WorkBadge, WorkList, WorkNow } from "./working-view.tsx";
 
 /** Where a plan page went: the same trail navigation the rest of a project's view uses. */
 type Navigate = (spot: SpotValue) => void;
@@ -141,17 +142,22 @@ export function PlanIndex({
 	if (facts === undefined) return null;
 	const planPath = project.plan?.path ?? "";
 	const { plan, text } = state;
+	const tasksOf = (change: string) => facts.citations.ownersByChange[change] ?? [];
 	if (plan.milestones.length === 0) {
 		return (
-			<div className={styles.markdown} data-openspec-plan-raw="">
-				<LinkedMarkdown from={planPath} text={text} />
-			</div>
+			<>
+				<WorkNow go={go} tasksOf={tasksOf} />
+				<div className={styles.markdown} data-openspec-plan-raw="">
+					<LinkedMarkdown from={planPath} text={text} />
+				</div>
+			</>
 		);
 	}
 	const overall = facts.progress.overall;
 	const waits = facts.edges.waits;
 	return (
 		<div className={styles.plan} data-openspec-plan="">
+			<WorkNow go={go} tasksOf={tasksOf} />
 			<section className={styles.planCard} data-openspec-plan-progress={`${overall.done}/${overall.total}`}>
 				<div className={styles.planProgressHead}>
 					<h3 className={styles.planSectionTitle}>{t("planProgress")}</h3>
@@ -400,6 +406,7 @@ export function PlanPage({
 				edges={facts?.edges}
 				go={go}
 				milestone={milestone}
+				ownedByTask={facts?.citations.ownedByTask}
 				planPath={planPath}
 				progress={facts?.progress.milestones[milestone.id]}
 				state={state.plan.states[milestone.id] ?? ""}
@@ -426,6 +433,7 @@ function MilestonePage({
 	progress,
 	edges,
 	badges,
+	ownedByTask,
 	planPath,
 	go,
 	backButton,
@@ -436,6 +444,7 @@ function MilestonePage({
 	readonly progress: MilestoneProgress | undefined;
 	readonly edges: Edges | undefined;
 	readonly badges: Readonly<Record<string, string>> | undefined;
+	readonly ownedByTask: Readonly<Record<string, ChangeMatch>> | undefined;
 	readonly planPath: string;
 	readonly go: Navigate;
 	readonly backButton: ReactNode;
@@ -491,9 +500,19 @@ function MilestonePage({
 				<section className={styles.planSection}>
 					<h3 className={styles.planSectionTitle}>{t("tasksTitle")}</h3>
 					<ul className={styles.planList}>
-						{milestone.tasks.map((task) => (
-							<TaskRow badge={badges?.[task.id]} edges={edges} go={go} key={task.id} task={task} />
-						))}
+						{milestone.tasks.map((task) => {
+							const owned = ownedByTask?.[task.id];
+							return (
+								<TaskRow
+									badge={badges?.[task.id]}
+									change={owned === undefined || owned.archived ? undefined : owned.name}
+									edges={edges}
+									go={go}
+									key={task.id}
+									task={task}
+								/>
+							);
+						})}
 					</ul>
 				</section>
 			)}
@@ -504,11 +523,13 @@ function MilestonePage({
 function TaskRow({
 	task,
 	badge,
+	change,
 	edges,
 	go,
 }: {
 	readonly task: PlanTask;
 	readonly badge: string | undefined;
+	readonly change: string | undefined;
 	readonly edges: Edges | undefined;
 	readonly go: Navigate;
 }) {
@@ -537,7 +558,10 @@ function TaskRow({
 				type="button"
 			>
 				<span className={styles.planId}>{task.id}</span>
-				<span className={styles.planRowText}>{short === "" ? t("dash") : short}</span>
+				<span className={styles.planRowText}>
+					<span className={styles.planRowWords}>{short === "" ? t("dash") : short}</span>
+					<WorkBadge change={change} />
+				</span>
 				{badge === undefined ? null : (
 					<span className={styles.planTag} data-kind="open-work">
 						{badge}
@@ -572,6 +596,7 @@ function TaskPage({
 	const { milestone, task } = hit;
 	const badge = facts.badges[task.id];
 	const owned = facts.citations.ownedByTask[task.id];
+	const workingOn = owned === undefined || owned.archived ? undefined : owned.name;
 	const citedSpecs = specCapsOf(task);
 	const otherChanges = Object.keys(facts.citations.changes).filter((name) =>
 		facts.citations.changes[name]?.includes(task.id),
@@ -600,6 +625,7 @@ function TaskPage({
 					<span className={styles.planLabel}>{milestone.title}</span>
 				</div>
 			</header>
+			<WorkList change={workingOn} />
 			<div className={styles.markdown} data-openspec-task-text="">
 				<LinkedMarkdown from={planPath} text={task.text} />
 			</div>
@@ -832,19 +858,6 @@ export function CitedBy({
 				)
 			) : null}
 		</div>
-	);
-}
-
-function TaskChip({ id, go }: { readonly id: string; readonly go: Navigate }) {
-	return (
-		<button
-			className={styles.chip}
-			data-openspec-task-link={id}
-			onClick={() => go({ list: "plan", item: id })}
-			type="button"
-		>
-			{id}
-		</button>
 	);
 }
 

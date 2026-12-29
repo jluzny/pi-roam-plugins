@@ -29,6 +29,12 @@ Your project's plan and its progress, right beside the chat. Read OpenSpec chang
 - **Plan**: when the main checkout has a `PLAN.md`, a list of its milestones, open work and dependencies, with links to
   the changes and specs each task names. It expects `## Milestones` bullets (`- **P1 — Title.** purpose`), task blocks
   (`**P1 tasks**`), a `## Status` table and an `## Open work` table; anything else shows as the raw file.
+- **Now**: who is working on what. A strip above the Plan lists the agents of the person's sessions needing you first
+  (● needs you, ◌ working, idle ones too where they are on a change, each with its task chips and **Open**). Changes and
+  tasks they work on carry a small mark and agent count or name; a task's and a change's page list everyone on it, with
+  **Open** to their chat or subagent tab, where the question card waits to be answered.
+- **Implement in a new session** in a change's More steps menu starts a session in the same project with the written-out
+  request in its message box (never sent) and the change pinned. **Implement** on the OpenSpec page does the same.
 - Links between files open in the pane, Back returns to where you were, files have a copy button, Ctrl+Alt+O opens the
   pane.
 - Detached worktrees (deploys, pinned builds) are left out.
@@ -85,22 +91,26 @@ Needs Pi Roam 1.10+, Node 26.15.1+, the `openspec` command (1.x) on the machine 
 
 | Where | What you get |
 | --- | --- |
-| **Pane** (the session's **+** menu, or the progress button) | Active, Archived and Specs lists. Open a change for its files, grouped tasks and **Only open tasks**. **Check with OpenSpec** runs its validation. |
+| **Pane** (the session's **+** menu, or the progress button) | Active, Archived and Specs lists. Open a change for its files, grouped tasks and **Only open tasks**. **Check with OpenSpec** runs its validation. A change's or task's page lists the agents on it (**Agents**). |
+| **Now** (top of the Plan) | The agents working on the project: **● needs you** first, then **◌ working** (and idle ones on a change in the Agents lists), each with its task chips and **Open**. **Open** goes to the agent's chat, or its subagent's tab with its question's card. |
+| **Marks** | A task row and a change card carry a dot and the agent's name (or **3 agents**) while anyone works on them. |
 | **Progress button** (top bar) | The tasks of the worktree's own change (for example `3/8`), or how many changes are open. |
 | **Pins** (above the message box) | Name, task bar, `done/total` and file state. Press to open, **×** to unpin. At most 20. |
-| **OpenSpec page** (sidebar, or Home) | Every project. Those with a missing planning file, or all tasks ticked but not archived, come first. |
+| **OpenSpec page** (sidebar, or Home) | Every project. Those with a missing planning file, or all tasks ticked but not archived, come first. The Plan there shows the same **Now** strip and marks. |
 
 A change's page has one main button: **Finish the plan** while files are missing, **Archive** once every task is ticked, **Implement** otherwise. It never sends anything, and text you already typed is kept.
 
-| Button | Command (when the folder has the OpenSpec commands) |
+| Button (in the pane) | What lands in this chat's message box |
 | --- | --- |
-| Implement | `/opsx-apply <change>` |
-| Update the plan, Finish the plan | `/opsx-update <change>` |
-| Explore | `/opsx-explore <change>` |
-| Archive | `/opsx-archive <change>` |
-| New change | `/opsx-propose` |
+| Implement | `/opsx-apply <change>` when the folder has the OpenSpec commands, else the request written out in words |
+| Update the plan, Finish the plan | `/opsx-update <change>` when there, else the request written out in words |
+| Explore | `/opsx-explore <change>` when there, else the request written out in words |
+| Archive | `/opsx-archive <change>` when there, else the request written out in words |
+| New change | `/opsx-propose` when there, else the request written out in words |
 
-Without those commands the same request is written out in words.
+On the OpenSpec page, a button starts a new session in the project instead; its **Implement** always writes the request
+out in words (the command says nothing of `AGENTS.md`) and pins the change. **Implement in a new session** in the pane's
+More steps menu does the same. Nothing is ever sent for you.
 
 ## Limits and safety
 
@@ -133,6 +143,27 @@ whole disk. An Admin changes that list with the gear button.
 - Task counts follow OpenSpec's own rule for task lines.
 - Names are made readable: `dev-42-search-filters` shows as DEV-42, “Search filters”.
 - A project whose `openspec/config.yaml` names a store shows the store's changes.
+
+</details>
+
+<details>
+<summary><b>How agents are matched to changes</b></summary>
+<br>
+
+An agent is put on a change by where it works or by its name:
+
+- A subagent's own name is looked at first, then the worktree or checkout its folder is in (a worktree is the change its
+  branch, folder or OpenSpec folder names), then its session's name.
+- A main agent is put on the change its folder's worktree is for; otherwise its session's name decides.
+- A name matches a change only in full, between dashes or the ends of the name, ignoring case and other separators, so
+  `dock-2-gate` is matched by `dock_2_gate`, `DOCK-2 Gate: fix` and `harbor-1-dock-2-gate`, never by `dock-2` or
+  `dock-2-gates`. A name needs a digit and a dash, so `docs-writer` matches nothing.
+- A name may name more than one change: unrelated hits all show (a name mentioning `dock-4` and `dock-42` marks both).
+  Only where one hit lies inside another on whole dash-separated words do they compete: the change the checkout is for
+  wins, else the longer name.
+
+**Name sessions and subagents `<change>-<role>`** — for example `harbor-7-developer`, `harbor-7-reviewer` — so a
+subagent lands on its change wherever it works. A session named after its change (`HARBOR-7 Developer`) marks it too.
 
 </details>
 
@@ -179,6 +210,8 @@ Agents get no tools: they use the `openspec` command and the project's files the
 | `pins.ts`, `pinned.tsx` | Keep and draw pinned changes. |
 | `run.ts` | Run `openspec`, `git` and `stat` with a time limit and no shell. |
 | `actions.ts` | The text the buttons put in the message box. |
+| `start.ts`, `waiting.ts` | Starting a session for a change, and the questions waiting for a person. |
+| `working.ts`, `working-here.tsx`, `working-view.tsx` | Which change each agent is on, the page's reading of it, and the Now strip, marks and Agents lists. |
 | `web.tsx`, `session.tsx`, `app.tsx` | The page parts: pane, message box area, OpenSpec page. |
 | `project-view.tsx`, `change-view.tsx`, `parts.tsx` | The lists and a change's page. |
 
@@ -205,7 +238,9 @@ npm run check
 npm test
 ```
 
-The tests run the real `openspec` and `git` on a repository they make, so both must be installed. There are no page tests.
+The tests run the real `openspec` and `git` on a repository they make, so both must be installed. Page tests run
+with `node --import @earendil-works/pi-roam/v1/testing/page --test`; the browser test in `openspec/test/` needs
+`PI_ROAM_BROWSER_TESTS=1` and a Chromium, and runs through the repository's `heavy.sh`.
 
 For whoever changes the code:
 

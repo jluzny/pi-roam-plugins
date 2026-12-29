@@ -67,3 +67,15 @@ export function isFor(worktree: string, branch: string, name: string): boolean {
 	const id = /^[a-z]+-\d+(?=-|$)/.exec(name)?.[0] ?? name;
 	return [worktree, branch.split("/").at(-1) ?? ""].some((text) => text === id || text.startsWith(`${id}-`));
 }
+
+/**
+ * The changes of `names` a worktree is for (`isFor`). Where its folder or branch is named exactly as one, that one
+ * alone: `dev-42-a` is not for `dev-42-b`, though both are of issue 42.
+ */
+export function changesOf(worktree: string, branch: string, names: readonly string[]): string[] {
+	if (worktree === "") return [];
+	const texts = [worktree, branch.split("/").at(-1) ?? ""];
+	const own = names.filter((name) => isFor(worktree, branch, name));
+	const exact = own.filter((name) => texts.includes(name));
+	return exact.length > 0 ? exact : own;
+}

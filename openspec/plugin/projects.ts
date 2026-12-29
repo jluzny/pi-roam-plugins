@@ -45,6 +45,7 @@ import {
 	type ListedProject,
 	type Project,
 	type ProjectRead,
+	WorkingSessions,
 } from "./contract.ts";
 import { Feed } from "./feed.ts";
 import { followed } from "./followed.ts";
@@ -69,7 +70,7 @@ const AT_ONCE = 4;
 
 /** Serves `FoldersKind` and `AllProjects` on `host`. */
 export function serveProjects(host: FacetHost<PiRoamPrincipal>): void {
-	serveSelections(host, [CodingProjects]);
+	serveSelections(host, [CodingProjects, WorkingSessions]);
 	thingServer(host, FoldersKind, {
 		values: [Chosen],
 		implement: ({ thing, self }) => {

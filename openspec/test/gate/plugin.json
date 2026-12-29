@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "fixture.gate",
+	"version": "0.1.0",
+	"title": "Test gate",
+	"description": "A tiny test plugin: an agent tool whose call waits for a person's yes."
+}

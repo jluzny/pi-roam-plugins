@@ -2,10 +2,13 @@
 // and the address.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { attentionOf, isRequest, requestFor, requestForNew } from "../actions.ts";
+import type { Change, Project } from "../contract.ts";
 import { matches } from "../paths.ts";
 import { archivedName, isFor, pickArchived, pickOpen } from "../pick.ts";
 import { appRoute, paneRoute, spotRoute } from "../spot.ts";
+import { implementIn, sessionName } from "../start.ts";
 import { blocksOf, countTasks, groupsOf } from "../tasks.ts";
 import { shortPath, titleOf } from "../title.ts";
 
@@ -154,6 +157,17 @@ describe("requests", () => {
 		const words = requestFor("implement", change, { root: "/p/w", store: "kb", commands: false });
 		assert.match(words, /^Implement the OpenSpec change "dev-1-a" in the OpenSpec store "kb"/);
 		assert.ok(!words.startsWith("/"));
+		assert.match(words, /If the project has an AGENTS\.md, read it first and follow it\./);
+	});
+
+	it("tells an implement or archive to read the project's AGENTS.md", () => {
+		const from = { root: "/p/w", store: "", commands: false };
+		for (const action of ["implement", "archive"] as const) {
+			const words = requestFor(action, change, from);
+			assert.match(words, / If the project has an AGENTS\.md, read it first and follow it\./);
+		}
+		assert.ok(!requestFor("update", change, from).includes("AGENTS.md"));
+		assert.ok(!requestFor("explore", change, from).includes("AGENTS.md"));
 	});
 
 	it("says what needs a person", () => {
@@ -186,6 +200,59 @@ it("matches a schema's file patterns", () => {
 	assert.ok(matches("specs/**/*.md", "specs/spec.md"));
 	assert.ok(!matches("specs/**/*.md", "specs/a/spec.txt"));
 	assert.ok(!matches("tasks.md", "old/tasks.md"));
+});
+
+describe("starting a session for a change", () => {
+	const change: Change = {
+		name: "dev-1-a",
+		path: "/p/openspec/changes/dev-1-a",
+		root: "/p/w",
+		worktree: "w",
+		artifacts: [],
+		done: 0,
+		total: 0,
+		modified: 0,
+		stamp: "s",
+		own: false,
+	};
+	const project = (over: Partial<Project> = {}): Project => ({
+		kind: "ready",
+		name: "Demo",
+		root: "/p",
+		main: "/p",
+		store: "",
+		worktrees: 2,
+		commands: true,
+		changes: [change],
+		archived: [],
+		specs: [],
+		live: true,
+		...over,
+	});
+	const machine = "m1" as MachineId;
+
+	it("writes the request out even where the commands are installed, and pins the change", () => {
+		const start = implementIn(project(), "/code/demo", machine, change);
+		assert.equal(start.folder, "/p/w");
+		assert.ok(!start.text.startsWith("/opsx-"));
+		assert.match(start.text, /^Implement the OpenSpec change "dev-1-a"\./);
+		assert.match(start.text, /If the project has an AGENTS\.md, read it first and follow it\./);
+		assert.deepEqual(start.pin, { machine: "m1", main: "/p", folder: "/p/w", name: "dev-1-a" });
+	});
+
+	it("works in the code's folder and names the store for a store's project", () => {
+		const store = project({ store: "kb", root: "/srv/kb" });
+		const start = implementIn(store, "/code/demo", machine, change);
+		assert.equal(start.folder, "/code/demo");
+		assert.deepEqual(start.pin, { machine: "m1", main: "/p", folder: "/code/demo", name: "dev-1-a" });
+		assert.match(start.text, /in the OpenSpec store "kb"/);
+		assert.ok(!start.text.startsWith("/"));
+	});
+
+	it("names a session as people read the change", () => {
+		assert.equal(sessionName("dev-42-search-filters"), "DEV-42 Search filters");
+		assert.equal(sessionName("faster-search"), "Faster search");
+	});
 });
 
 it("keeps a place through the address", () => {

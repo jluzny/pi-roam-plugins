@@ -8,7 +8,9 @@ import { attentionOf } from "./actions.ts";
 import type { Archived, Artifact, ArtifactState, Change } from "./contract.ts";
 import { messages } from "./messages.ts";
 import styles from "./openspec.module.css";
+import type { SpotValue } from "./spot.ts";
 import { titleOf } from "./title.ts";
+import { WorkBadge } from "./working-view.tsx";
 
 /** An artifact's name as people read it: `proposal` is Proposal. */
 export function artifactName(id: string): string {
@@ -256,8 +258,23 @@ export function ChangeCard({
 			<span className={styles.cardFoot}>
 				<WorktreeLine change={change} />
 				<AttentionLine change={change} />
+				<WorkBadge change={change.name} />
 			</span>
 		</Card>
+	);
+}
+
+/** A plan task as a chip that opens its page. */
+export function TaskChip({ id, go }: { readonly id: string; readonly go: (spot: SpotValue) => void }) {
+	return (
+		<button
+			className={styles.chip}
+			data-openspec-task-link={id}
+			onClick={() => go({ list: "plan", item: id })}
+			type="button"
+		>
+			{id}
+		</button>
 	);
 }
 

@@ -6,12 +6,23 @@ Made on 2026-12-22. The version number is still 0.1.0.
 
 ### Added
 
+- Who is working on what: a "Now" strip on top of the Plan (agents needing you first, then working, each with its task
+  chips and Open), a mark with the agent's name or count on the task rows and change cards they work on, and an Agents
+  list on a task's and a change's page, idle agents included, each with Open to its chat or subagent tab. An agent is put
+  on a change by its name (a subagent's own, then its session's, or a main agent's session name) or by its worktree; a
+  name matches whole dash-separated words and needs a digit and a dash, so name sessions and subagents
+  `<change>-<role>`. Unrelated changes a name mentions all show; where one hit lies inside another, the checkout's own
+  change wins, else the longer.
+- "Implement in a new session" in a change's More steps menu starts a session in the same project with the request in its
+  message box, not sent, and the change pinned.
 - Pin changes to a chat: they show above its message box with their progress and files, and follow the files. A chat started
   from the OpenSpec page has its change pinned already.
 - A way back to the chats from the OpenSpec page.
 
 ### Changed
 
+- Implement on the OpenSpec page starts a session in the project with the request written out in words, not the
+  `/opsx-apply` command, and the change pinned.
 - A new look: cards with a progress ring, readable names, one next step per change with the other steps in a menu, and tasks
   in groups that fold.
 - A project is read once per change of its files, however many look, and only where it changed: about 2 ms instead of 230.

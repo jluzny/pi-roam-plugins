@@ -47,6 +47,8 @@ export type ProjectViewProps = {
 	readonly onAction: (action: Action, change: Change) => Promise<void>;
 	/** Starts the request for a new change. */
 	readonly onNew: () => Promise<void>;
+	/** Starts a new session that implements `change`; none where one can't be made, or where Implement does so already. */
+	readonly onNewSession?: ((change: Change) => Promise<void>) | undefined;
 	readonly onFile?: (path: string) => void;
 	/** The pin of a change in the chat beside it; none outside one. */
 	readonly pinOf?: (change: Change) => PinToggle | undefined;
@@ -102,6 +104,7 @@ function Ready({
 	go,
 	onAction,
 	onNew,
+	onNewSession,
 	onFile,
 	pinOf,
 }: ProjectViewProps & { readonly project: Project; readonly refresh: ReactNode }) {
@@ -152,6 +155,7 @@ function Ready({
 				onAction={active === undefined ? undefined : (action) => onAction(action, active)}
 				onBack={trail.back}
 				onFile={onFile}
+				onNewSession={active === undefined || onNewSession === undefined ? undefined : () => onNewSession(active)}
 				onPart={(next) => trail.replace({ list, item, part: next })}
 				part={part}
 				pin={active === undefined ? undefined : pinOf?.(active)}

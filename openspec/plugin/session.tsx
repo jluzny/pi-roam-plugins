@@ -15,6 +15,7 @@ import {
 	useHeld,
 	useMessages,
 	useNarrowViewport,
+	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
 import { TitleBarItem } from "@earendil-works/pi-roam/v1/web/chrome";
 import { useSessionTabs } from "@earendil-works/pi-roam/v1/web/coding";
@@ -38,6 +39,8 @@ import { PinnedChanges, pinToggle, useChatPins } from "./pinned.tsx";
 import { openspecPlugin } from "./plugin.ts";
 import { ProjectView } from "./project-view.tsx";
 import { type PaneSpot, type SpotValue, START } from "./spot.ts";
+import { implementIn, sessionName, useStart } from "./start.ts";
+import { WorkingHere } from "./working-here.tsx";
 
 const READ = ["read"] as const;
 
@@ -117,10 +120,22 @@ function AtFolder({
 	const tabs = useSessionTabs();
 	const narrow = useNarrowViewport();
 	const chat = useChatPins(session);
+	// The session's place: a new session from its change goes below it, as this one does.
+	const info = useWorkspace(session, ["info"]);
+	const place = info.kind === "ready" ? (info.held.data.info.parent ?? undefined) : undefined;
+	const start = useStart(place, at.machine);
 	if (hold.kind === "loading") return <Text className={styles.quiet}>{t("loading")}</Text>;
 	if (hold.kind === "unavailable") return hold.why === undefined ? <NotAvailable /> : <ErrorLine text={hold.why} />;
 	if (hold.kind === "failed") return <ErrorLine text={hold.error} />;
 	const { read } = hold.held.data;
+	const onNewSession =
+		start === undefined
+			? undefined
+			: (change: Change): Promise<void> => {
+					if (read.kind !== "ready") return Promise.reject(new Error(t("problem")));
+					const project = read;
+					return start(sessionName(change.name), async () => implementIn(project, at.folder, at.machine, change));
+				};
 	const ask = async (request: (project: Project) => string) => {
 		if (read.kind !== "ready") return;
 		leave(session, { text: request(read) });
@@ -138,19 +153,24 @@ function AtFolder({
 			{read.kind === "ready" && !read.live ? (
 				<ReadAtTurnEnds refresh={hold.held.plain.refresh} session={session} />
 			) : null}
-			<ProjectView
-				folder={at.folder}
-				go={go}
-				methods={hold.held.plain}
-				onAction={(action, change) => ask((project) => requestFor(action, change, project))}
-				onNew={() => ask(({ commands }) => requestForNew(commands))}
-				pinOf={pinOf}
-				read={read}
-				spot={spot}
-				{...(side === undefined
-					? {}
-					: { onFile: (path: string) => side.open(FilePane, { machine: at.machine, path }, { pending: true }) })}
-			/>
+			<WorkingHere folder={at.folder} machine={at.machine} read={read}>
+				<ProjectView
+					folder={at.folder}
+					go={go}
+					methods={hold.held.plain}
+					onAction={(action, change) => ask((project) => requestFor(action, change, project))}
+					onNew={() => ask(({ commands }) => requestForNew(commands))}
+					onNewSession={onNewSession}
+					pinOf={pinOf}
+					read={read}
+					spot={spot}
+					{...(side === undefined
+						? {}
+						: {
+								onFile: (path: string) => side.open(FilePane, { machine: at.machine, path }, { pending: true }),
+							})}
+				/>
+			</WorkingHere>
 		</>
 	);
 }

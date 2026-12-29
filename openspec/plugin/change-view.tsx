@@ -35,6 +35,7 @@ import {
 import { matches } from "./paths.ts";
 import { blocksOf, groupsOf, type TaskGroup, withoutComments } from "./tasks.ts";
 import { titleOf } from "./title.ts";
+import { WorkList } from "./working-view.tsx";
 
 /** The project's methods, as the reader calls them. */
 export type Methods = PlainAccess<typeof Planning>;
@@ -57,13 +58,15 @@ export type ChangeViewProps = {
 	readonly onFile?: ((path: string) => void) | undefined;
 	/** Pins it to the chat; none outside one, and for who may not. */
 	readonly pin?: PinToggle | undefined;
+	/** Starts a new session that implements the change; none where one can't be made, or where Implement does so already. */
+	readonly onNewSession?: (() => Promise<void>) | undefined;
 	/** What stands right below Back: the change's Plan item and Cited by strip. */
 	readonly strip?: ReactNode;
 };
 
 /** The change (see the file's head). */
 export function ChangeView(props: ChangeViewProps) {
-	const { change, methods, part, onPart, onBack, onAction, onFile, pin, strip } = props;
+	const { change, methods, part, onPart, onBack, onAction, onFile, pin, onNewSession, strip } = props;
 	const { t } = useMessages(messages);
 	const { path, stamp } = change;
 	const files = useLoad(methods, path, stamp, (ctx) => methods.files({ path }, ctx));
@@ -123,8 +126,9 @@ export function ChangeView(props: ChangeViewProps) {
 					</div>
 					{"worktree" in change ? <AttentionLine change={change} /> : null}
 				</header>
+				{"worktree" in change ? <WorkList change={change.name} /> : null}
 				{onAction === undefined ? null : (
-					<Actions change={change} methods={methods} onAction={onAction} pin={pin} />
+					<Actions change={change} methods={methods} onAction={onAction} onNewSession={onNewSession} pin={pin} />
 				)}
 				<Tabs.Root onValueChange={(next) => onPart(String(next))} value={artifact?.id ?? OTHER}>
 					<Tabs.List className={styles.tabs}>
@@ -178,11 +182,13 @@ function Actions({
 	change,
 	methods,
 	onAction,
+	onNewSession,
 	pin,
 }: {
 	readonly change: Change | Archived;
 	readonly methods: Methods;
 	readonly onAction: (action: Action) => Promise<void>;
+	readonly onNewSession: (() => Promise<void>) | undefined;
 	readonly pin: PinToggle | undefined;
 }) {
 	const { t } = useMessages(messages);
@@ -196,11 +202,17 @@ function Actions({
 			await onAction(action);
 			setLeft(true);
 		});
+	// A new session has the change pinned and opens it; nothing goes into this chat's message box.
+	const startNew = () =>
+		void asking.run(async () => {
+			await onNewSession?.();
+		});
 	const check = () =>
 		void checking.run(async (ctx) => {
 			setChecked(undefined);
 			setChecked(await methods.check({ path: change.path }, ctx));
 		});
+	const allTicked = change.total > 0 && change.done === change.total;
 	return (
 		<div className={styles.actionsBox}>
 			<div className={styles.actions}>
@@ -235,6 +247,11 @@ function Actions({
 					<Menu.Portal>
 						<Menu.Positioner align="end" sideOffset={4}>
 							<Menu.Popup>
+								{onNewSession === undefined || allTicked ? null : (
+									<Menu.Item data-openspec-action="implement-new" onClick={startNew}>
+										{t("implementNew")}
+									</Menu.Item>
+								)}
 								{ACTIONS.filter((action) => action !== next).map((action) => (
 									<Menu.Item data-openspec-action={action} key={action} onClick={() => ask(action)}>
 										{t(action)}

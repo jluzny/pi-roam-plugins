@@ -3,10 +3,9 @@
 // pinned to it. The page takes the whole window, so it has a way back to the chats.
 
 import { Button, ButtonLink, Container, IconButton, SegmentedControl, Text } from "@earendil-works/elanor-react";
-import { type Context, idOf, PI_WORKSPACE, sessionOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { type Context, idOf, PI_WORKSPACE, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { CodingApp } from "@earendil-works/pi-roam/v1/coding";
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	AddIcon,
 	type AppProps,
@@ -20,7 +19,6 @@ import {
 	SheetFrame,
 	useAction,
 	useHeld,
-	useLinks,
 	useMessages,
 	useSheet,
 	useThing,
@@ -33,10 +31,11 @@ import { AllProjects, type Change, FoldersKind, type ListedProject, Planning } f
 import { messages } from "./messages.ts";
 import styles from "./openspec.module.css";
 import { ChangeCard } from "./parts.tsx";
-import { type Left, leave } from "./pending.ts";
 import { ProblemText, ProjectView } from "./project-view.tsx";
 import type { AppSpot } from "./spot.ts";
+import { implementIn, type StartWith, sessionName, useStart } from "./start.ts";
 import { shortPath, titleOf } from "./title.ts";
+import { WorkingHere } from "./working-here.tsx";
 
 const INFO = ["info"] as const;
 const FOUND = ["found"] as const;
@@ -268,8 +267,6 @@ function ProjectSection({
 	);
 }
 
-const IN_CODING = { kind: "app", app: CodingApp } as const;
-
 /** One project on its own page. */
 function OneProject({
 	at,
@@ -283,7 +280,7 @@ function OneProject({
 	const { t } = useMessages(messages);
 	const { folder, spot } = value;
 	const hold = useHeld(Planning, { ...at, folder }, READ);
-	const start = useStart(at);
+	const start = useStart(PI_WORKSPACE, at.machine);
 	const back = (
 		<div>
 			<Button density="compact" hierarchy="tertiary" iconStart={<ArrowBackIcon />} onClick={() => go(undefined)}>
@@ -296,71 +293,47 @@ function OneProject({
 	if (hold.kind === "loading") return back;
 	const { read } = hold.held.data;
 	const methods = hold.held.plain;
+	const begin = async (name: string, what: (ctx: Context) => Promise<StartWith>) => {
+		if (start === undefined) throw new Error(t("needsUse"));
+		await start(name, what);
+	};
 	return (
 		<>
 			{spot?.item === undefined ? back : null}
-			<ProjectView
-				folder={folder}
-				go={(next) => go(next === undefined ? { folder } : { folder, spot: next })}
-				methods={methods}
-				onAction={(action, change) =>
-					start(sessionName(change.name), async (ctx) => {
-						if (read.kind !== "ready") throw new Error(t("problem"));
-						// A store's changes are worked on from the code they are for; any other from the checkout holding it.
-						const from = read.store === "" ? change.root : folder;
-						const commands = await methods.commands({ folder: from }, ctx);
-						const root = read.store === "" ? change.root : read.root;
-						return {
-							folder: from,
-							text: requestFor(action, change, { root, store: read.store, commands }),
-							// The chat is for this change: it says so above its message box.
-							pin: { machine: at.machine, main: read.main, folder: from, name: change.name },
-						};
-					})
-				}
-				onNew={() =>
-					start(t("newChange"), async (ctx) => ({
-						folder,
-						text: requestForNew(await methods.commands({ folder }, ctx)),
-					}))
-				}
-				read={read}
-				spot={spot}
-			/>
+			<WorkingHere folder={folder} machine={at.machine} read={read}>
+				<ProjectView
+					folder={folder}
+					go={(next) => go(next === undefined ? { folder } : { folder, spot: next })}
+					methods={methods}
+					onAction={(action, change) =>
+						begin(sessionName(change.name), async (ctx) => {
+							if (read.kind !== "ready") throw new Error(t("problem"));
+							const project = read;
+							if (action === "implement") return implementIn(project, folder, at.machine, change);
+							// A store's changes are worked on from the code they are for; any other from the checkout holding it.
+							const from = project.store === "" ? change.root : folder;
+							const commands = await methods.commands({ folder: from }, ctx);
+							const root = project.store === "" ? change.root : project.root;
+							return {
+								folder: from,
+								text: requestFor(action, change, { root, store: project.store, commands }),
+								// The chat is for this change: it says so above its message box.
+								pin: { machine: at.machine, main: project.main, folder: from, name: change.name },
+							};
+						})
+					}
+					onNew={() =>
+						begin(t("newChange"), async (ctx) => ({
+							folder,
+							text: requestForNew(await methods.commands({ folder }, ctx)),
+						}))
+					}
+					read={read}
+					spot={spot}
+				/>
+			</WorkingHere>
 		</>
 	);
-}
-
-/** The name of a session started for change `name`. */
-function sessionName(name: string): string {
-	const { id, text } = titleOf(name);
-	return id === "" ? text : `${id} ${text}`;
-}
-
-/** Opens a new session in a folder with a request in its message box. */
-function useStart({ machine }: At) {
-	const { t } = useMessages(messages);
-	const pi = useWorkspace(PI_WORKSPACE, INFO);
-	const links = useLinks();
-	const action = useAction();
-	const make = pi.kind === "ready" ? pi.held.can.make : undefined;
-	return async (name: string, what: (ctx: Context) => Promise<Left & { readonly folder: string }>) => {
-		if (make === undefined) throw new Error(t("needsUse"));
-		const done = await action.run(async (ctx) => {
-			const { folder, ...left } = await what(ctx);
-			const { workspace } = await make.makeWorkspace(
-				{
-					kind: SessionWorkspace.name,
-					name,
-					input: { location: { kind: "folder", location: { machine, folder } } },
-				},
-				ctx,
-			);
-			leave(sessionOf(workspace), left);
-			links.open({ kind: "workspace", workspace }, IN_CODING);
-		});
-		if (done?.kind === "failed") throw new Error(done.error);
-	};
 }
 
 /** Where projects are looked for: the folders, one taken out or added. */

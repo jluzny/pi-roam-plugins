@@ -1101,8 +1101,17 @@
 }
 
 .planRowText {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
 	font: var(--semantic-typography-ui-secondary);
 	color: var(--semantic-color-text-secondary);
+}
+
+.planRowWords {
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
 }
 
 .planCount {
@@ -1341,4 +1350,184 @@ span.chip {
 
 .requirements .markdown {
 	padding-block-end: var(--semantic-dimension-space-padding-small);
+}
+
+/* Who works on what: the strip on top of the Plan, a row's or card's mark, and the list on a change's or task's page */
+
+.workNow {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-medium);
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-surface);
+}
+
+.workNowHead {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.workCount {
+	font: var(--semantic-typography-ui-secondary);
+	font-variant-numeric: tabular-nums;
+	color: var(--semantic-color-text-secondary);
+	overflow-wrap: anywhere;
+}
+
+.workRows {
+	display: flex;
+	flex-direction: column;
+	min-inline-size: 0;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.workRows > li + li {
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+}
+
+.workLine {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	box-sizing: border-box;
+	inline-size: 100%;
+	min-inline-size: 0;
+	min-block-size: 2.25rem;
+	padding: var(--semantic-dimension-space-padding-x-small) 0;
+}
+
+/* The mark never shrinks; a long name gives way before it. */
+.workMark {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	inline-size: var(--semantic-dimension-size-x-small);
+	block-size: var(--semantic-dimension-size-x-small);
+}
+
+.workDot {
+	inline-size: 7px;
+	block-size: 7px;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-icon-secondary);
+}
+
+.workMark[data-state="needs-you"] .workDot {
+	background: var(--semantic-color-text-warning);
+}
+
+.workMark[data-state="failed"] .workDot {
+	background: var(--semantic-color-text-negative);
+}
+
+.workState {
+	flex: none;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	overflow-wrap: anywhere;
+}
+
+.workState[data-state="needs-you"] {
+	color: var(--semantic-color-text-warning);
+}
+
+.workState[data-state="failed"] {
+	color: var(--semantic-color-text-negative);
+}
+
+.workName {
+	flex: 0 1 auto;
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--semantic-typography-ui-primary);
+	font-weight: 600;
+	color: var(--semantic-color-text-primary);
+}
+
+.workQuiet {
+	flex: 0 1 auto;
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+
+/* What follows the name stays together: the session, where it works and Open wrap to the next line as one. */
+.workEnd {
+	display: inline-flex;
+	flex: 0 1 auto;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	margin-inline-start: auto;
+}
+
+.workWhere {
+	display: inline-flex;
+	flex: 0 1 auto;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	max-inline-size: 100%;
+}
+
+/* Task chips in an agent's line stay compact on touch screens (the pills elsewhere are taller). */
+@media (pointer: coarse) {
+	.workWhere .chip {
+		min-block-size: var(--semantic-dimension-size-medium);
+		min-inline-size: var(--semantic-dimension-size-medium);
+	}
+}
+
+.workNoTask {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	overflow-wrap: anywhere;
+}
+
+.workOpen {
+	flex: none;
+}
+
+@media (pointer: coarse) {
+	.workOpen {
+		min-block-size: var(--semantic-dimension-size-x-large);
+	}
+}
+
+.workBadge {
+	display: inline-flex;
+	flex: 0 1 auto;
+	align-items: center;
+	gap: 0.3em;
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.workBadgeText {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }

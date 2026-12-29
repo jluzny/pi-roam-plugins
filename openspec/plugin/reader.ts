@@ -11,7 +11,7 @@ import type { Context } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/server";
 import type { Archived, Artifact, ArtifactState, Change, PlanFile, Project, ProjectRead, Spec } from "./contract.ts";
 import { matches, nameOf } from "./paths.ts";
-import { type ArchivedCopy, archivedName, type Copy, isFor, pickArchived, pickOpen } from "./pick.ts";
+import { type ArchivedCopy, archivedName, type Copy, changesOf, isFor, pickArchived, pickOpen } from "./pick.ts";
 import { each, git, openspec, run } from "./run.ts";
 import { countTasks } from "./tasks.ts";
 
@@ -63,7 +63,7 @@ type Where =
 
 /** A project's checkouts, git's own folder of it (none outside git), and the files saying each worktree's branch. */
 type Repository = {
-	readonly checkouts: readonly Checkout[];
+	readonly checkouts: readonly Worktree[];
 	readonly common: string | undefined;
 	readonly heads: readonly string[];
 };
@@ -133,8 +133,11 @@ const USUAL: readonly { readonly id: string; readonly output: string }[] = [
 	{ id: "tasks", output: "tasks.md" },
 ];
 
-/** A checkout of the project: its OpenSpec root, its folder's name (`""`: the main one) and its branch. */
-type Checkout = { readonly root: string; readonly worktree: string; readonly branch: string };
+/**
+ * A checkout of the project: its OpenSpec root, the top folder of its worktree, its folder's name (`""`: the main
+ * one) and its branch.
+ */
+type Worktree = { readonly root: string; readonly worktree: string; readonly branch: string; readonly top: string };
 
 /** Folder `folder`'s OpenSpec on `env`. */
 export async function readProject(
@@ -176,6 +179,7 @@ export async function readProject(
 	]);
 	const gone = archived.flat();
 	const picked = pickOpen(open.flat(), gone, linked?.root);
+	const named = picked.map(({ name }) => name);
 	const changes = await each(picked, PROGRAMS, async (copy): Promise<Change> => {
 		const looked = await planned(env, copy.path, copy.root, known, context);
 		const { name, path, root: at, worktree, done, total } = copy;
@@ -202,6 +206,10 @@ export async function readProject(
 		specs,
 		live: true,
 		...(plan === undefined ? {} : { plan }),
+		checkouts: checkouts.map(({ top, worktree, branch }) => ({
+			folder: top,
+			changes: changesOf(worktree, branch, named),
+		})),
 	};
 	// Each open change by itself, so nothing is left out by its name; the archive, which holds most of the files, by a
 	// watcher of its own: a change elsewhere has it look through none of them.
@@ -387,7 +395,7 @@ async function locate(env: ExecutionEnv, folder: string, context: Context) {
 
 /** Every checkout of the repository holding `root`, the main one first (outside git: `root` alone); git's own folder. */
 async function checkoutsOf(env: ExecutionEnv, root: string, context: Context): Promise<Repository> {
-	const alone = { checkouts: [{ root, worktree: "", branch: "" }], common: undefined, heads: [] };
+	const alone = { checkouts: [{ root, worktree: "", branch: "", top: root }], common: undefined, heads: [] };
 	const [where, list] = await Promise.all([
 		git(env, ["rev-parse", "--show-prefix", "--path-format=absolute", "--git-common-dir"], root, context),
 		git(env, ["worktree", "list", "--porcelain"], root, context),
@@ -395,7 +403,7 @@ async function checkoutsOf(env: ExecutionEnv, root: string, context: Context): P
 	if (where === undefined || list === undefined) return alone;
 	const [prefix = "", common] = where.split("\n");
 	const below = prefix.replace(/\/$/, "");
-	const checkouts: Checkout[] = [];
+	const checkouts: Worktree[] = [];
 	for (const [at, block] of list.trim().split("\n\n").entries()) {
 		const lines = block.split("\n");
 		const top = lines[0]?.replace(/^worktree /, "");
@@ -405,6 +413,7 @@ async function checkoutsOf(env: ExecutionEnv, root: string, context: Context): P
 		if (at > 0 && here !== root && lines.includes("detached")) continue;
 		checkouts.push({
 			root: here,
+			top,
 			worktree: at === 0 ? "" : nameOf(top),
 			branch: lines.find((line) => line.startsWith("branch "))?.replace("branch refs/heads/", "") ?? "",
 		});
@@ -422,7 +431,7 @@ export async function foldersIn(env: ExecutionEnv, path: string, context: Contex
 }
 
 /** The open changes of `checkout`, their tasks counted. */
-async function openIn(env: ExecutionEnv, { root, worktree, branch }: Checkout, known: Known, context: Context) {
+async function openIn(env: ExecutionEnv, { root, worktree, branch }: Worktree, known: Known, context: Context) {
 	const names = (await foldersIn(env, `${root}/openspec/changes`, context)).filter((name) => name !== "archive");
 	return each(names, READS, async (name): Promise<Copy & { path: string }> => {
 		const path = `${root}/openspec/changes/${name}`;
@@ -433,7 +442,7 @@ async function openIn(env: ExecutionEnv, { root, worktree, branch }: Checkout, k
 }
 
 /** The archived changes of `checkout`. */
-async function archivedIn(env: ExecutionEnv, { root }: Checkout, context: Context): Promise<ArchivedCopy[]> {
+async function archivedIn(env: ExecutionEnv, { root }: Worktree, context: Context): Promise<ArchivedCopy[]> {
 	const ids = await foldersIn(env, `${root}/openspec/changes/archive`, context);
 	return ids.map((id) => ({ id, root, ...archivedName(id) }));
 }
