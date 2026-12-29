@@ -17,6 +17,7 @@ maki-memory/test/memory.test.ts
 mnemosyne/test/memory.test.ts
 openspec/plugin/test/plain.test.ts
 openspec/plugin/test/plan.test.ts
+openspec/plugin/test/working.test.ts
 switcher/test/order.test.ts
 web-tools/plugin/test/providers.test.ts"
 
