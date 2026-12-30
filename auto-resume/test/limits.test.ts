@@ -348,6 +348,121 @@ it("sends no extra alert when a non-person run hits the same limit while the row
 	assert.equal(service.got.length, 1, "the waiting row's alert covers the same limit");
 });
 
+it("alerts for a different model's limit while the row waits", async () => {
+	const { session } = await makeSession(world, "Work", [failure(LIMIT())]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	await poll(() => phone.alerts().length >= 1);
+	const row = await waitRow(world, session, (value) => value?.state === "waiting" && value.resetAt === 0);
+	assert.ok(row !== null);
+	await reportFailure(world, session, {
+		conversation: row.conversation,
+		task: row.task + 1,
+		first: row.first,
+		byPerson: false,
+		provider: row.provider,
+		model: `${row.model}-other` as never,
+		failedAt: epochNow(),
+		verdict: "limit",
+	});
+	await poll(() => phone.alerts().length >= 2);
+	assert.equal(phone.alerts()[1]!.body, "Failed: the model didn't answer");
+	await quiet();
+	assert.equal(service.got.length, 2);
+});
+
+it("alerts when another run hits the same model's limit with no stated reset", async () => {
+	const { session } = await makeSession(world, "Work", [failure(LIMIT())]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	await poll(() => phone.alerts().length >= 1);
+	const row = await waitRow(world, session, (value) => value?.state === "waiting" && value.resetAt === 0);
+	assert.ok(row !== null);
+	await reportFailure(world, session, {
+		conversation: row.conversation,
+		task: row.task + 1,
+		first: row.first,
+		byPerson: false,
+		provider: row.provider,
+		model: row.model,
+		failedAt: epochNow(),
+		verdict: "limit",
+	});
+	await poll(() => phone.alerts().length >= 2);
+	assert.equal(phone.alerts()[1]!.body, "Failed: the model didn't answer");
+	await quiet();
+	assert.equal(service.got.length, 2, "a reset of 0 is no proof it is the same limit");
+});
+
+it("alerts when an automatic retry fails after its row was gone", async () => {
+	const { session } = await makeSession(world, "Work", []);
+	await reportFailure(world, session, {
+		conversation: "1" as never,
+		task: 1,
+		first: 1,
+		byPerson: true,
+		provider: "provider-gone" as never,
+		model: "model-1" as never,
+		failedAt: epochNow(),
+		resetAt: (epochNow() + 60_000) as never,
+		verdict: "limit",
+		silent: true,
+	});
+	await poll(() => phone.alerts().length >= 1);
+	assert.match(phone.alerts()[0]!.body!, /Paused until /);
+	await quiet();
+	assert.equal(service.got.length, 1);
+});
+
+it("alerts when an automatic retry hits the other kind of failure", async () => {
+	const overload = "HTTP 529 from the gateway";
+	const { session } = await makeSession(world, "Work", [failure(LIMIT(RESET_IN(1500))), failure(overload)]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	await poll(() => phone.alerts().length >= 1);
+	await poll(() => phone.alerts().length >= 2);
+	assert.equal(phone.alerts()[1]!.body, "Failed: the model didn't answer");
+	await quiet();
+	assert.equal(service.got.length, 2, "limit then overload alerts again");
+});
+
+it("alerts when an overload retry hits a limit", async () => {
+	const overload = "HTTP 529 from the gateway";
+	const { session } = await makeSession(world, "Work", [failure(overload), failure(LIMIT(RESET_IN(60_000)))]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	await poll(() => phone.alerts().length >= 2);
+	const bodies = phone.alerts().map((alert) => alert.body ?? "");
+	assert.ok(bodies.includes("Failed: the model didn't answer"), "the overload alerted");
+	assert.ok(
+		bodies.some((body) => /^Failed: the model didn't answer\. Paused until /.test(body)),
+		"the later limit alerted too",
+	);
+	await quiet();
+	assert.equal(service.got.length, 2, "overload then limit alerts again");
+});
+
+it("alerts again when a retry lands on a reset more than an hour later", async () => {
+	const { session } = await makeSession(world, "Work", [
+		failure(LIMIT(RESET_IN(1500))),
+		failure(LIMIT(RESET_IN(2 * 60 * 60 * 1000))),
+	]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	await poll(() => phone.alerts().length >= 1);
+	await poll(() => phone.alerts().length >= 2);
+	assert.match(phone.alerts()[1]!.body!, /^Failed: the model didn't answer\. Paused until /);
+	await quiet();
+	assert.equal(service.got.length, 2, "the far later reset is announced again");
+});
+
+it("does not send a second alert while the push is slow", async () => {
+	service.delay(600);
+	const { session } = await makeSession(world, "Work", [failure(LIMIT(RESET_IN(60_000)))]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	const deadline = Date.now() + 2_000;
+	while (service.got.length === 0 && Date.now() < deadline) await sleep(20);
+	assert.equal(service.got.length, 1);
+	await sleep(900);
+	assert.equal(service.got.length, 1, "the worker's own report did not send a second alert");
+	assert.match(phone.alerts()[0]!.body!, /Paused until /);
+});
+
 async function autoResumeOn(on: boolean): Promise<void> {
 	const { thing, pi } = await world.t.host.root(async (ctx) => {
 		const one = await ctx.get(OneThing, { kind: AutoResumeSettings.name as never });

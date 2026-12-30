@@ -189,7 +189,7 @@ for (const [name, viewport, colorScheme] of [
 							windows: [
 								{ label: "5-hour limit", percent: 43, reset },
 								{ label: "weekly", percent: 61, reset },
-								{ label: "scoped", percent: 40, blocked: true, reset },
+								{ label: "Opus weekly", percent: 40, blocked: true, reset },
 							],
 						},
 					};
@@ -208,7 +208,7 @@ for (const [name, viewport, colorScheme] of [
 			const text = await b.text("body");
 			assert.match(text, /Claude: 5-hour limit 43% used, resets [A-Z][a-z]{2} \d{1,2}/);
 			assert.match(text, /weekly 61% used, resets [A-Z][a-z]{2} \d{1,2}/);
-			assert.match(text, /scoped: limit reached, resets [A-Z][a-z]{2} \d{1,2}/);
+			assert.match(text, /Opus weekly: limit reached, resets [A-Z][a-z]{2} \d{1,2}/);
 			assert.match(text, /OpenCode Go: can't be read \(refused, 429\)/);
 			assert.match(text, /Codex: 5-hour limit 10% used, resets [A-Z][a-z]{2} \d{1,2}/);
 			assert.match(text, /OpenAI: no reset time, so interval retries apply\./);

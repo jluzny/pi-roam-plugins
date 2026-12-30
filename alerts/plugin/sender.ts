@@ -11,6 +11,7 @@ import {
 	isChordError,
 	method,
 	obj,
+	opt,
 	PersonId,
 	type PiRoamPrincipal,
 	reportError,
@@ -61,7 +62,7 @@ export const Sender = alertsPlugin.local("sender", {
 	params: {},
 	members: {
 		publicKey: method(obj({}), str()),
-		event: method(obj({ session: SessionId, event: SessionEvent })),
+		event: method(obj({ session: SessionId, event: SessionEvent, also: opt(str()) })),
 		message: method(obj({ session: SessionId, message: Message }), Delivery),
 		test: method(obj({ person: PersonId, device: str() }), PushResult),
 		silence: method(obj({ session: SessionId, event: str() })),
@@ -167,10 +168,11 @@ export function serveSender(host: FacetHost<PiRoamPrincipal>): void {
 
 		return {
 			publicKey: async (_args, ctx) => (await keyOnce(ctx)).publicKey,
-			event: async ({ session, event }, ctx) => {
+			event: async ({ session, event, also }, ctx) => {
 				if (epochNow() - event.at > NEWS_MS) return null;
 				// Told before it is sent: a crash in between loses one alert, never repeats one.
 				if (!(await store.first({ key: `${session}/${event.event}` }, ctx))) return null;
+				if (also !== undefined) await store.first({ key: `${session}/${also}` }, ctx);
 				const byPerson = await everyone(ctx);
 				if (byPerson.size === 0) return null;
 				if (event.request !== undefined && !(await isOpen(event.request.id, ctx))) return null;
@@ -250,7 +252,8 @@ export function serveSender(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(Notice, (_params, self) => {
 		const sender = self.get(Sender, {});
 		return {
-			send: ({ session, event }, ctx) => sender.event({ session, event }, ctx),
+			send: ({ session, event, also }, ctx) =>
+				sender.event({ session, event, ...(also === undefined ? {} : { also }) }, ctx),
 			silence: ({ session, event }, ctx) => sender.silence({ session, event }, ctx),
 		};
 	});

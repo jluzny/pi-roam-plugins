@@ -27,6 +27,7 @@ import {
 import { SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import { stopConversation } from "@earendil-works/pi-roam/v1/worker/sessions";
 import { Pause, type PausedRow, Resume, ResumeNote, type ResumeOutcome } from "../plugin/contract.ts";
+import { quietRepeat } from "../plugin/worker.ts";
 import { makePluginRepo } from "./fixture.ts";
 
 const SPAWN = "pi__subagents__tools__spawn";
@@ -392,4 +393,64 @@ it("go refuses after a person's message, a Stop or a model change", async () => 
 	assert.equal(agent?.model?.modelId, "faux-thinking", "the conversation's model changed");
 	assert.equal(await go(third), "model");
 	assert.equal((await entries()).filter((entry) => entry.kind === ResumeNote.kind).length, 0);
+});
+
+it("treats a history read that fails as no quiet repeat, so the failure still pauses", async () => {
+	const api = {
+		entries: async () => {
+			throw new Error("history unreadable");
+		},
+	} as never;
+	const end = { kind: "unanswered", taskId: 1, last: 1 } as never;
+	assert.equal(await quietRepeat(end, api, "limit", "", context), false);
+});
+
+it("Resume now places its own note even when an automatic note was left", async () => {
+	h.respond([failure(GO_LIMIT)]);
+	await h.ask("Go limit.", context);
+	const row = await waitRow();
+	const open = await h.harness(context);
+	const conversation = await open.durable.conversation(1 as ConversationId, context);
+	assert.ok(conversation !== undefined);
+	await conversation.commit(async (tx) => {
+		await conversation.admit(tx, {
+			type: "write",
+			// The key automatic notes used before this fix: an older automatic note left behind.
+			requestId: `${ResumeNote.kind}:${row.task}`,
+			entry: {
+				kind: ResumeNote.kind,
+				data: { from: row.failedAt, now: row.failedAt, automatic: true },
+				model: [
+					{
+						role: "user",
+						content: [{ type: "text", text: "Automatic note left behind." }],
+						timestamp: row.failedAt,
+					},
+				],
+			},
+		});
+	}, context);
+	h.respond([say("Continuing.")]);
+	assert.equal(await go(row), "sent");
+	const deadline = Date.now() + 3_000;
+	let list = await entries();
+	while (
+		!list.some(
+			(entry) =>
+				entry.kind === ResumeNote.kind &&
+				(entry.data as { readonly automatic?: unknown } | undefined)?.automatic !== true,
+		) &&
+		Date.now() < deadline
+	) {
+		await sleep(50);
+		list = await entries();
+	}
+	assert.ok(
+		list.some(
+			(entry) =>
+				entry.kind === ResumeNote.kind &&
+				(entry.data as { readonly automatic?: unknown } | undefined)?.automatic !== true,
+		),
+		"Resume now wrote its own, non-automatic note",
+	);
 });

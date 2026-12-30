@@ -34,11 +34,12 @@ messages** switches this off.
 - `sender.ts` remembers each event before sending it, then checks per person: their switches, that they may read the
   session (write in it, for a request), that they aren't looking at it, that the device is still signed in.
 - With **Auto-resume** installed and on, alerts change only for usage limits: the first failure alerts once (with
-  **Paused until …** when a reset time is known), automatic retries that fail at the limit again are silent, and when
-  auto-resume gives up one alert says **Stopped: couldn't resume; needs you**. Other failures, finished runs after a
-  resume, and alerts without auto-resume or with it off behave as before. `contract.server.ts` exports the `Notice`
-  server contract (`send` or keep an event key silent) that auto-resume's server calls; Alerts does not require
-  auto-resume.
+  **Paused until …** when a reset time is known), automatic retries that fail the same way again (limit after limit,
+  overload after overload) are silent, and when auto-resume gives up one alert says **Stopped: couldn't resume; needs
+  you**. A retry hitting the other kind of failure, Resume now, a later reset and a finished run after a resume alert
+  as usual, as do other failures and alerts without auto-resume or with it off. `contract.server.ts` exports the
+  `Notice` server contract (`send` or keep an event key silent) that auto-resume's server calls; `send` can record
+  another event key with the alert before pushing. Alerts does not require auto-resume.
 - `push/` is Web Push on Node's crypto alone: RFC 8291 (encryption), RFC 8292 (VAPID), RFC 8030 (delivery).
 - `service-worker.ts` is a worker of its own under `/x/local.alerts/push/`. Pi's `/sw.js` is untouched.
 

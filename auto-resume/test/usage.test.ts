@@ -576,6 +576,8 @@ describe("reports for the settings page", () => {
 				limits: [
 					{ kind: "five_hour", percent: 43, resets_at: reset },
 					{ kind: "seven_day", percent: 61, resets_at: reset },
+					{ kind: "weekly_scoped", percent: 40, resets_at: reset, scope: { model: { display_name: "Opus" } } },
+					{ kind: "weekly_scoped", percent: 20, resets_at: reset, scope: {} },
 				],
 			}),
 		);
@@ -594,6 +596,8 @@ describe("reports for the settings page", () => {
 			[
 				{ label: "5-hour limit", percent: 43, reset },
 				{ label: "weekly", percent: 61, reset },
+				{ label: "Opus weekly", percent: 40, reset },
+				{ label: "one model's weekly", percent: 20, reset },
 			],
 		);
 	});

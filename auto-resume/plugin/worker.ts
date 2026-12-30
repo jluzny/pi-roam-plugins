@@ -77,7 +77,7 @@ export default defineFacet((host) => {
 					if (found === undefined) return "superseded";
 					const conversation = found;
 					const id = conversation.id;
-					const noteRequest = `${ResumeNote.kind}:${args.task}`;
+					const noteRequest = `${ResumeNote.kind}:${args.automatic === true ? "auto" : "manual"}:${args.task}`;
 					const continueRequest = `${autoResumePlugin.id("continue")}:${args.task}`;
 					// Every commit first checks the failure is still the same, not stopped, still main, with the same model.
 					// A run under way that already has our note or continue request is this resume still going: answer sent.
@@ -206,7 +206,7 @@ export default defineFacet((host) => {
 			const task = Number(end.taskId);
 			const first = end.first === undefined ? 0 : Number(end.first);
 			if (!Number.isSafeInteger(task) || task < 1 || !Number.isSafeInteger(first) || first < 0) return;
-			const silent = await quietRepeat(end, api, context);
+			const silent = await quietRepeat(end, api, classified.verdict, diagnosticProvider ?? info.type, context);
 			await report(
 				{
 					conversation: key,
@@ -252,44 +252,88 @@ export default defineFacet((host) => {
 });
 
 /**
- * Whether this failure is only our own automatic continue failing again before doing any work: the most recent note
- * is automatic, nothing said or answered came after it, and this failure is a limit or overload. Anything else,
- * including any doubt, is false so it alerts.
+ * Whether this failure is only our own automatic continue failing the same way again before doing any work: the most
+ * recent note is automatic, nothing said or answered came after it, and the previous failure was the same kind.
+ * Anything else, including any doubt or a history read that fails, is false so it alerts.
  */
-async function quietRepeat(end: RunEnd, api: RunEndApi, context: Context): Promise<boolean> {
-	if (end.kind !== "unanswered" || end.last === undefined) return false;
+export async function quietRepeat(
+	end: RunEnd,
+	api: RunEndApi,
+	verdict: "limit" | "overload",
+	providerType: string,
+	context: Context,
+): Promise<boolean> {
+	try {
+		if (end.kind !== "unanswered" || end.last === undefined) return false;
+		let cursor: Readonly<Record<string, unknown>> | undefined;
+		let worked = false;
+		let said = false;
+		for (;;) {
+			const page = await api.entries(
+				{
+					...(end.first === undefined ? {} : { minEntryId: end.first }),
+					maxEntryId: end.last,
+					order: "descending",
+				},
+				100,
+				cursor as never,
+				context,
+			);
+			for (const entry of page.items) {
+				if (entry.kind === ResumeNote.kind) {
+					const automatic =
+						typeof entry.data === "object" && entry.data !== null
+							? (entry.data as { readonly automatic?: unknown }).automatic === true
+							: false;
+					if (!automatic || worked || said) return false;
+					const previous = await previousFailureVerdict(api, entry.id, providerType, context);
+					return previous === verdict;
+				}
+				for (const message of entry.model ?? []) {
+					if (message.role === "user") said = true;
+					if (
+						message.role === "assistant" &&
+						!["error", "aborted", "pending", "deferred"].includes(message.stopReason)
+					)
+						worked = true;
+				}
+			}
+			if (page.next === undefined) return false;
+			cursor = page.next;
+		}
+	} catch {
+		// A history read that fails is no reason to lose the failure report and the pause.
+		return false;
+	}
+}
+
+/** Whether the failure just before entry `before` was a limit or an overload (`undefined`: none found). */
+async function previousFailureVerdict(
+	api: RunEndApi,
+	before: EntryRecord["id"],
+	providerType: string,
+	context: Context,
+): Promise<"limit" | "overload" | undefined> {
 	let cursor: Readonly<Record<string, unknown>> | undefined;
-	let worked = false;
-	let said = false;
 	for (;;) {
 		const page = await api.entries(
-			{
-				...(end.first === undefined ? {} : { minEntryId: end.first }),
-				maxEntryId: end.last,
-				order: "descending",
-			},
+			{ maxEntryId: (before - 1) as EntryRecord["id"], order: "descending" },
 			100,
 			cursor as never,
 			context,
 		);
 		for (const entry of page.items) {
-			if (entry.kind === ResumeNote.kind) {
-				const automatic =
-					typeof entry.data === "object" && entry.data !== null
-						? (entry.data as { readonly automatic?: unknown }).automatic === true
-						: false;
-				return automatic && !worked && !said;
-			}
 			for (const message of entry.model ?? []) {
-				if (message.role === "user") said = true;
-				if (
-					message.role === "assistant" &&
-					!["error", "aborted", "pending", "deferred"].includes(message.stopReason)
-				)
-					worked = true;
+				if (message.role !== "assistant" || message.stopReason !== "error") continue;
+				const seen = failureDiagnostic(entry);
+				const messageText =
+					"errorMessage" in message && typeof message.errorMessage === "string" ? message.errorMessage : "";
+				const text = [messageText, ...(seen?.texts ?? [])].filter((part) => part !== "").join("\n");
+				const verdict = classify(text, seen?.provider ?? providerType, epochNow()).verdict;
+				return verdict === "never" ? undefined : verdict;
 			}
 		}
-		if (page.next === undefined) return false;
+		if (page.next === undefined) return undefined;
 		cursor = page.next;
 	}
 }

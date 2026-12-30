@@ -343,8 +343,10 @@ function claudeLabel(kind: unknown, scope: unknown): string {
 			: text.startsWith("seven_day") || text.startsWith("weekly")
 				? "weekly"
 				: "limit";
+	const scoped = scope !== undefined && scope !== null;
+	if (!scoped) return base;
 	const model = scopeModelName(scope);
-	return model === undefined ? base : `${base} (${model})`;
+	return model === undefined ? `one model's ${base}` : `${model} ${base}`;
 }
 
 /** Claude's sign-in windows before model scoping: `limits` when present, else the older per-window fields. */
@@ -402,8 +404,8 @@ async function readClaudeUsageReport(args: {
 						: name === "seven_day"
 							? "weekly"
 							: name === "seven_day_sonnet"
-								? "weekly (Sonnet)"
-								: "weekly (Opus)",
+								? "Sonnet weekly"
+								: "Opus weekly",
 			});
 		}
 	}

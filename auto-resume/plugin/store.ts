@@ -183,12 +183,20 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		};
 
 		/** Sends one event through alerts; true when alerts took the call (any failure here is reported, never thrown on). */
-		const sendAlert = async (session: SessionId, event: AlertEvent, ctx: Ctx<PiRoamPrincipal>): Promise<boolean> => {
+		const sendAlert = async (
+			session: SessionId,
+			event: AlertEvent,
+			ctx: Ctx<PiRoamPrincipal>,
+			also?: string,
+		): Promise<boolean> => {
 			if (!alertsHere()) return false;
 			const timed = withAbortSignal(AbortSignal.timeout(ALERT_CALL_MS), ctx) as typeof ctx;
 			try {
 				const notice = await ctx.get(Notice, {}, { readyTimeout: ALERT_READY_MS });
-				await awaitWithContext(notice.send({ session, event }, timed), timed);
+				await awaitWithContext(
+					notice.send({ session, event, ...(also === undefined ? {} : { also }) }, timed),
+					timed,
+				);
 				return true;
 			} catch (error) {
 				if (ctx.abortSignal?.aborted === true) throw error;
@@ -237,15 +245,15 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				return null;
 			}, ctx);
 
-		/** Sends an owed stop first, then silences the run, and clears the debt only once both were accepted. */
+		/** Sends stop with the run key recorded with it before pushing, and clears the debt once alerts accepted it. */
 		const deliverStop = async (stop: OwedStop, ctx: Ctx<PiRoamPrincipal>): Promise<boolean> => {
 			const sent = await sendAlert(
 				stop.session,
 				{ kind: "failed", event: `stop:${stop.task}`, at: epochNow(), reason: "resume_stopped" },
 				ctx,
+				`run:${stop.task}`,
 			);
 			if (!sent) return false;
-			await silenceAlert(stop.session, `run:${stop.task}`, ctx);
 			await clearOwedOne(stop, ctx);
 			return true;
 		};
@@ -253,8 +261,11 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		let sendingStops = false;
 		let stopsAgain = false;
 		let stopsTimer: ReturnType<typeof setTimeout> | undefined;
+		let closed = false;
+		let armStopRetry: () => void = () => {};
 		/** Sends owed stops in the background: never awaited by the timer or a resume, and retried while still owed. */
 		const dispatchStops = (): void => {
+			if (closed) return;
 			if (sendingStops) {
 				stopsAgain = true;
 				return;
@@ -270,29 +281,25 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						const rows = await self.tx((tx) => allOwed(tx), root);
 						if (rows.length === 0) return;
 						let moved = false;
+						let retry = false;
 						for (const stop of rows) {
 							if (!alertsHere()) {
 								await clearOwedOne(stop, root);
 								moved = true;
 								continue;
 							}
-							if (!(await deliverStop(stop, root))) {
-								if (stopsTimer === undefined) {
-									stopsTimer = setTimeout(() => {
-										stopsTimer = undefined;
-										dispatchStops();
-									}, retryMs(timings()));
-									stopsTimer.unref?.();
-								}
-								return;
-							}
-							moved = true;
+							if (await deliverStop(stop, root)) moved = true;
+							else retry = true;
+						}
+						if (retry) {
+							if (!closed) armStopRetry();
+							return;
 						}
 						if (!moved) return;
 					}
 				} finally {
 					sendingStops = false;
-					if (stopsAgain) {
+					if (stopsAgain && !closed) {
 						stopsAgain = false;
 						dispatchStops();
 					}
@@ -301,6 +308,14 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				if (background.abortSignal?.aborted !== true && !isChordError(error, "released"))
 					reportError("auto-resume: sending a stopped alert", error, background);
 			});
+		};
+		armStopRetry = () => {
+			if (closed || stopsTimer !== undefined) return;
+			stopsTimer = setTimeout(() => {
+				stopsTimer = undefined;
+				if (!closed) dispatchStops();
+			}, retryMs(timings()));
+			stopsTimer.unref?.();
 		};
 
 		/**
@@ -319,15 +334,23 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				dispatchStops();
 				return;
 			}
-			// A non-person run hitting the same limit while this conversation's row waits is the same pause, not a new one.
-			const sameLimitWaiting = prev?.state === "waiting" && !report.byPerson && prev.resetAt === row.resetAt;
-			if (report.silent === true || sameLimitWaiting) {
+			const verdict = report.verdict ?? "limit";
+			// A non-person run hitting the same limit of the same model while this row waits is the same pause.
+			const sameLimitWaiting =
+				prev?.state === "waiting" &&
+				!report.byPerson &&
+				verdict === "limit" &&
+				prev.resetAt !== 0 &&
+				prev.resetAt === row.resetAt &&
+				prev.provider === row.provider &&
+				prev.model === row.model;
+			const farReset = prev !== undefined && prev.resetAt !== 0 && row.resetAt > prev.resetAt + 60 * 60 * 1000;
+			if ((report.silent === true && prev !== undefined && !farReset) || sameLimitWaiting) {
 				await silenceAlert(session, `run:${row.task}`, ctx);
 				return;
 			}
-			const verdict = report.verdict ?? "limit";
 			if (verdict === "limit") {
-				const sent = await sendAlert(
+				await sendAlert(
 					session,
 					{
 						kind: "failed",
@@ -337,8 +360,8 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						...(row.resetAt === 0 ? {} : { pausedUntil: row.resetAt }),
 					},
 					ctx,
+					`run:${row.task}`,
 				);
-				if (sent) await silenceAlert(session, `run:${row.task}`, ctx);
 			}
 		};
 
@@ -409,10 +432,13 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					current.model !== row.model
 				)
 					return false;
-				if (next === null) tx.delete(table, keyOf(row));
-				else {
+				if (next === null) {
+					tx.delete(table, keyOf(row));
+					tx.delete(owed, keyOf(row));
+				} else {
 					tx.put(table, next);
 					if (next.state === "blocked") oweStop(tx, next);
+					else tx.delete(owed, keyOf(row));
 				}
 				return true;
 			}, ctx);
@@ -421,6 +447,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			self.tx(async (tx) => {
 				const current = await tx.get(table, keyOf(row));
 				if (current !== undefined && current.task === row.task) tx.delete(table, keyOf(row));
+				tx.delete(owed, keyOf(row));
 				return null;
 			}, ctx);
 
@@ -455,6 +482,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					nextAt: epochPlus(epochNow(), keepMs(timings())),
 				};
 				tx.put(table, claimed);
+				tx.delete(owed, keyOf(expected));
 				return { kind: "claimed", row: claimed, previous: current };
 			}, ctx);
 
@@ -469,6 +497,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					(claimed.previous.state !== "blocked" || claimed.previous.task !== next.task)
 				)
 					oweStop(tx, next);
+				else if (next.state !== "blocked") tx.delete(owed, keyOf(claimed.row));
 				return true;
 			}, ctx);
 			if (changed && next.state === "blocked") dispatchStops();
@@ -758,9 +787,12 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			}, ctx);
 
 		self.onLive(async (context) => {
+			closed = false;
 			context.abortSignal?.addEventListener(
 				"abort",
 				() => {
+					closed = true;
+					stopsAgain = false;
 					if (stopsTimer !== undefined) {
 						clearTimeout(stopsTimer);
 						stopsTimer = undefined;
@@ -845,8 +877,11 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							t,
 						);
 						tx.put(table, row);
-						if (row.state === "blocked" && (prev?.state !== "blocked" || prev.task !== row.task))
-							oweStop(tx, row);
+						if (row.state === "blocked") {
+							if (prev?.state !== "blocked" || prev.task !== row.task) oweStop(tx, row);
+						} else {
+							tx.delete(owed, keyOf(row));
+						}
 						for (const other of rows) {
 							if (other.session === session && other.conversation === report.conversation) continue;
 							if (!sameLane(other, row)) continue;

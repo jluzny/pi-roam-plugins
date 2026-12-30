@@ -6,7 +6,16 @@ export type FakeAlertsCall = {
 	readonly kind: "send" | "silence";
 	readonly session: string;
 	readonly event: string;
+	readonly also?: string;
 	readonly failed?: boolean;
+};
+
+const recorded = (): string[] => {
+	const found = Reflect.get(globalThis, "autoResumeFakeAlertsRecorded");
+	if (Array.isArray(found)) return found as string[];
+	const made: string[] = [];
+	Reflect.set(globalThis, "autoResumeFakeAlertsRecorded", made);
+	return made;
 };
 
 const calls = (): FakeAlertsCall[] => {
@@ -19,17 +28,37 @@ const calls = (): FakeAlertsCall[] => {
 
 export default defineFacet((host) => {
 	host.serve(Notice, (_params, _self) => ({
-		send: async ({ session, event }, _ctx) => {
+		send: async ({ session, event, also }, _ctx) => {
+			// Like Alerts: an event key already recorded is accepted and not pushed again.
+			if (recorded().includes(`${session}/${event.event}`)) return null;
 			const fail = Reflect.get(globalThis, "autoResumeFakeAlertsFail") as string | undefined;
 			const readyAt = Reflect.get(globalThis, "autoResumeFakeAlertsReadyAt") as number | undefined;
 			const notReady = typeof readyAt === "number" && Date.now() < readyAt;
-			const failed = notReady || fail === "all" || (fail === "stop" && event.event.startsWith("stop:"));
-			calls().push({ kind: "send", session, event: event.event, ...(failed ? { failed: true } : {}) });
-			if (failed) throw invalid("args", "fake alerts: send refused");
+			const failStopSession = Reflect.get(globalThis, "autoResumeFakeAlertsFailStopSession") as string | undefined;
+			const failed =
+				notReady ||
+				fail === "all" ||
+				(fail === "stop" && event.event.startsWith("stop:")) ||
+				(failStopSession !== undefined && session === failStopSession && event.event.startsWith("stop:"));
+			const after = Reflect.get(globalThis, "autoResumeFakeAlertsFailAfterRecord") === true;
+			calls().push({
+				kind: "send",
+				session,
+				event: event.event,
+				...(also === undefined ? {} : { also }),
+				...(failed ? { failed: true } : {}),
+			});
+			const delayMs = Reflect.get(globalThis, "autoResumeFakeAlertsDelayMs") as number | undefined;
+			if (typeof delayMs === "number" && delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+			if (failed && !after) throw invalid("args", "fake alerts: send refused");
+			recorded().push(`${session}/${event.event}`);
+			if (also !== undefined) recorded().push(`${session}/${also}`);
+			if (failed && after) throw invalid("args", "fake alerts: send refused");
 			return null;
 		},
 		silence: async ({ session, event }, _ctx) => {
 			calls().push({ kind: "silence", session, event });
+			recorded().push(`${session}/${event}`);
 			return null;
 		},
 	}));
