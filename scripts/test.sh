@@ -13,6 +13,8 @@ cd "$(dirname "$0")/.."
 # Pure tests import no Pi Roam harness and run with plain node: add a new pure test here.
 unit="alerts/test/push.test.ts
 compaction/test/policy.test.ts
+auto-resume/test/classify.test.ts
+auto-resume/test/rules.test.ts
 maki-memory/test/memory.test.ts
 mnemosyne/test/memory.test.ts
 openspec/plugin/test/plain.test.ts

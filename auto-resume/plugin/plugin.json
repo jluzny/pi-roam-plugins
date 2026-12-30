@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "local.auto-resume",
+	"version": "0.1.0",
+	"title": "Auto-resume",
+	"description": "Resumes a session's main agent after a usage limit, once the limit's window is open again.",
+	"icon": "autorenew",
+	"requires": ["pi.harness", "pi.providers", "pi.sessions", "pi.transcript"]
+}
