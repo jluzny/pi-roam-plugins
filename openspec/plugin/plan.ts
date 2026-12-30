@@ -127,6 +127,7 @@ type PreparedBlocks = {
 	readonly top: readonly BlockSpan[];
 	readonly nested: readonly BlockSpan[];
 	readonly lines: string[];
+	readonly skipped: ReadonlySet<number>;
 };
 
 /**
@@ -140,6 +141,7 @@ function prepareBlocks(
 	lex: PlanLexer,
 	warnings: PlanWarning[],
 	warnedLines: Set<number>,
+	skipped: Set<number>,
 ): PreparedBlocks {
 	let current = source;
 	let top: readonly BlockSpan[] = [];
@@ -178,6 +180,8 @@ function prepareBlocks(
 		let changed = false;
 		for (const at of blank) {
 			if (at >= 0 && at < currentLines.length && currentLines[at] !== "") {
+				// An indented HTML line inside a task is skipped, not turned into a blank line that ends the task.
+				if (/^\s/.test(currentLines[at] ?? "")) skipped.add(at);
 				currentLines[at] = "";
 				changed = true;
 			}
@@ -185,7 +189,7 @@ function prepareBlocks(
 		if (!changed) break;
 		current = currentLines.join("\n");
 	}
-	return { top, nested, lines: current.split("\n") };
+	return { top, nested, lines: current.split("\n"), skipped };
 }
 
 const ID_IN_TEXT = String.raw`[A-Z0-9][A-Za-z0-9.-]*`;
@@ -815,7 +819,8 @@ export function parsePlan(text: string | null | undefined, lex: PlanLexer): Plan
 		.replace(/\r\n?/g, "\n");
 	const warnings: PlanWarning[] = [];
 	const warnedLines = new Set<number>();
-	const prepared = prepareBlocks(source, lex, warnings, warnedLines);
+	const skipped = new Set<number>();
+	const prepared = prepareBlocks(source, lex, warnings, warnedLines, skipped);
 	const lines = prepared.lines;
 	for (const span of [...prepared.top, ...prepared.nested]) {
 		if (span.token.type !== "code") continue;
@@ -825,7 +830,7 @@ export function parsePlan(text: string | null | undefined, lex: PlanLexer): Plan
 		if (!fenceClosed(span.token.raw, opening)) {
 			const line = span.startLine + 1;
 			if (!warnedLines.has(line)) {
-				warnings.push({ line, reason: "code fence is never closed; lines below it are ignored" });
+				warnings.push({ line, reason: "code fence is never closed; lines inside it are ignored" });
 				warnedLines.add(line);
 			}
 		}
@@ -841,6 +846,7 @@ export function parsePlan(text: string | null | undefined, lex: PlanLexer): Plan
 	const milestoneFirst = milestoneSection?.first ?? 0;
 	if (milestoneBody) {
 		for (let at = 0; at < milestoneBody.length; at++) {
+			if (skipped.has(milestoneFirst + at)) continue;
 			const line = milestoneBody[at] ?? "";
 			const lineNo = milestoneFirst + at + 1;
 			const match = /^- \*\*([A-Z0-9]+) — (.+?)\.\*\*\s*(.*)$/.exec(line);
@@ -919,6 +925,7 @@ export function parsePlan(text: string | null | undefined, lex: PlanLexer): Plan
 			pending = null;
 		};
 		for (let at = 0; at < milestoneBody.length; at++) {
+			if (skipped.has(milestoneFirst + at)) continue;
 			const line = milestoneBody[at] ?? "";
 			const lineNo = milestoneFirst + at + 1;
 			const heading = /^\s*\*\*([^\s*]+)\s+(?:tasks|slices)\*\*/.exec(line);
@@ -1031,7 +1038,7 @@ export function parsePlan(text: string | null | undefined, lex: PlanLexer): Plan
 		for (let at = 0; at < milestoneBody.length; at++) inSection.add(milestoneFirst + at + 1);
 		for (let i = 0; i < lines.length; i++) {
 			const lineNo = i + 1;
-			if (inSection.has(lineNo) || warnedLines.has(lineNo)) continue;
+			if (skipped.has(i) || inSection.has(lineNo) || warnedLines.has(lineNo)) continue;
 			const bold = /^- \*\*([^*\n]+)\*\*(?:\s|$)/.exec(lines[i] ?? "")?.[1]?.trim() ?? "";
 			if (outsideLooksTask(bold)) {
 				warnings.push({ line: lineNo, reason: `task bullet ${bold} is outside ## Milestones` });

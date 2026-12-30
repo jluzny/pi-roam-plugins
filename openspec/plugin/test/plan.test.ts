@@ -375,7 +375,7 @@ describe("plan warnings: lines that look like plan content but cannot be read", 
 		assert.deepEqual(openPlan.warnings, [
 			{
 				line: lineOf(unclosed, "```md"),
-				reason: "code fence is never closed; lines below it are ignored",
+				reason: "code fence is never closed; lines inside it are ignored",
 			},
 		]);
 	});
@@ -496,6 +496,50 @@ Another note below.
 		assert.deepEqual(plan.warnings, []);
 	});
 
+	it("keeps a task open through an indented HTML comment or <br> before Depends on", () => {
+		for (const html of ["<!-- note -->", "<br>"]) {
+			const text = `## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** First task.
+  ${html}
+  Depends on: P1-A2.
+- **P1-A2** Second task.
+`;
+			const plan = parsePlan(text);
+			const tasks = plan.milestones[0]?.tasks ?? [];
+			assert.deepEqual(
+				tasks.map((task) => task.id),
+				["P1-A1", "P1-A2"],
+			);
+			assert.deepEqual(tasks[0]?.dependsOn, [{ id: "P1-A2", line: lineOf(text, "  Depends on: P1-A2.") }]);
+			assert.equal(tasks[0]?.text, "First task.");
+			assert.deepEqual(plan.warnings, []);
+		}
+	});
+	it("warns when a fence inside a list item is never closed, and reads later items", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** First task.
+  \`\`\`
+  - **P1-A9** fake
+- **P1-A2** Second task.
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(
+			plan.milestones[0]?.tasks.map((task) => task.id),
+			["P1-A1", "P1-A2"],
+		);
+		assert.deepEqual(plan.warnings, [
+			{
+				line: lineOf(text, "  ```"),
+				reason: "code fence is never closed; lines inside it are ignored",
+			},
+		]);
+	});
 	it("warns on an unclosed HTML comment and still reads what follows it", () => {
 		const text = `## Milestones
 - **P1 — One.**
