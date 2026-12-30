@@ -615,7 +615,8 @@ it("resumes after a server error", async () => {
 });
 
 it("keeps a lane of dropped connections calm: one session probes while the others wait", async () => {
-	setEnv("PI_AUTO_RESUME_MINUTE_MS", "500");
+	// A long minute keeps the first probe from firing while the three sessions are still being set up.
+	setEnv("PI_AUTO_RESUME_MINUTE_MS", "5000");
 	setEnv("PI_AUTO_RESUME_SECOND_MS", "50");
 	const dropped = "the link closed";
 	const provider = await makeFakeProvider(world, [

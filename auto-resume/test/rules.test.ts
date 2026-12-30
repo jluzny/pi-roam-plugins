@@ -6,6 +6,7 @@ import type { PausedRow } from "../plugin/contract.ts";
 import {
 	fixedMs,
 	gaveBackRow,
+	laneMs,
 	MAX_ATTEMPTS,
 	movedInLane,
 	nextLook,
@@ -98,10 +99,41 @@ describe("a report", () => {
 	});
 
 	it("resets the count after a previous failure over four hours old", () => {
-		const old = base({ attempts: 5, failedAt: at(NOW - 4 * 60 * MIN - 1) });
+		const old = base({
+			attempts: 5,
+			failedAt: at(NOW - 4 * 60 * MIN - 1),
+			sendAt: at(NOW - 4 * 60 * MIN - 1),
+		});
 		assert.equal(onReport(old, report() as never, NOW, "s1" as never, T).attempts, 0);
-		const recent = base({ attempts: 5, failedAt: at(NOW - 4 * 60 * MIN + 1) });
+		const recent = base({
+			attempts: 5,
+			failedAt: at(NOW - 4 * 60 * MIN + 1),
+			sendAt: at(NOW - 4 * 60 * MIN + 1),
+		});
 		assert.equal(onReport(recent, report() as never, NOW, "s1" as never, T).attempts, 5);
+	});
+
+	it("keeps the count when a queued row waits past four hours without a known reset", () => {
+		for (const verdict of ["trouble", "overload", "limit"] as const) {
+			const queued = base({
+				attempts: 5,
+				failedAt: at(NOW - 5 * 60 * MIN),
+				sendAt: at(NOW + 60 * MIN),
+				resetAt: at(0),
+			});
+			const next = onReport(queued, report({ verdict }) as never, NOW, "s1" as never, T);
+			assert.equal(next.attempts, 5, verdict);
+		}
+	});
+
+	it("keeps measuring a known reset from the failure, so a new window resumes", () => {
+		const known = base({
+			attempts: 5,
+			failedAt: at(NOW - 5 * 60 * MIN),
+			sendAt: at(NOW + 60 * MIN),
+			resetAt: at(NOW + 60 * MIN),
+		});
+		assert.equal(onReport(known, report({ resetAt: known.resetAt }) as never, NOW, "s1" as never, T).attempts, 0);
 	});
 
 	it("stops at 8, and does not accept a reset before its failure or too far ahead", () => {
@@ -381,6 +413,54 @@ describe("a trouble report", () => {
 		for (const verdict of ["limit", "overload"] as const) {
 			const fresh = onReport(undefined, report({ verdict }) as never, NOW, "s1" as never, T);
 			assert.equal(fresh.sendAt, at(NOW + 5 * MIN), verdict);
+		}
+	});
+});
+
+describe("five sessions offline in one lane", () => {
+	it("blocks all five after 40 tries in 48 hours", () => {
+		const T: Timing = { minuteMs: 60_000, secondMs: 1_000 };
+		const end = NOW + 48 * 60 * MIN;
+		const make = (session: string) => ({
+			conversation: "1" as never,
+			task: 1,
+			first: 1,
+			byPerson: false,
+			provider: "p" as never,
+			model: "m" as never,
+			failedAt: NOW,
+			verdict: "trouble" as const,
+			session: session as never,
+		});
+		const sessions = ["s1", "s2", "s3", "s4", "s5"];
+		let rows: PausedRow[] = sessions.map((session) => {
+			const { session: who, ...input } = make(session);
+			return onReport(undefined, input as never, NOW, who, T);
+		});
+		let laneFree = Number.NEGATIVE_INFINITY;
+		let tries = 0;
+		for (;;) {
+			const waiting = rows.filter((row) => row.state === "waiting");
+			if (waiting.length === 0) break;
+			const earliest = Math.min(...waiting.map((row) => row.sendAt));
+			const at = Math.max(earliest, laneFree);
+			if (at > end) break;
+			const pick = waiting.filter((row) => row.sendAt <= at).sort(oldestFirst)[0];
+			assert.ok(pick !== undefined, "a waiting row is due when the lane frees");
+			tries++;
+			const nowAt = epochOf(at);
+			const prev = { ...pick, attempts: pick.attempts + 1, nextAt: nowAt };
+			const { session: who, ...input } = make(pick.session as unknown as string);
+			const next = onReport(prev as never, { ...input, failedAt: nowAt } as never, nowAt, who, T);
+			rows = rows.map((row) => (row === pick ? next : row));
+			laneFree = at + laneMs(T);
+			rows = rows.map((row) => (row === next ? row : (movedInLane(row, next.sendAt, nowAt, T) ?? row)));
+			assert.ok(tries <= 100, "the simulation ends");
+		}
+		assert.equal(tries, 40, "five sessions, eight tries each");
+		for (const row of rows) {
+			assert.equal(row.state, "blocked");
+			assert.equal(row.attempts, MAX_ATTEMPTS);
 		}
 	});
 });

@@ -32,6 +32,7 @@ import {
 	type World,
 	waitRow,
 } from "./fixture.ts";
+import { OldReports } from "./old-contracts.ts";
 
 let world: World;
 
@@ -309,4 +310,31 @@ it("waits 1 minute for a trouble row without reading usage and with no reset", a
 	await sleep(100);
 	assert.equal(reads, 0, "no usage read is made for a trouble row");
 	assert.equal((await rowOf(world, session))?.attempts, 0);
+});
+
+it("accepts a version 1 worker's failure report", async () => {
+	const { session } = await makeIdleSession();
+	const reset = epochOf(epochNow() + 60_000);
+	const worker = await world.t.client({ kind: "worker", session }, context);
+	await worker.root(async (ctx) => {
+		const reports = await ctx.get(OldReports, {});
+		await reports.failed(
+			{
+				conversation: "1" as ConversationKey,
+				task: 1,
+				first: 1,
+				byPerson: true,
+				provider: PROVIDER,
+				model: MODEL,
+				failedAt: epochOf(epochNow()),
+				resetAt: reset,
+				verdict: "limit",
+			},
+			ctx,
+		);
+	}, context);
+	const row = await waitRow(world, session, (r) => r != null);
+	assert.ok(row !== null);
+	assert.equal(row.resetAt, reset, "the version 1 report reached the new store");
+	assert.equal(row.state, "waiting");
 });

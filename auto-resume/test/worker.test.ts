@@ -29,6 +29,7 @@ import { stopConversation } from "@earendil-works/pi-roam/v1/worker/sessions";
 import { Pause, type PausedRow, Resume, ResumeNote, type ResumeOutcome } from "../plugin/contract.ts";
 import { quietRepeat } from "../plugin/worker.ts";
 import { makePluginRepo } from "./fixture.ts";
+import { OldResume } from "./old-contracts.ts";
 
 const SPAWN = "pi__subagents__tools__spawn";
 const GO_LIMIT =
@@ -568,4 +569,39 @@ it("keeps a trouble retry quiet only when the previous failure was trouble too",
 			`${previousText} then ${verdict}`,
 		);
 	}
+});
+
+it("accepts a version 1 server's resume call", async () => {
+	h.respond([failure(GO_LIMIT)]);
+	await h.ask("Go limit.", context);
+	const row = await waitRow();
+	h.respond([say("Continuing.")]);
+	const outcome = await h.host.root(
+		async (ctx) => {
+			const worker = await ctx.get(OldResume, { session: h.session });
+			return worker.go(
+				{
+					conversation: row.conversation,
+					task: row.task,
+					provider: row.provider,
+					model: row.model,
+					from: row.failedAt,
+				},
+				ctx,
+			);
+		},
+		context,
+		{ principal: { kind: "server" } },
+	);
+	assert.equal(outcome, "sent");
+	const deadline = Date.now() + 5_000;
+	let list = await entries();
+	while (!list.some((entry) => entry.kind === ResumeNote.kind) && Date.now() < deadline) {
+		await sleep(50);
+		list = await entries();
+	}
+	assert.ok(
+		list.some((entry) => entry.kind === ResumeNote.kind),
+		"the version 1 call placed its note",
+	);
 });

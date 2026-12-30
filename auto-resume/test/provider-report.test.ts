@@ -233,7 +233,8 @@ it("resumes once at the reset through the real built-in Claude reader", async ()
 	});
 	setEnv("PI_AUTO_RESUME_MINUTE_MS", "5");
 	setEnv("PI_AUTO_RESUME_SECOND_MS", "1");
-	const reset = epochNow() + 3_000;
+	// Enough margin for setup and the first look under a loaded full-suite run.
+	const reset = epochNow() + 8_000;
 	const limit = `429 GoUsageLimitError: You have reached your monthly usage limit. Limit: monthly. resets_at: "${new Date(reset).toISOString()}". Use balance to continue.`;
 	setEnv(CLAUDE_SCRIPT_ENV, JSON.stringify([`!error ${limit}`, "Finished after the reset."]));
 	const { session } = await makeSessionWith(world, "Work", claude, "claude-sonnet-5-5" as ModelId);
@@ -262,7 +263,7 @@ it("resumes once at the reset through the real built-in Claude reader", async ()
 		assert.ok(sentAt >= reset, "it did not resume before the reset");
 		assert.ok(
 			calls.some((call) => call.at < reset) && calls.some((call) => call.at >= reset),
-			"read a closed window, then an open one at the reset",
+			`read a closed window, then an open one at the reset: ${JSON.stringify(calls.map((call) => call.at - reset))}`,
 		);
 		assert.ok(calls.length >= 2);
 		assert.ok(calls.every((call) => call.auth === "Bearer fake-claude-access"));

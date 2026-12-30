@@ -25,7 +25,7 @@ export const messages = autoResumePlugin.messages({
 		title: "Auto-resume",
 		tickRead: "Read",
 		tickEdit: "Edit",
-		switchLabel: "Resume after limits, overloads, server errors and dropped connections",
+		switchLabel: "Resume automatically",
 		switchNote:
 			"When a usage limit, an overload, a server error or a dropped connection stops a session's agent, the agent continues by itself: after the limit's window opens again, or after a growing wait.",
 		pausedUntil: (at: number) => `Paused until ${formatTime(at, isToday(at) ? CLOCK : DAY)}`,

@@ -2,8 +2,8 @@
 
 When a usage limit, an overload, a server error or a dropped connection stops a session's main agent, it waits and
 continues the work: a limit once that limit's window is open again, an overload or trouble after a growing wait. One
-switch in Pi's Settings, **Resume after limits, overloads, server errors and dropped connections**, covers the whole
-Pi; it is on once installed and has no other settings.
+switch in Pi's Settings, **Resume automatically**, covers the whole Pi; it is on once installed and has no other
+settings.
 
 ## For people
 
@@ -94,7 +94,9 @@ reset stated in the error text that is still ahead is kept, looked at hourly, an
 first design, which would have spent the attempts and blocked after about six hours). Billing, credit and
 authentication errors are never resumed; nor is a provider with a custom base URL contacted for usage. Other 4xx
 responses, context-length and content-policy errors, invalid requests, TLS certificate errors and runs cancelled or
-aborted by a person are never resumed; an unclear text is never resumed.
+aborted by a person are never resumed; an unclear text is never resumed. When a TLS certificate error reaches the
+plugin only as `fetch failed` (Node's message without the cause), it cannot be told from a network failure and is
+resumed as a dropped connection.
 
 Each row keeps only identifiers, times and a count: no error text, prompt, key or token. Its failure's kind (limit,
 overload, or which kind of trouble) is kept in a second table beside it, so the paused table's stored rows from the

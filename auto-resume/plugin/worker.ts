@@ -160,6 +160,7 @@ export default defineFacet((host) => {
 		{
 			admit: (_params, principal) =>
 				constant(principal.kind === "server" ? allow({}) : deny("auto-resume: the server only resumes a worker")),
+			accepts: { 1: { methods: { go: { args: (args) => args } } } },
 		},
 	);
 

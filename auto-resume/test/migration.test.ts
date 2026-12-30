@@ -7,10 +7,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
 import {
+	bool,
 	BACKGROUND_CONTEXT as context,
 	createHost,
 	defineFacet,
+	EpochMs,
 	type Facet,
+	int,
 	method,
 	nul,
 	obj,
@@ -25,9 +28,33 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { callerKey, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
+import { autoResumePlugin } from "../plugin/plugin.ts";
 import { PausedKinds, PausedV1 } from "../plugin/store.ts";
 
 const testPlugin = plugin("local.auto-resume-migration-test");
+
+/** The paused table exactly as 923b818 declared it, written out here so a shape change cannot go unnoticed. */
+const OldPausedV1 = autoResumePlugin.table("paused", {
+	version: 1,
+	columns: {
+		session: SessionId,
+		conversation: str<ConversationKey>(),
+		task: int(),
+		first: int(),
+		provider: str(),
+		model: str(),
+		failedAt: EpochMs,
+		resetAt: EpochMs,
+		sendAt: EpochMs,
+		nextAt: EpochMs,
+		seenClosed: bool(),
+		attempts: int(),
+		throws: int(),
+		state: str(),
+	},
+	key: ["session", "conversation"],
+	indexes: { by_state: ["state", "session", "conversation"] },
+});
 
 // The old and new facets serve the same local contract name, so both use the same SQL table, as the old and new
 // versions of auto-resume's store do.
@@ -47,7 +74,7 @@ const TestStore = testPlugin.local("store", {
 
 const oldFacet = defineFacet((host) => {
 	host.serve(TestStore, (_params, self) => {
-		const rows = self.table(PausedV1);
+		const rows = self.table(OldPausedV1);
 		return {
 			put: ({ row }, ctx) =>
 				self.tx(async (tx) => {

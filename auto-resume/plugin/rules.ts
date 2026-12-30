@@ -151,10 +151,8 @@ export function onReport(
 	t: Timing,
 ): PausedRow {
 	let attempts = prev?.attempts ?? 0;
-	if (
-		prev !== undefined &&
-		((report.byPerson && report.first !== prev.first) || now - prev.failedAt > resetAgeMs(t))
-	) {
+	const anchor = prev === undefined ? 0 : prev.resetAt === 0 ? Math.max(prev.failedAt, prev.sendAt) : prev.failedAt;
+	if (prev !== undefined && ((report.byPerson && report.first !== prev.first) || now - anchor > resetAgeMs(t))) {
 		attempts = 0;
 	}
 	const failedAt = epochOf(Math.min(report.failedAt, now));

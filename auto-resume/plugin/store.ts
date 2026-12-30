@@ -952,7 +952,9 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						const looked = await self.tx(async (tx) => {
 							const row = await tx.get(table, keyOf({ session, conversation }));
 							if (row === undefined) return { row: undefined, kind: "limit" as PausedKind };
-							const kind = kindFor(await allKinds(tx), row);
+							const kindRow = await tx.get(kinds, keyOf({ session, conversation }));
+							const kind: PausedKind =
+								kindRow !== undefined && kindRow.task === row.task ? (kindRow.kind as PausedKind) : "limit";
 							return { row, kind };
 						}, root);
 						const row = looked.row;
