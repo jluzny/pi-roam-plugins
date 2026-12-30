@@ -54,6 +54,8 @@ const PLUGIN_DIRS: Readonly<Record<RepoPlugin, URL>> = {
 const TEST_PLUGIN_DIRS = [
 	{ source: new URL("./fake-usage/", import.meta.url), path: "auto-resume/test/fake-usage" },
 	{ source: new URL("./fake-model/", import.meta.url), path: "auto-resume/test/fake-model" },
+	{ source: new URL("./fake-alerts/", import.meta.url), path: "auto-resume/test/fake-alerts" },
+	{ source: new URL("./fake-alerts-missing/", import.meta.url), path: "auto-resume/test/fake-alerts-missing" },
 	{ source: new URL("../../alerts/test/fake-push/", import.meta.url), path: "alerts/test/fake-push" },
 ] as const;
 

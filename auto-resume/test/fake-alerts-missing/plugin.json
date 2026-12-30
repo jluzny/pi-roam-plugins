@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "local.alerts",
+	"version": "0.1.0",
+	"title": "Alerts (test, chosen without its server)",
+	"description": "A chosen alerts plugin that serves no notices, so a notice waits for the short ready timeout."
+}

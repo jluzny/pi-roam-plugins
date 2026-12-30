@@ -270,6 +270,84 @@ it("alerts when Resume now hits the limit after earlier automatic tries", async 
 	assert.equal(service.got.length, 2, "the person's Resume now alerted");
 });
 
+it("sends one stopped alert when an overload gives up, not a failed and a stopped", async () => {
+	const overload = "HTTP 529 from the gateway";
+	const { session } = await makeSession(world, "Work", [
+		...Array.from({ length: 9 }, () => failure(overload)),
+		"Never reached in this test.",
+	]);
+	setEnv("PI_AUTO_RESUME_MINUTE_MS", "1");
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	await poll(() => phone.alerts().length >= 1);
+	assert.equal(phone.alerts()[0]!.body, "Failed: the model didn't answer");
+	const deadline = Date.now() + 12_000;
+	let row = await rowOf(world, session);
+	while (row?.state !== "blocked" && Date.now() < deadline) {
+		await sleep(50);
+		row = await rowOf(world, session);
+	}
+	assert.equal(row?.state, "blocked");
+	await poll(() => phone.alerts().length >= 2);
+	assert.equal(phone.alerts()[1]!.body, "Stopped: couldn't resume; needs you");
+	await quiet();
+	assert.equal(service.got.length, 2, "one failed alert for the first overload and one stopped alert");
+});
+
+it("sends the stopped alert, never Paused until, when a run fails on an already blocked row", async () => {
+	const started = epochNow();
+	const { session } = await makeSession(world, "Work", [
+		...Array.from({ length: 9 }, (_, i) =>
+			failure(LIMIT(` resets_at: "${new Date(started + 3000 + i * 600).toISOString()}".`)),
+		),
+		"Never reached in this test.",
+	]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	await poll(() => phone.alerts().length >= 2);
+	const deadline = Date.now() + 12_000;
+	let row = await rowOf(world, session);
+	while (row?.state !== "blocked" && Date.now() < deadline) {
+		await sleep(50);
+		row = await rowOf(world, session);
+	}
+	assert.equal(row?.state, "blocked");
+	await reportFailure(world, session, {
+		conversation: row.conversation,
+		task: row.task + 1,
+		first: row.first,
+		byPerson: false,
+		provider: row.provider,
+		model: row.model,
+		failedAt: epochNow(),
+		resetAt: (epochNow() + 60_000) as never,
+		verdict: "limit",
+	});
+	await poll(() => phone.alerts().length >= 3);
+	assert.equal(phone.alerts()[2]!.body, "Stopped: couldn't resume; needs you");
+	await quiet();
+	assert.equal(service.got.length, 3);
+});
+
+it("sends no extra alert when a non-person run hits the same limit while the row waits", async () => {
+	const { session } = await makeSession(world, "Work", [failure(LIMIT(RESET_IN(60_000)))]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	await poll(() => phone.alerts().length >= 1);
+	const row = await waitRow(world, session, (value) => value?.state === "waiting" && value.resetAt !== 0);
+	assert.ok(row !== null);
+	await reportFailure(world, session, {
+		conversation: row.conversation,
+		task: row.task + 1,
+		first: row.first,
+		byPerson: false,
+		provider: row.provider,
+		model: row.model,
+		failedAt: epochNow(),
+		resetAt: row.resetAt,
+		verdict: "limit",
+	});
+	await quiet();
+	assert.equal(service.got.length, 1, "the waiting row's alert covers the same limit");
+});
+
 async function autoResumeOn(on: boolean): Promise<void> {
 	const { thing, pi } = await world.t.host.root(async (ctx) => {
 		const one = await ctx.get(OneThing, { kind: AutoResumeSettings.name as never });
