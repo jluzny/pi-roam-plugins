@@ -63,9 +63,11 @@ export default defineFacet((host) => {
 			const held = self.registry(HeldThings);
 			return {
 				go: async (args, context): Promise<ResumeOutcome> => {
+					context.abortSignal?.throwIfAborted();
 					const harness = await until(harnesses, (value) => value !== undefined, context);
 					if (harness === undefined) throw new Error("auto-resume: the session's worker is not open");
 					await harness.ready(context);
+					context.abortSignal?.throwIfAborted();
 					if (harness.closing) throw new Error("auto-resume: the session's worker is closing");
 					const now0 = settings.value;
 					if (now0 === undefined || now0 === null || !now0.known)
@@ -84,6 +86,7 @@ export default defineFacet((host) => {
 						tx: Tx,
 						phase: "note" | "continue",
 					): Promise<"ok" | "sent" | "superseded" | "model"> => {
+						context.abortSignal?.throwIfAborted();
 						const live = await tx.doc(LiveDoc, id);
 						if (live.run !== undefined) {
 							if (phase === "continue") {
@@ -115,6 +118,7 @@ export default defineFacet((host) => {
 					const now = epochNow();
 					const label = providerInfo(args.provider, held.value).label;
 					const text = messages("note", new Date(args.from).toISOString(), label, new Date(now).toISOString());
+					context.abortSignal?.throwIfAborted();
 					const noted = await conversation.commit(async (tx) => {
 						const state = await check(tx, "note");
 						if (state !== "ok") return state;
@@ -131,6 +135,7 @@ export default defineFacet((host) => {
 					}, context);
 					if (noted !== "ok") return noted;
 					try {
+						context.abortSignal?.throwIfAborted();
 						return await conversation.commit(async (tx) => {
 							const state = await check(tx, "continue");
 							if (state !== "ok") return state;

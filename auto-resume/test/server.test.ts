@@ -153,6 +153,19 @@ it("caches a provider's windows once and evaluates them for each model", async (
 	assert.equal(reads, 1, "the provider's windows were read once");
 });
 
+it("times out a worker hold that cannot start in time and gives the attempt back", async () => {
+	setEnv("PI_AUTO_RESUME_GO_MS", "5");
+	setEnv("PI_AUTO_RESUME_SECOND_MS", "1000");
+	const { session } = await makeIdleSession();
+	await reportFailure(world, session, report());
+	await sleep(500);
+	const after = await rowOf(world, session);
+	assert.ok(after !== null, "the row stays after the unreached attempt");
+	assert.equal(after.state, "waiting");
+	assert.equal(after.attempts, 0, "an unreached worker gives the attempt back");
+	assert.ok(after.throws >= 1, "and spaces the next try out");
+});
+
 it("deletes a row on Cancel, on switching off, archive and removal", async () => {
 	const { session, workspace } = await makeIdleSession();
 	const closed = epochOf(epochNow() + 60_000);

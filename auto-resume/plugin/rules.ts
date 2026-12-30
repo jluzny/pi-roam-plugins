@@ -47,6 +47,24 @@ export const KEEP_MINUTES = 24 * 60;
 /** Reset the count after a previous failure this old. */
 export const RESET_MINUTES = 4 * 60;
 
+/** A positive timeout from `env[name]`, or `fallback`. */
+export function timeoutFromEnv(
+	name: string,
+	fallback: number,
+	env: Readonly<Record<string, string | undefined>> = process.env,
+): number {
+	const raw = env[name]?.trim();
+	if (raw === undefined || raw === "") return fallback;
+	const value = Number(raw);
+	return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+/** Default deadline for holding and calling a session's worker. */
+export const GO_TIMEOUT_MS = 30_000;
+
+/** Default deadline for one live provider usage read. */
+export const READ_TIMEOUT_MS = 20_000;
+
 /** The two units test timings scale: minutes and seconds. */
 export type Timing = { readonly minuteMs: number; readonly secondMs: number };
 

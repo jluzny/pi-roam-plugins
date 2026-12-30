@@ -2,6 +2,7 @@
 
 import {
 	and,
+	awaitWithContext,
 	bool,
 	type Context,
 	type Ctx,
@@ -23,6 +24,7 @@ import {
 	str,
 	type ThingId,
 	type Tx,
+	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { builtInKindOf, type ModelId, ModelProvider, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
@@ -32,6 +34,7 @@ import { UsageSources } from "./contract.server.ts";
 import { FailureReport, PausedRow, type PausedState, Resume, type ResumeOutcome } from "./contract.ts";
 import { autoResumePlugin } from "./plugin.ts";
 import {
+	GO_TIMEOUT_MS,
 	keepMs,
 	keptOut,
 	laneMs,
@@ -41,9 +44,11 @@ import {
 	oldestFirst,
 	onReading,
 	onReport,
+	READ_TIMEOUT_MS,
 	type Reading,
 	retriedRow,
 	sameLane,
+	timeoutFromEnv,
 	timerCapMs,
 	timingFromEnv,
 	usageMs,
@@ -126,7 +131,24 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		const schedule = new CheckSchedule();
 		const usageCache = new Map<string, { at: EpochMs; usage: ProviderUsage }>();
 		const laneAt = new Map<string, EpochMs>();
+		const inFlight = new Map<string, { readonly session: SessionId; readonly controller: AbortController }>();
 		let wakeRequested = false;
+
+		const flightKey = (session: SessionId, conversation: ConversationKey) => `${session}\u0000${conversation}`;
+		const abortFlight = (session: SessionId, conversation: ConversationKey) => {
+			const key = flightKey(session, conversation);
+			const found = inFlight.get(key);
+			if (found === undefined) return;
+			inFlight.delete(key);
+			found.controller.abort(new Error("auto-resume: the resume was cancelled"));
+		};
+		const abortFlights = (where: (session: SessionId) => boolean) => {
+			for (const [key, found] of inFlight) {
+				if (!where(found.session)) continue;
+				inFlight.delete(key);
+				found.controller.abort(new Error("auto-resume: the resume was cancelled"));
+			}
+		};
 
 		const timings = () => timingFromEnv();
 		const wake = () => {
@@ -237,29 +259,53 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 
 		/** Holds the session's worker, then asks it to resume `row`; tells a hold that failed from a lost answer. */
 		const attemptGo = async (row: PausedRow, ctx: Ctx<PiRoamPrincipal>): Promise<Attempt> => {
-			const held = await ctx.get(Resume, { session: row.session }).then(
-				(worker) => ({ ok: true as const, worker }),
-				(error: unknown) => {
-					if (ctx.abortSignal?.aborted === true) throw error;
-					return { ok: false as const };
-				},
-			);
-			if (!held.ok) return { kind: "unreached" };
+			const key = flightKey(row.session, row.conversation);
+			const controller = new AbortController();
+			inFlight.set(key, { session: row.session, controller });
+			const timeout = timeoutFromEnv("PI_AUTO_RESUME_GO_MS", GO_TIMEOUT_MS);
+			const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeout)]);
+			const waiting = withAbortSignal(signal, ctx);
+			const calling = withAbortSignal(signal, ctx) as typeof ctx;
 			try {
-				const outcome = await held.worker.go(
-					{
-						conversation: row.conversation,
-						task: row.task,
-						provider: row.provider,
-						model: row.model,
-						from: row.failedAt,
+				const holding = ctx.get(Resume, { session: row.session }, { readyTimeout: timeout });
+				const held = await awaitWithContext(holding, waiting).then(
+					(worker) => ({ ok: true as const, worker }),
+					(error: unknown) => {
+						if (ctx.abortSignal?.aborted === true) throw error;
+						return { ok: false as const };
 					},
-					ctx,
 				);
-				return { kind: "outcome", outcome };
-			} catch (error) {
-				if (ctx.abortSignal?.aborted === true) throw error;
-				return { kind: "lost" };
+				if (!held.ok) {
+					void holding.then(
+						(ref) => ref.release(),
+						() => {},
+					);
+					return { kind: "unreached" };
+				}
+				try {
+					if (signal.aborted) return { kind: "unreached" };
+					try {
+						const outcome = await held.worker.go(
+							{
+								conversation: row.conversation,
+								task: row.task,
+								provider: row.provider,
+								model: row.model,
+								from: row.failedAt,
+							},
+							calling,
+						);
+						return { kind: "outcome", outcome };
+					} catch (error) {
+						if (ctx.abortSignal?.aborted === true) throw error;
+						return { kind: "lost" };
+					}
+				} finally {
+					held.worker.release();
+				}
+			} finally {
+				const current = inFlight.get(key);
+				if (current?.controller === controller) inFlight.delete(key);
 			}
 		};
 
@@ -267,14 +313,17 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		const keepClaim = (claimed: Claimed, ctx: Ctx<PiRoamPrincipal>) =>
 			replaceClaim(claimed, { ...claimed.row, nextAt: epochPlus(epochNow(), keepMs(timings())) }, ctx);
 
-		/** Reads a provider's usage windows, from a test's source or the live endpoints. */
+		/** Reads a provider's usage windows, from a test's source or the live endpoints, within its read deadline. */
 		const readUsageLive = async (
 			provider: ProviderId,
 			now: EpochMs,
 			ctx: Ctx<PiRoamPrincipal>,
 		): Promise<ProviderUsage> => {
+			const timeout = AbortSignal.timeout(timeoutFromEnv("PI_AUTO_RESUME_READ_MS", READ_TIMEOUT_MS));
+			const signal = ctx.abortSignal === undefined ? timeout : AbortSignal.any([ctx.abortSignal, timeout]);
+			const calling = withAbortSignal(signal, ctx) as typeof ctx;
 			const source = override.value;
-			if (source !== undefined) return source(provider, now, ctx);
+			if (source !== undefined) return awaitWithContext(source(provider, now, ctx), withAbortSignal(signal, ctx));
 			const kind = await things.kindOf({ thing: provider as unknown as ThingId }, ctx);
 			if (kind === null) return { kind: "none" };
 			const type =
@@ -293,12 +342,11 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				const rightMethod = type === "opencode-go" ? "api_key" : "oauth";
 				if (info.method !== rightMethod) return { kind: "none" };
 				if (ref.authorize === undefined) return { kind: "unknown" };
-				const auth = await ref.authorize({}, ctx);
+				const auth = await ref.authorize({}, calling);
 				if (auth.auth.baseUrl !== undefined) return { kind: "none" };
 				const key = auth.auth.apiKey;
 				if (key === undefined || key === "") return { kind: "unknown" };
 				const fetch: FetchLike = (url, init) => globalThis.fetch(url, init);
-				const signal = ctx.abortSignal;
 				if (type === "anthropic") return readClaudeUsageSnapshot({ access: key, now, fetch, signal });
 				if (type === "opencode-go") return readOpenCodeGoUsageSnapshot({ apiKey: key, now, fetch, signal });
 				return readCodexUsageSnapshot({ access: key, now, fetch, signal });
@@ -473,6 +521,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			failed: ({ session, report }, ctx) =>
 				asServer(async (root) => {
 					if (!kept.value.on) return null;
+					abortFlight(session, report.conversation);
 					const now = epochNow();
 					const t = timings();
 					await self.tx(async (tx) => {
@@ -528,6 +577,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 			cancel: ({ session, conversation }, ctx) =>
 				asServer(async (root) => {
+					abortFlight(session, conversation);
 					await self.tx(async (tx) => {
 						tx.delete(table, keyOf({ session, conversation }));
 					}, root);
@@ -536,6 +586,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 			set: ({ on }, ctx) =>
 				asServer(async (root) => {
+					if (!on) abortFlights(() => true);
 					await kept.change((draft) => {
 						draft.on = on;
 					}, root);
@@ -547,6 +598,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 			forgetSession: ({ session }, ctx) =>
 				asServer(async (root) => {
+					abortFlights((s) => s === session);
 					await self.tx(async (tx) => {
 						for await (const row of tx.rows(table, query(Paused))) {
 							if (row.session === session) tx.delete(table, keyOf(row));

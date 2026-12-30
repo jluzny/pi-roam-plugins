@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT as context, until } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, until, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { type ConversationKey, inputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import {
 	owner as machineOwner,
@@ -260,6 +260,48 @@ it("throws while the harness is closing instead of dropping the row", async () =
 	const open = await h.harness(context);
 	Object.defineProperty(open, "closing", { value: true, configurable: true });
 	await assert.rejects(go(row), "a closing harness is temporary, not superseded");
+});
+
+it("stops a late worker call once its context is aborted", async () => {
+	h.respond([failure(GO_LIMIT)]);
+	await h.ask("Go limit.", context);
+	const row = await waitRow();
+	const open = await h.harness(context);
+	const release = Promise.withResolvers<void>();
+	const started = Promise.withResolvers<void>();
+	Object.defineProperty(open, "ready", {
+		configurable: true,
+		value: async () => {
+			started.resolve();
+			await release.promise;
+		},
+	});
+	const abort = new AbortController();
+	const call = h.host.root(
+		async (ctx) => {
+			const worker = await ctx.get(Resume, { session: h.session });
+			return worker.go(
+				{
+					conversation: row.conversation,
+					task: row.task,
+					provider: row.provider,
+					model: row.model,
+					from: row.failedAt,
+				},
+				withAbortSignal(abort.signal, ctx),
+			);
+		},
+		context,
+		{ principal: { kind: "server" } },
+	);
+	await started.promise;
+	abort.abort();
+	release.resolve();
+	await assert.rejects(call);
+	await sleep(200);
+	const list = await entries();
+	assert.equal(list.filter((entry) => entry.kind === ResumeNote.kind).length, 0, "the aborted call placed no note");
+	assert.equal(JSON.stringify(list).includes("Continuing."), false, "the aborted call ran nothing");
 });
 
 it("go refuses after a person's message, a Stop or a model change", async () => {
