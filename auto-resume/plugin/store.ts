@@ -635,6 +635,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						return null;
 					} finally {
 						flight.release();
+						wake();
 					}
 				}, ctx),
 			cancel: ({ session, conversation }, ctx) =>

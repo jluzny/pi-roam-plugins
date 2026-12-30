@@ -345,6 +345,38 @@ it("does not block an 18-day-old row after one unreached try, and then resumes i
 	assert.equal(JSON.stringify(entries).includes("Continuing."), true);
 });
 
+it("wakes the timer when Resume now fails while holding the only row", async () => {
+	await stopWorld(world);
+	world = await startWorld([SLOW_WORKER]);
+	setEnv("PI_AUTO_RESUME_SLOW_WORKER_MS", "1500");
+	setEnv("PI_AUTO_RESUME_GO_MS", "200");
+	const reset = epochOf(epochNow() + 3_000);
+	setUsage(async () => ({ kind: "closed", resetAt: reset }));
+	const { session } = await makeSession(world, "Work", [failure(LIMIT_SECONDS(30)), say("Continuing.")]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	const row = await waitRow(world, session, (r) => r?.seenClosed === true);
+	assert.ok(row !== null);
+	await restartWorld(world);
+	await as(world, world.owner, async (ctx) => {
+		const ref = await ctx.get(Pause, { session, conversation: row.conversation });
+		await assert.rejects(withTicks(ref, "send")!.resumeNow!(ctx));
+	});
+	setEnv("PI_AUTO_RESUME_GO_MS", "5000");
+	const deadline = Date.now() + 9_000;
+	let entries: readonly unknown[] = [];
+	for (;;) {
+		entries = await entriesOf(world, world.owner, session);
+		const sent = await rowOf(world, session);
+		if (sent?.state === "sent" && JSON.stringify(entries).includes("Continuing.")) break;
+		if (Date.now() >= deadline) break;
+		await sleep(50);
+	}
+	const finalRow = await rowOf(world, session);
+	assert.equal(finalRow?.state, "sent", "the row resumed by itself later");
+	assert.equal(entries.filter((entry) => (entry as { kind?: string }).kind === ResumeNote.kind).length, 1);
+	assert.equal(JSON.stringify(entries).includes("Continuing."), true);
+});
+
 it("starts its timer by itself after a restart with no pause held", async () => {
 	setUsage(async () => ({ kind: "open" }));
 	const { session } = await makeSession(world, "Work", [failure(LIMIT_SECONDS(1)), say("Continuing.")]);

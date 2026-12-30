@@ -309,6 +309,7 @@ describe("sending, lanes and the timer", () => {
 		assert.equal(nextLook([base({ nextAt: at(NOW + 10_000) })], NOW, T), at(NOW + 10_000));
 		assert.equal(nextLook([base({ state: "blocked", nextAt: NOW })], NOW, T), Number.POSITIVE_INFINITY);
 		assert.equal(nextLook([base({ state: "sent", nextAt: at(NOW + 24 * 60 * MIN) })], NOW, T), at(NOW + 60 * SEC));
+		assert.equal(nextLook([base({ state: "sending", nextAt: at(NOW + 24 * 60 * MIN) })], NOW, T), at(NOW + 60 * SEC));
 	});
 
 	it("scales minutes and seconds from the environment, ignoring bad values", () => {

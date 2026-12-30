@@ -267,7 +267,8 @@ export function keptOut(row: PausedRow, now: EpochMs): boolean {
 export function nextLook(rows: readonly PausedRow[], now: EpochMs, t: Timing): number {
 	let earliest = Number.POSITIVE_INFINITY;
 	for (const row of rows) {
-		if (row.state === "waiting" || row.state === "sent") earliest = Math.min(earliest, row.nextAt);
+		if (row.state === "waiting" || row.state === "sending" || row.state === "sent")
+			earliest = Math.min(earliest, row.nextAt);
 	}
 	return Number.isFinite(earliest) ? Math.min(earliest, now + timerCapMs(t)) : Number.POSITIVE_INFINITY;
 }
