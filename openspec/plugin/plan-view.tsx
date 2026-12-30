@@ -142,7 +142,8 @@ export function PlanIndex({
 	if (facts === undefined) return null;
 	const planPath = project.plan?.path ?? "";
 	const { plan, text } = state;
-	const tasksOf = (change: string) => facts.citations.ownersByChange[change] ?? [];
+	const tasksOf = (change: string) =>
+		facts.citations.ownersByChange[change] ?? (facts.tasks.has(change) ? [change] : []);
 	if (plan.milestones.length === 0) {
 		return (
 			<>
@@ -505,7 +506,7 @@ function MilestonePage({
 							return (
 								<TaskRow
 									badge={badges?.[task.id]}
-									change={owned === undefined || owned.archived ? undefined : owned.name}
+									change={owned === undefined ? task.id : owned.archived ? undefined : owned.name}
 									edges={edges}
 									go={go}
 									key={task.id}
@@ -596,7 +597,8 @@ function TaskPage({
 	const { milestone, task } = hit;
 	const badge = facts.badges[task.id];
 	const owned = facts.citations.ownedByTask[task.id];
-	const workingOn = owned === undefined || owned.archived ? undefined : owned.name;
+	// A task with no change folder yet is its own mark; an archived change has none.
+	const workingOn = owned === undefined ? task.id : owned.archived ? undefined : owned.name;
 	const citedSpecs = specCapsOf(task);
 	const otherChanges = Object.keys(facts.citations.changes).filter((name) =>
 		facts.citations.changes[name]?.includes(task.id),

@@ -13,6 +13,10 @@ Made on 2026-12-22. The version number is still 0.1.0.
   name matches whole dash-separated words and needs a digit or a dash, so name sessions and subagents
   `<change>-<role>`. Unrelated changes a name mentions all show; where one hit lies inside another, the checkout's own
   change wins, else the longer.
+- An agent can also be on a PLAN.md task whose change folder isn't written yet: task ids match by the same name
+  rules (a subagent's name, its session's name, a worktree's folder or branch), case-folded on whole dash-separated
+  words. The Now chip shows the task id and opens its page in the Plan, the task row carries the mark, the task's page
+  lists its agents; once the change folder exists it is the same mark, never two.
 - "Implement in a new session" in a change's More steps menu starts a session in the same project with the request in its
   message box, not sent, and the change pinned.
 - Pin changes to a chat: they show above its message box with their progress and files, and follow the files. A chat started

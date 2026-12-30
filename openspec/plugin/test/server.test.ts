@@ -318,6 +318,38 @@ it("shows the main checkout's PLAN.md, follows its edits, and serves it by text"
 	}
 });
 
+it("reads the plan's task ids, so an agent can be on a task without a change folder", async () => {
+	const plan = join(repo, "PLAN.md");
+	const text = `# PLAN — Demo
+
+## Milestones
+- **P1 — Brief.** Write the scaffold.
+
+**P1 tasks**
+- **H8-BRIEF-20** Write the brief.
+
+## Status
+| Milestone | State |
+|---|---|
+| P1 | Open |
+`;
+	await as(owner, async (ctx) => {
+		const ref = await planning(ctx, repo);
+		try {
+			await put(repo, { "PLAN.md": text });
+			const shown = (await until(
+				ref.read,
+				(now) => ready(now) && now.plan?.tasks?.[0] === "H8-BRIEF-20",
+				within("the plan's tasks", ctx),
+			)) as Project;
+			assert.deepEqual(shown.plan?.tasks, ["H8-BRIEF-20"]);
+		} finally {
+			await rm(plan, { force: true });
+			await until(ref.read, (now) => ready(now) && now.plan === undefined, within("the plan gone", ctx));
+		}
+	});
+});
+
 it("serves only the project's own plan file, refusing every other file outside openspec folders", async () => {
 	const plan = join(repo, "PLAN.md");
 	const other = join(base, "other");

@@ -40,7 +40,22 @@ function FakeErrorLine({ text }: { readonly text?: string | undefined }): ReactN
 }
 
 const ROOT = "/work/demo";
+const PLAN_PATH = `${ROOT}/PLAN.md`;
+const PLAN_TEXT = `# PLAN — Demo
+
+## Milestones
+- **P1 — Brief.** Write the scaffold.
+
+**P1 tasks**
+- **H8-BRIEF-20** Write the brief.
+
+## Status
+| Milestone | State |
+|---|---|
+| P1 | Open |
+`;
 const TEXTS: Record<string, string> = {
+	[PLAN_PATH]: PLAN_TEXT,
 	[`${ROOT}/openspec/changes/p2-b1-ship/proposal.md`]: "# The proposal\n\nSome words.\n",
 	[`${ROOT}/openspec/changes/done-one/proposal.md`]: "# The proposal\n\nAll done.\n",
 };
@@ -492,6 +507,75 @@ async function pickNewSession(on: PageStandIns): Promise<HTMLElement> {
 	await untilPresent('[data-openspec-action="implement-new"]');
 	return need('[data-openspec-action="implement-new"]');
 }
+
+describe("working view: a plan task without a change folder", () => {
+	const planTasks = { plan: { path: PLAN_PATH, stamp: "p1", tasks: ["H8-BRIEF-20"] } };
+	const agents = (key: string) =>
+		provider([
+			worker({
+				key: "s1/architect",
+				main: false,
+				name: "h8-brief-20-architect",
+				sessionName: "H8-BRIEF-20 brief",
+				state: "working",
+				changes: [key],
+			}),
+		]);
+
+	it("shows the task id on the Now chip, the task row's badge and the task page's agents", async () => {
+		const on = await open();
+		on.render(
+			<WorkingContext.Provider value={agents("H8-BRIEF-20")}>
+				<Harness initial={{ list: "plan" }} project={project(planTasks)} />
+			</WorkingContext.Provider>,
+		);
+		await untilPresent("[data-openspec-now]");
+		assert.equal(has("[data-openspec-now] [data-openspec-change-link]"), false, "no change link for a task id");
+		const chip = need('[data-openspec-now] [data-openspec-task-link="H8-BRIEF-20"]');
+		assert.equal(chip.textContent, "H8-BRIEF-20");
+		await on.user.click(chip);
+		await untilPresent('[data-openspec-task-page="H8-BRIEF-20"]');
+		await untilPresent('[data-openspec-agents="H8-BRIEF-20"]');
+		assert.match(visible('[data-openspec-agents="H8-BRIEF-20"]'), /h8-brief-20-architect/);
+		// The task row in its milestone carries the badge.
+		await on.user.click(need("[data-openspec-back]"));
+		await untilPresent('[data-openspec-milestone="P1"]');
+		await on.user.click(need('[data-openspec-milestone="P1"]'));
+		await untilPresent('[data-openspec-milestone-page="P1"]');
+		const badge = need('[data-openspec-task="H8-BRIEF-20"] [data-openspec-working="H8-BRIEF-20"]');
+		assert.match(badge.textContent ?? "", /h8-brief-20-architect/);
+	});
+
+	it("keeps the same mark once a change folder exists, with no duplicate chip", async () => {
+		const on = await open();
+		on.render(
+			<WorkingContext.Provider value={agents("h8-brief-20")}>
+				<Harness
+					initial={{ list: "plan" }}
+					key="with-change"
+					project={project({ ...planTasks, changes: [change("h8-brief-20", 0, 2)] })}
+				/>
+			</WorkingContext.Provider>,
+		);
+		await untilPresent("[data-openspec-now]");
+		const chips = [...document.querySelectorAll("[data-openspec-now] [data-openspec-task-link]")];
+		assert.deepEqual(
+			chips.map((one) => one.getAttribute("data-openspec-task-link")),
+			["H8-BRIEF-20"],
+		);
+		assert.equal(has("[data-openspec-now] [data-openspec-change-link]"), false, "the change does not add a chip");
+		await on.user.click(need('[data-openspec-now] [data-openspec-task-link="H8-BRIEF-20"]'));
+		await untilPresent('[data-openspec-task-page="H8-BRIEF-20"]');
+		await untilPresent('[data-openspec-agents="h8-brief-20"]');
+		assert.match(visible('[data-openspec-agents="h8-brief-20"]'), /h8-brief-20-architect/);
+		await on.user.click(need("[data-openspec-back]"));
+		await untilPresent('[data-openspec-milestone="P1"]');
+		await on.user.click(need('[data-openspec-milestone="P1"]'));
+		await untilPresent('[data-openspec-milestone-page="P1"]');
+		const badge = need('[data-openspec-task="H8-BRIEF-20"] [data-openspec-working="h8-brief-20"]');
+		assert.match(badge.textContent ?? "", /h8-brief-20-architect/);
+	});
+});
 
 describe("working view: Implement in a new session", () => {
 	it("shows the item in More steps with a new-session action, and runs it without a note", async () => {
