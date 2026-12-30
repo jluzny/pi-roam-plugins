@@ -86,14 +86,20 @@ are not shown in the overview.
 
 ## Task IDs in dependencies and Open work
 
-Task bullets accept any ID, but dependencies and Open work recognize only these shapes: `P1`, `P1-A1`, `P1-A1b`,
-`OS-1`, `QX-1`, `T-4b` (no other prefix, no extra dash). Use them if you want both.
+Any task ID shape works the same in a task bullet, a dependency phrase and Open work: a word of letters, digits, `.`
+and `-` starting with a letter or digit, such as `P4-QR20`, `P4-ZQ9`, `P6-C4d`, `OS-1`, `T-4b`, `RS-12`,
+`P7-KX-1..5` or a bare milestone `P4`. In running text an ID starts with a capital letter or digit; a lower-case word is
+prose, not an ID.
 
 - **Dependencies** are read from these phrases in a task's text: `after <ID>`, `need <ID>`, `needs <ID>`,
-  `replaced by <ID>`, `install with <ID>`, `installs with <ID>`. Both IDs must be tasks in the plan.
+  `replaced by <ID>`, `install with <ID>`, `installs with <ID>`, and from the explicit `Depends on:` field (see
+  below). Both IDs must be tasks in the plan; a phrase naming an unknown ID or lower-case prose is ignored without a
+  warning.
 - An Open work row that mentions `blocked`, `need` or `wait` (or whose first cell starts with `Blocked`) also adds
   waits: `P1-A2 (P1-A1 …)` means `P1-A2` waits for `P1-A1`.
-- **Ranges** in Open work, `P1-A1..A3`, expand to each task (`P` IDs only; use the same letter on both sides).
+- **Ranges** in Open work, `P1-A1..A3`, `P4-QR5..QR8`, `KZ-5..KZ-8`, expand to each task: the right side names the
+  same letters as the left side (`P1-A1..A3` gives `P1-A1`, `P1-A2`, `P1-A3`). A right side with digits only is part of
+  a literal ID such as `P7-KX-1..5`.
 
 ## What goes wrong silently
 

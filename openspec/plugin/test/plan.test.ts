@@ -154,8 +154,8 @@ describe("parsePlan", () => {
 		assert.equal(plan.openWork.length, 3);
 		const [folders, owner, evidence] = plan.openWork;
 		assert.equal(folders!.who, "Open-work folders");
-		// A range expands before the tokens are scanned; ids keep their first-seen order.
-		assert.deepEqual(folders!.ids, ["P5-L1", "P5-L2", "P5-L3", "P4-D1", "P4-R2"]);
+		// Ids keep their first-seen order in the text; a range expands where it appears.
+		assert.deepEqual(folders!.ids, ["P4-D1", "P5-L1", "P5-L2", "P5-L3", "P4-R2"]);
 		assert.deepEqual(
 			folders!.links.map((l) => l.href),
 			["openspec/changes/p4-d1-data/", "openspec/changes/p5-l-live/", "docs/plan-notes.md"],
@@ -293,6 +293,41 @@ describe("linksIn, idsIn and dropTrailingLinks", () => {
 		assert.deepEqual(idsIn(""), []);
 	});
 
+	it("accepts every task id shape, in Open work and in ranges", () => {
+		// The shapes that were missing before: multi-letter and letter-only slices, deeper dashes, suffix letters.
+		assert.deepEqual(idsIn("P4-QR20, P4-ZQ9, P6-C4d, P4-ZJ, P4-QPC, P3-V19F, KITE-M, P7-KX-1..5"), [
+			"P4-QR20",
+			"P4-ZQ9",
+			"P6-C4d",
+			"P4-ZJ",
+			"P4-QPC",
+			"P3-V19F",
+			"KITE-M",
+			"P7-KX-1..5",
+		]);
+		// A range keeps the letters on its left side; the right side must name the same letters.
+		assert.deepEqual(idsIn("P4-QR5..QR8 and KZ-5..KZ-8"), [
+			"P4-QR5",
+			"P4-QR6",
+			"P4-QR7",
+			"P4-QR8",
+			"KZ-5",
+			"KZ-6",
+			"KZ-7",
+			"KZ-8",
+		]);
+		// A literal id whose dashes and dots look like a range stays one id.
+		assert.deepEqual(idsIn("P7-KX-1..5"), ["P7-KX-1..5"]);
+		// Sentence punctuation and paths do not join an id.
+		assert.deepEqual(idsIn("after P4-QR20; see P4-ZQ9): and P4-QP/P4-ZHT2/P4-QPC."), [
+			"P4-QR20",
+			"P4-ZQ9",
+			"P4-QP",
+			"P4-ZHT2",
+			"P4-QPC",
+		]);
+	});
+
 	it("drops only links trailing a line", () => {
 		assert.equal(
 			dropTrailingLinks("Ready: verify the setting. [deploy](openspec/specs/deploy/spec.md)"),
@@ -417,6 +452,30 @@ describe("planEdges", () => {
 		assert.ok(!edges.waits.some((e) => e.from === "P6"));
 		// The Owner, step row's parenthetical never becomes an edge.
 		assert.ok(!edges.waits.some((e) => e.from === "P4-Y1" && e.evidence.includes("data")));
+	});
+
+	it("accepts every task id shape in dependency phrases", () => {
+		const mixed = parsePlan(`## Milestones
+- **P9 — Mixed.**
+
+**P9 tasks**
+- **P4-QR20** Slice.
+- **P4-ZQ9** Deep slice, after P4-QR20.
+- **P6-C4d** Suffix slice, needs P4-ZQ9.
+- **P3-V19F** Letter slice, replaced by P6-C4d.
+- **KITE-M** Bare dash slice, installs with P3-V19F.
+- **P7-KX-1..5** Dotted slice, after KITE-M.
+- **P9-A1** Plain slice, needs P4-QPC and after P9-Z9.
+`);
+		const mixedEdges = planEdges(mixed);
+		assert.deepEqual(
+			mixedEdges.waits.map(pair).sort(),
+			["P4-ZQ9>P4-QR20", "P6-C4d>P4-ZQ9", "P7-KX-1..5>KITE-M"].sort(),
+		);
+		assert.deepEqual(mixedEdges.replaces.map(pair), ["P3-V19F>P6-C4d"]);
+		assert.deepEqual(mixedEdges.shipsWith.map(pair), ["KITE-M>P3-V19F"]);
+		// A phrase naming an unknown id adds nothing and is not a problem.
+		assert.ok(!mixedEdges.waits.some((e) => e.from === "P9-A1"));
 	});
 
 	it("accepts OS, RS and T task ids in dependency phrases", () => {

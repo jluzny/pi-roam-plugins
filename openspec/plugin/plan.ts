@@ -5,7 +5,13 @@
 
 const H2 = /^##\s+(.+?)\s*$/;
 const LINK = /\[([^\]\n]+)\]\(([^()\s]+)\)/g;
-const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9.-]*$/;
+// One ID pattern for task bullets, dependency phrases, Open work and warnings: a word of letters, digits, `.` and `-`
+// starting with a letter or digit. In running text an ID starts with a capital letter or digit and its trailing sentence
+// dots and dashes are left out.
+const PLAN_ID = String.raw`[A-Za-z0-9][A-Za-z0-9.-]*`;
+const TASK_ID = new RegExp(`^${PLAN_ID}$`);
+const ID_IN_TEXT = String.raw`[A-Z0-9][A-Za-z0-9.-]*`;
+const ID_AT_START = new RegExp(String.raw`^${ID_IN_TEXT}`);
 const ARCHIVE_DATE = /^\d{4}-\d{2}-\d{2}-/;
 
 /** A markdown link in PLAN.md: its text and its href, as written. */
@@ -118,12 +124,44 @@ function normalizeState(value: string | null | undefined): string {
 	return text.replace(/\.$/, "");
 }
 
-/** One task id token (`P4-D1`, `P3-A14c`, `P4`, `OS-1`, `RS-12`, `T-4b`), the vocabulary `idsIn` and dependencies share. */
-const ID_TOKEN = String.raw`(?:P\d+-[A-Z]\d+[a-z]?|P\d+|(?:OS|RS|T)-\d+[a-z]?)`;
+/** The ID-like tokens of running text, in order, with their offsets; trailing `.` and `-` are left out. */
+function idTokens(text: string): { id: string; at: number }[] {
+	const out: { id: string; at: number }[] = [];
+	const re = new RegExp(String.raw`(?<![A-Za-z0-9._-])${ID_IN_TEXT}(?![A-Za-z0-9._-])`, "g");
+	let match = re.exec(text);
+	while (match !== null) {
+		const id = match[0].replace(/[.-]+$/, "");
+		if (id !== "") out.push({ id, at: match.index });
+		match = re.exec(text);
+	}
+	return out;
+}
+
+/** The ID at the start of `text`, if one is there: the shared ID pattern, trailing sentence dots left out. */
+function idAtStart(text: string): string | null {
+	const match = ID_AT_START.exec(text);
+	if (!match) return null;
+	const id = match[0].replace(/[.-]+$/, "");
+	return id === "" ? null : id;
+}
+
+/** `P5-L1..L3` or `P4-QR5..QR8` taken apart, when the right side names the same letters as the left. */
+function rangeOf(id: string): { prefix: string; from: number; to: number } | null {
+	const match = /^(.*?)(\d+)\.\.([A-Za-z][A-Za-z-]*)(\d+)$/.exec(id);
+	if (!match) return null;
+	const prefix = match[1] ?? "";
+	const from = Number(match[2]);
+	const right = (match[3] ?? "").replace(/-+$/, "");
+	const to = Number(match[4]);
+	const left = /([A-Za-z]+)-?$/.exec(prefix)?.[1] ?? "";
+	if (right === "" || right.toLowerCase() !== left.toLowerCase()) return null;
+	return { prefix, from, to };
+}
 
 /**
- * Task IDs in an Open work row: `P4-D1`, `P3-A14c`, `T-1`, `OS-0`, a bare milestone `P4`, and ranges such as
- * `P5-L1..L3` expanded to each slice.
+ * Task IDs in an Open work row or any running text: every shape a task bullet accepts (`P4-D1`, `P4-QR20`, `P4-ZQ9`,
+ * `P6-C4d`, `OS-1`, `T-4b`, `P7-KX-1..5`, a bare milestone `P4`) and ranges such as `P5-L1..L3` or `P4-QR5..QR8`
+ * expanded to each slice.
  */
 export function idsIn(text: string | null | undefined): string[] {
 	const out: string[] = [];
@@ -133,20 +171,15 @@ export function idsIn(text: string | null | undefined): string[] {
 		seen.add(id);
 		out.push(id);
 	};
-	const source = String(text ?? "");
-	const range = /\b(P\d+)-([A-Z])(\d+)\.\.(?:[A-Z])?(\d+)\b/g;
-	let match = range.exec(source);
-	while (match !== null) {
-		const from = Number(match[3]);
-		const to = Number(match[4]);
-		for (let n = from; n <= to; n++) add(`${match[1]}-${match[2]}${n}`);
-		match = range.exec(source);
-	}
-	const token = new RegExp(String.raw`\b${ID_TOKEN}\b`, "g");
-	match = token.exec(source);
-	while (match !== null) {
-		add(match[0]);
-		match = token.exec(source);
+	for (const { id } of idTokens(String(text ?? ""))) {
+		const range = rangeOf(id);
+		if (range && range.from <= range.to) {
+			for (let n = range.from; n <= range.to; n++) add(`${range.prefix}${n}`);
+		} else if (range) {
+			add(`${range.prefix}${range.from}`);
+		} else {
+			add(id);
+		}
 	}
 	return out;
 }
@@ -344,24 +377,22 @@ export function planEdges(plan: Plan | null | undefined): Edges {
 		shipsWith.push({ from, to, evidence, line: line ?? null });
 	};
 	const scan = (text: string, from: string, line: number | null): void => {
-		for (const match of text.matchAll(new RegExp(String.raw`\bafter\s+(${ID_TOKEN})\b`, "gi"))) {
-			addWait(from, match[1] ?? "", match[0], line);
-		}
-		for (const match of text.matchAll(new RegExp(String.raw`\bneeds?\s+(${ID_TOKEN})\b`, "gi"))) {
-			addWait(from, match[1] ?? "", match[0], line);
-		}
-		for (const match of text.matchAll(new RegExp(String.raw`\breplaced by\s+(${ID_TOKEN})\b`, "gi"))) {
-			addReplace(from, match[1] ?? "", match[0], line);
-		}
-		for (const match of text.matchAll(new RegExp(String.raw`\binstalls? with\s+(${ID_TOKEN})\b`, "gi"))) {
-			addShip(from, match[1] ?? "", match[0], line);
-		}
+		const after = (source: string, each: (id: string, evidence: string) => void): void => {
+			for (const match of text.matchAll(new RegExp(source, "gi"))) {
+				const id = idAtStart(text.slice((match.index ?? 0) + match[0].length));
+				if (id !== null) each(id, `${match[0]}${id}`);
+			}
+		};
+		after(String.raw`\bafter\s+`, (id, evidence) => addWait(from, id, evidence, line));
+		after(String.raw`\bneeds?\s+`, (id, evidence) => addWait(from, id, evidence, line));
+		after(String.raw`\breplaced by\s+`, (id, evidence) => addReplace(from, id, evidence, line));
+		after(String.raw`\binstalls? with\s+`, (id, evidence) => addShip(from, id, evidence, line));
 	};
 	for (const task of byId.values()) scan(task.text, task.id, task.line);
 	for (const row of plan?.openWork ?? []) {
 		const text = String(row?.text ?? "");
 		if (!/\b(?:blocked|needs?|waits?)\b/i.test(text) && !/^blocked\b/i.test(row?.who ?? "")) continue;
-		const groups = /([A-Za-z0-9][A-Za-z0-9.-]*)\s*\(([^)]*)\)/g;
+		const groups = new RegExp(String.raw`(${ID_IN_TEXT})\s*\(([^)]*)\)`, "g");
 		let group = groups.exec(text);
 		while (group !== null) {
 			const from = group[1] ?? "";
