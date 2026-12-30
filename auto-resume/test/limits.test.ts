@@ -218,7 +218,8 @@ it("alerts again when a new limit hits within 4 hours after a successful resume"
 
 it("alerts when a resumed run worked and then hits the next limit", async () => {
 	const { session } = await makeSession(world, "Work", [
-		failure(LIMIT(RESET_IN(1500))),
+		// Relative to the failure, so a busy machine cannot deliver the report after the reset has passed.
+		failure(LIMIT(" resets_in_seconds: 3.")),
 		'!call codemode {"code":"return 1;"}',
 		failure(LIMIT(RESET_IN(60_000))),
 	]);
