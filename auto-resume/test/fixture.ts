@@ -1,8 +1,7 @@
 // One server test's throwaway Pi: a temp home, a project, the owner and helpers to report and read rows.
-import { mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import {
 	type Ctx,
@@ -38,16 +37,43 @@ import type { Reading } from "../plugin/rules.ts";
 import type { ProviderUsage, UsageRead } from "../plugin/usage.ts";
 import { FAKE_MODEL, FakeModelProvider } from "./fake-model/contract.ts";
 
-const ROOT = fileURLToPath(new URL("../plugin/", import.meta.url));
-const FAKE = fileURLToPath(new URL("./fake-usage/", import.meta.url));
-const FAKE_MODEL_DIR = fileURLToPath(new URL("./fake-model/", import.meta.url));
-
 export type World = {
 	t: TestServer;
 	readonly owner: PagePerson;
 	readonly home: WorkspaceId;
 	readonly folder: string;
+	readonly ownRepo?: string;
 };
+
+export type RepoPlugin = "alerts" | "auto-resume";
+
+const PLUGIN_DIRS: Readonly<Record<RepoPlugin, URL>> = {
+	alerts: new URL("../../alerts/plugin/", import.meta.url),
+	"auto-resume": new URL("../plugin/", import.meta.url),
+};
+const TEST_PLUGIN_DIRS = [
+	{ source: new URL("./fake-usage/", import.meta.url), path: "auto-resume/test/fake-usage" },
+	{ source: new URL("./fake-model/", import.meta.url), path: "auto-resume/test/fake-model" },
+	{ source: new URL("../../alerts/test/fake-push/", import.meta.url), path: "alerts/test/fake-push" },
+] as const;
+
+/**
+ * A temporary repository holding both plugin folders, as the real repository does; the relative contract import
+ * needs both under one repository root. Only the plugins named in `plugins` are listed.
+ */
+export async function makePluginRepo(plugins: readonly RepoPlugin[] = ["auto-resume"]): Promise<string> {
+	const repo = await mkdtemp(join(tmpdir(), "pi-auto-resume-repo-"));
+	const noModules = (source: string) => !source.split(/[\\/]/).includes("node_modules");
+	for (const name of Object.keys(PLUGIN_DIRS) as RepoPlugin[])
+		await cp(PLUGIN_DIRS[name], join(repo, name, "plugin"), { recursive: true, filter: noModules });
+	for (const { source, path } of TEST_PLUGIN_DIRS)
+		await cp(source, join(repo, path), { recursive: true, filter: noModules });
+	await writeFile(
+		join(repo, "package.json"),
+		JSON.stringify({ private: true, type: "module", chord: { plugins: plugins.map((name) => `${name}/plugin`) } }),
+	);
+	return repo;
+}
 
 const saved = new Map<string, string | undefined>();
 const clients = new Map<string, Promise<Awaited<ReturnType<TestServer["client"]>>>>();
@@ -76,9 +102,11 @@ export async function startWorld(
 ): Promise<World> {
 	setEnv("PI_AUTO_RESUME_MINUTE_MS", "5");
 	setEnv("PI_AUTO_RESUME_SECOND_MS", "1");
-	const plugins = [options.root ?? ROOT];
-	if (options.usage !== false) plugins.push(FAKE);
-	plugins.push(FAKE_MODEL_DIR, ...extraPlugins, TEST_MODEL_PROVIDER);
+	const ownRepo = options.root === undefined ? await makePluginRepo(["auto-resume"]) : undefined;
+	const repo = options.root ?? ownRepo!;
+	const plugins = [repo];
+	if (options.usage !== false) plugins.push(join(repo, "auto-resume/test/fake-usage"));
+	plugins.push(join(repo, "auto-resume/test/fake-model"), ...extraPlugins, TEST_MODEL_PROVIDER);
 	const t = await testServer({ plugins }, context);
 	const owner = await machineOwner(t, context);
 	const store = await thingsStore(t.host, context);
@@ -93,7 +121,7 @@ export async function startWorld(
 		},
 		context,
 	);
-	return { t, owner, home, folder };
+	return { t, owner, home, folder, ...(ownRepo === undefined ? {} : { ownRepo }) };
 }
 
 export async function stopWorld(world: World): Promise<void> {
@@ -103,6 +131,7 @@ export async function stopWorld(world: World): Promise<void> {
 		await world.t.close(context);
 	} finally {
 		await rm(world.folder, { recursive: true, force: true });
+		if (world.ownRepo !== undefined) await rm(world.ownRepo, { recursive: true, force: true });
 		restoreEnv();
 	}
 }

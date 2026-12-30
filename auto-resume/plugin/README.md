@@ -40,9 +40,8 @@ adds **Paused until 02:00** when the error text states a reset time; an automati
 sends no alert; and when auto-resume gives up (after 8 tries or a worker out of reach) one alert says
 **Stopped: couldn't resume; needs you**. A finished run after a resume gets the normal **Finished** alert, and any
 failure for another reason alerts as it does without auto-resume. With Alerts absent or off, or with auto-resume
-switched off, alerts are unchanged. Auto-resume uses Alerts' `pi-alerts` contract package (a local dependency in
-`auto-resume/plugin/package.json`, built from this repository's `alerts/plugin/` folder): run `npm install
---ignore-scripts` in `auto-resume/plugin` before building it; Alerts itself stays optional at runtime.
+switched off, alerts are unchanged. Auto-resume imports Alerts' contract file by relative path (bundled as its own
+copy; the contract binds by name and version), so it needs no npm dependency and Alerts stays optional at runtime.
 
 For other providers, and when an endpoint does not answer, a stated reset in the error text is used if there is one
 (OpenCode Go's "resets in 18d 12h", Codex's "Try again in ~N min", a `resets_at` or `resets_in_seconds` field, and

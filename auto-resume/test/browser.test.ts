@@ -5,7 +5,6 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
-import { fileURLToPath } from "node:url";
 import {
 	BACKGROUND_CONTEXT as context,
 	epochNow,
@@ -32,6 +31,7 @@ import {
 import {
 	as,
 	forgetClients,
+	makePluginRepo,
 	makeSession,
 	restoreEnv,
 	sendAsPerson,
@@ -43,10 +43,6 @@ import {
 	type World,
 	waitRow,
 } from "./fixture.ts";
-
-const ROOT = fileURLToPath(new URL("../plugin/", import.meta.url));
-const FAKE = fileURLToPath(new URL("./fake-usage/", import.meta.url));
-const FAKE_MODEL_DIR = fileURLToPath(new URL("./fake-model/", import.meta.url));
 
 /** Connected model providers living in Pi, by their kind. */
 async function providersInPi(w: World): Promise<Map<string, ProviderId>> {
@@ -84,9 +80,15 @@ for (const [name, viewport, colorScheme] of [
 	it(`shows the pause chip, the resumed note and the switch (${name})`, { skip: BROWSER_SKIP }, async () => {
 		setEnv("PI_AUTO_RESUME_MINUTE_MS", "60000");
 		setEnv("PI_AUTO_RESUME_SECOND_MS", "1");
+		const repo = await makePluginRepo(["auto-resume"]);
 		const page = await openPage(
 			{
-				plugins: [ROOT, FAKE, FAKE_MODEL_DIR, TEST_MODEL_PROVIDER],
+				plugins: [
+					repo,
+					join(repo, "auto-resume/test/fake-usage"),
+					join(repo, "auto-resume/test/fake-model"),
+					TEST_MODEL_PROVIDER,
+				],
 				as: owner,
 				viewport,
 				colorScheme,
@@ -222,6 +224,7 @@ for (const [name, viewport, colorScheme] of [
 			Reflect.set(globalThis, "autoResumeFakeUsage", undefined);
 			await page.close(context);
 			await rm(folder, { recursive: true, force: true });
+			await rm(repo, { recursive: true, force: true });
 			restoreEnv();
 		}
 	});

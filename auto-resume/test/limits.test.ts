@@ -2,11 +2,9 @@
 // the limit again, one alert when auto-resume gives up, and today's alerts for everything else.
 
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
-import { fileURLToPath } from "node:url";
 import { webSocketLink } from "@earendil-works/chord";
 import {
 	BACKGROUND_CONTEXT as context,
@@ -21,9 +19,12 @@ import {
 import { OneThing, Things, WebSocket } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { type PagePerson, within } from "@earendil-works/pi-roam/v1/testing";
-import { AutoResumeSettings } from "../../auto-resume/plugin/contract.ts";
+import { Alerts } from "../../alerts/plugin/contract.ts";
+import { type PushService, pushService, testBrowser } from "../../alerts/test/push-service.ts";
+import { AutoResumeSettings } from "../plugin/contract.ts";
 import {
 	as,
+	makePluginRepo,
 	makeSession,
 	rowOf,
 	sendAsPerson,
@@ -33,13 +34,7 @@ import {
 	stopWorld,
 	type World,
 	waitRow,
-} from "../../auto-resume/test/fixture.ts";
-import { Alerts } from "../plugin/contract.ts";
-import { type PushService, pushService, testBrowser } from "./push-service.ts";
-
-const ALERTS_ROOT = fileURLToPath(new URL("../plugin/", import.meta.url));
-const ALERTS_FAKE_PUSH = fileURLToPath(new URL("./fake-push/", import.meta.url));
-const AUTO_ROOT = fileURLToPath(new URL("../../auto-resume/plugin/", import.meta.url));
+} from "./fixture.ts";
 
 const failure = (errorMessage: string) => `!error ${errorMessage}`;
 const LIMIT = (extra = "") =>
@@ -49,7 +44,7 @@ const RESET_IN = (ms: number) => ` resets_at: "${new Date(epochNow() + ms).toISO
 let world: World;
 let service: PushService;
 let phone: ReturnType<typeof testBrowser>;
-let copiedAuto: string;
+let repo: string;
 let pageSignIn: { readonly host: Host<PiRoamPrincipal>; readonly signIn: SignInId } | undefined;
 
 async function signedIn(who: PagePerson): Promise<Host<PiRoamPrincipal>> {
@@ -74,15 +69,9 @@ async function signedIn(who: PagePerson): Promise<Host<PiRoamPrincipal>> {
 async function startBoth(): Promise<void> {
 	const start = Date.now();
 	service = await pushService();
-	// Two plugin folders cannot both be named `plugin` in one test server; the copy gives auto-resume a name of its own.
-	copiedAuto = await mkdtemp(join(tmpdir(), "auto-resume-loaded-"));
-	await cp(AUTO_ROOT, copiedAuto, { recursive: true });
-	await rm(join(copiedAuto, "node_modules"), { recursive: true, force: true });
-	await mkdir(join(copiedAuto, "node_modules"), { recursive: true });
-	await cp(join(AUTO_ROOT, "node_modules", "pi-alerts"), join(copiedAuto, "node_modules", "pi-alerts"), {
-		recursive: true,
-	});
-	world = await startWorld([ALERTS_ROOT, ALERTS_FAKE_PUSH], { root: copiedAuto, usage: false });
+	// Both plugins come from one temporary repository, as auto-resume imports alerts' contract by relative path.
+	repo = await makePluginRepo(["auto-resume", "alerts"]);
+	world = await startWorld([join(repo, "alerts/test/fake-push")], { root: repo, usage: false });
 	setEnv("PI_AUTO_RESUME_MINUTE_MS", "20");
 	setEnv("PI_ALERTS_SETTLE_MS", "150");
 	setEnv("PI_ALERTS_FINISHED_AFTER_MS", "1");
@@ -122,7 +111,7 @@ afterEach(async () => {
 	pageSignIn = undefined;
 	await stopWorld(world);
 	await service.close();
-	await rm(copiedAuto, { recursive: true, force: true });
+	await rm(repo, { recursive: true, force: true });
 });
 
 it("alerts once at a limit with when it resumes, and says nothing when a retry fails at the limit again", async () => {
