@@ -14,12 +14,25 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { flowOf } from "@earendil-works/pi-roam/v1/auth";
-import { builtInKindOf, ModelProvider, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
+import { builtInKindOf, type ModelId, ModelProvider, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { CredentialSignIns } from "@earendil-works/pi-roam/v1/server/auth";
-import { AutoResumeSettings, type UsageReport } from "../plugin/contract.ts";
+import { AutoResumeSettings, ResumeNote, type UsageReport } from "../plugin/contract.ts";
 import type { FetchLike } from "../plugin/usage.ts";
-import { as, settingThing, sleep, startWorld, stopWorld, type World } from "./fixture.ts";
+import { CLAUDE_SCRIPT_ENV } from "./fake-model/contract.ts";
+import {
+	as,
+	entriesOf,
+	makeSessionWith,
+	sendAsPerson,
+	setEnv,
+	settingThing,
+	sleep,
+	startWorld,
+	stopWorld,
+	type World,
+	waitRow,
+} from "./fixture.ts";
 
 let world: World;
 
@@ -209,4 +222,63 @@ it("reports Pi's own refusal for Claude with an app-made configuration (a header
 		code: "pi.providers.needs-model",
 	});
 	assert.deepEqual(calls, [], "no usage address is contacted");
+});
+
+it("resumes once at the reset through the real built-in Claude reader", async () => {
+	const claude = await signedInProvider(world, "anthropic", {
+		type: "oauth",
+		access: "fake-claude-access",
+		refresh: "fake-claude-refresh",
+		expires: epochNow() + 3_600_000,
+	});
+	setEnv("PI_AUTO_RESUME_MINUTE_MS", "5");
+	setEnv("PI_AUTO_RESUME_SECOND_MS", "1");
+	const reset = epochNow() + 3_000;
+	const limit = `429 GoUsageLimitError: You have reached your monthly usage limit. Limit: monthly. resets_at: "${new Date(reset).toISOString()}". Use balance to continue.`;
+	setEnv(CLAUDE_SCRIPT_ENV, JSON.stringify([`!error ${limit}`, "Finished after the reset."]));
+	const { session } = await makeSessionWith(world, "Work", claude, "claude-sonnet-5-5" as ModelId);
+	const realFetch = globalThis.fetch;
+	const calls: { readonly at: number; readonly auth: string | null }[] = [];
+	globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+		const url = String(input);
+		if (url !== "https://api.anthropic.com/api/oauth/usage") throw new Error(`unexpected fetch ${url}`);
+		const at = Date.now();
+		const auth = new Headers(init?.headers).get("authorization");
+		calls.push({ at, auth });
+		const resets = new Date(reset).toISOString();
+		return json({
+			limits: [{ kind: "session", percent: at < reset ? 100 : 0, resets_at: resets }],
+		});
+	}) as typeof realFetch;
+	try {
+		await sendAsPerson(world, world.owner, session, "Do the work.");
+		const closed = await waitRow(world, session, (row) => row?.seenClosed === true);
+		assert.ok(closed !== null, "the closed window was read while the row waited");
+		assert.equal(closed.resetAt, reset);
+		const sent = await waitRow(world, session, (row) => row?.state === "sent");
+		const sentAt = Date.now();
+		assert.ok(sent !== null, "the row resumed");
+		assert.equal(sent.attempts, 1, "an automatic resume counted one attempt");
+		assert.ok(sentAt >= reset, "it did not resume before the reset");
+		assert.ok(
+			calls.some((call) => call.at < reset) && calls.some((call) => call.at >= reset),
+			"read a closed window, then an open one at the reset",
+		);
+		assert.ok(calls.length >= 2);
+		assert.ok(calls.every((call) => call.auth === "Bearer fake-claude-access"));
+		let entries = await entriesOf<{ kind?: string }>(world, world.owner, session);
+		const deadline = Date.now() + 8_000;
+		while (
+			(!entries.some((entry) => entry.kind === ResumeNote.kind) ||
+				!JSON.stringify(entries).includes("Finished after the reset.")) &&
+			Date.now() < deadline
+		) {
+			await sleep(50);
+			entries = await entriesOf<{ kind?: string }>(world, world.owner, session);
+		}
+		assert.equal(entries.filter((entry) => entry.kind === ResumeNote.kind).length, 1, "resumed once");
+		assert.equal(JSON.stringify(entries).split("Finished after the reset.").length - 1, 1, "one continued answer");
+	} finally {
+		globalThis.fetch = realFetch;
+	}
 });

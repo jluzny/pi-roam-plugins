@@ -610,12 +610,12 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			const calling = withAbortSignal(signal, ctx);
 			const source = override.value;
 			if (source !== undefined) {
-				const answer = await awaitWithContext(source(provider, now, ctx), withAbortSignal(signal, ctx));
+				const answer = await awaitWithContext(source(provider, now, ctx), calling);
 				return isRead(answer) ? answer : { usage: answer };
 			}
 			// A thing's params take a real workspace, and holding it needs the call's own ctx (with get), never a
-			// withAbortSignal copy; the read deadline bounds the wait around it.
-			const pi = await things.pi({}, ctx);
+			// withAbortSignal copy; the read deadline bounds each wait.
+			const pi = await awaitWithContext(things.pi({}, ctx), calling);
 			return awaitWithContext(
 				readProviderUsageReport({
 					provider,
@@ -627,7 +627,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						hold: async (p) => (await asProvider({ workspace: pi, thing: p }, ctx)) as unknown as LiveProviderRef,
 					},
 				}),
-				withAbortSignal(signal, ctx),
+				calling,
 			);
 		};
 

@@ -25,11 +25,15 @@ work. One switch in Pi's Settings, **Resume after usage limits**, covers the who
   configuration in Pi (a `models.json` entry, even one holding only its `apiKey`, or a header, override or address made
   in Settings) answers Pi's `authorize` only for a model's definition revision, which Pi's public API does not give
   another plugin; it reports **Pi refused the sign-in (pi.providers.needs-model)**, and resumes keep their interval
-  retries. A provider without a configuration reads normally. To have **OpenCode Go** read, sign in to it under
-  **Model providers** (Settings, + New → Model provider, OpenCode Go with its API key) rather than keeping it as an
-  `apiKey` entry in `models.json`: Pi then stores only the sign-in credential, with no configuration, so
-  `authorize({})` answers. Adding any configuration in Settings (a header, override or address) later makes it
-  report `pi.providers.needs-model`.
+  retries. A provider without a configuration reads normally. In Pi a `models.json` entry makes a provider of its own
+  beside a provider made under **Model providers** (a person's own login in Pi is unchanged); signing in again to the
+  kept provider stores its credential but leaves its file configuration, so it still reports
+  `pi.providers.needs-model`. To have **OpenCode Go** read, remove its `apiKey` entry from `models.json`, sign in to
+  OpenCode Go under **Model providers** (Settings, + New → Model provider, OpenCode Go with its API key), and switch
+  each paused session to a model of the new provider: a failure carries the session model's provider, so a session
+  still on the kept provider reads that one and keeps interval retries. The provider made there stores only the
+  sign-in credential, with no configuration, so `authorize({})` answers. Adding any configuration in Settings to it
+  (a header, override or address) later makes it report `pi.providers.needs-model`.
 
 ## What it does
 
@@ -48,10 +52,12 @@ It knows these sign-in providers' usage endpoints:
 The Settings check goes through the same reader and the same per-provider 60 s cache as a real resume, so it proves
 that path; a failed check leaves waiting rows as they are and later reads go on.
 
-The readers are tolerant of an answer that changed shape: a window without a usable percent (null, missing or an
-unknown kind) is skipped, not a reason to fail the whole answer. A window marked blocked without a usable percent
-still counts as spent and never as open. An answer where no window is usable counts as unknown, never as open, so a
-resume keeps its interval retries (5, 15, 30, then 60 minutes).
+The readers are tolerant of an answer that changed shape: an unknown Claude kind below 100% is ignored, and a window
+without a usable percent (null, missing or not a number) does not fail the whole answer. A window without a usable
+percent never makes the answer open: while nothing is spent it makes the answer unknown, so a resume keeps its
+interval retries (5, 15, 30, then 60 minutes). An unknown Claude kind at 100% or more counts as a limit, like any
+spent window; a window marked blocked without a usable percent counts as spent and never as open. An answer where no
+window has a usable percent is **no known limits in the answer** in Settings and unknown for resumes, never open.
 
 When **Alerts** is installed and on, a usage limit alerts once instead of once per retry. The first failure's alert
 adds **Paused until 02:00** when the error text states a reset time. An automatic retry that fails again without doing
@@ -94,7 +100,8 @@ resume** with **Resume now** available.
   definition revision for one, and Pi's public API does not expose it to other plugins. Such a provider (an OpenCode
   Go kept from `models.json`, Claude with a header or override) reports **Pi refused the sign-in
   (pi.providers.needs-model)**; its resumes fall back to interval retries and any reset time stated in the error
-  text. Signing OpenCode Go in under Model providers, with no configuration, reads normally.
+  text. Signing OpenCode Go in under Model providers (after removing its `models.json` entry and switching sessions
+  to its model), with no configuration, reads normally.
 - It does not resume billing, credit or spend-limit errors, or a Radius membership credit unless the text states a
   reset.
 - A failure is missed if the worker or server stops between the run ending and its report.

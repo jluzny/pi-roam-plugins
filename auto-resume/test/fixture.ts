@@ -19,7 +19,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import type { ProviderId } from "@earendil-works/pi-roam/v1/providers";
+import type { ModelId, ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { makeThing, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
@@ -204,6 +204,7 @@ export async function makeSessionWith(
 	world: World,
 	name: string,
 	provider: ProviderId,
+	model: ModelId = FAKE_MODEL,
 ): Promise<{ readonly workspace: WorkspaceId; readonly session: SessionId; readonly provider: ProviderId }> {
 	const store = await thingsStore(world.t.host, context);
 	const workspace = await store.makeWorkspace(
@@ -211,7 +212,7 @@ export async function makeSessionWith(
 			kind: SessionWorkspace.name,
 			workspace: world.home,
 			name,
-			input: { model: { provider, model: FAKE_MODEL, thinking: "off" } },
+			input: { model: { provider, model, thinking: "off" } },
 			by: { kind: "person", person: world.owner.person },
 		},
 		context,

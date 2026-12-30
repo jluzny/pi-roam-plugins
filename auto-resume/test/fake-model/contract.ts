@@ -27,3 +27,5 @@ export const FAKE_MODELS = [
 	},
 ];
 export const SCRIPT_ENV = "AUTO_RESUME_FAKE_SCRIPT";
+/** The script the worker's faux code answers with for a built-in Claude provider (no provider auth env reaches it). */
+export const CLAUDE_SCRIPT_ENV = "AUTO_RESUME_FAKE_CLAUDE_SCRIPT";

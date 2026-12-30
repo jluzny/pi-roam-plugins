@@ -280,9 +280,8 @@ it("sends one stopped alert when an overload gives up, not a failed and a stoppe
 		...Array.from({ length: 9 }, () => failure(overload)),
 		"Never reached in this test.",
 	]);
-	setEnv("PI_AUTO_RESUME_MINUTE_MS", "1");
-	// The short minute timing keeps reset-age above the timer cap only with the second timing at 1.
-	setEnv("PI_AUTO_RESUME_SECOND_MS", "1");
+	// Reset-age (4 h in minute units) stays above the timer cap (60 s in second units) at these timings.
+	setEnv("PI_AUTO_RESUME_MINUTE_MS", "5");
 	await sendAsPerson(world, world.owner, session, "Do the work.");
 	await poll(() => phone.alerts().length >= 1);
 	assert.equal(phone.alerts()[0]!.body, "Failed: the model didn't answer");
@@ -458,13 +457,13 @@ it("alerts again when a retry lands on a reset more than an hour later", async (
 });
 
 it("does not send a second alert while the push is slow", async () => {
-	service.delay(600);
+	service.delay(1_200);
 	const { session } = await makeSession(world, "Work", [failure(LIMIT(RESET_IN(60_000)))]);
 	await sendAsPerson(world, world.owner, session, "Do the work.");
-	const deadline = Date.now() + 2_000;
+	const deadline = Date.now() + 4_000;
 	while (service.got.length === 0 && Date.now() < deadline) await sleep(20);
 	assert.equal(service.got.length, 1);
-	await sleep(900);
+	await sleep(2_000);
 	assert.equal(service.got.length, 1, "the worker's own report did not send a second alert");
 	assert.match(phone.alerts()[0]!.body!, /Paused until /);
 });

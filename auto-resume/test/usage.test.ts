@@ -225,9 +225,9 @@ describe("windows", () => {
 		assert.deepEqual(windowsReading([{ blocked: true, percent: 50, reset: plus(-1) }], NOW), { kind: "open" });
 	});
 
-	it("skips a window without a usable percent, but an unusable one marked blocked never counts as open", () => {
-		assert.deepEqual(windowsReading([{ percent: "high" }, { percent: 10 }], NOW), { kind: "open" });
-		assert.deepEqual(windowsReading([{ percent: null, blocked: false }, { percent: 10 }], NOW), { kind: "open" });
+	it("never reads an unusable window as open, and an unusable one marked blocked never counts as open", () => {
+		assert.deepEqual(windowsReading([{ percent: "high" }, { percent: 10 }], NOW), { kind: "unknown" });
+		assert.deepEqual(windowsReading([{ percent: null, blocked: false }, { percent: 10 }], NOW), { kind: "unknown" });
 		// Marked blocked without a usable percent: never open, even with a past reset.
 		assert.deepEqual(windowsReading([{ blocked: true, reset: plus(-1) }], NOW), { kind: "closed" });
 		assert.deepEqual(windowsReading([{ blocked: true, reset: plus(HOUR) }], NOW), {
@@ -320,23 +320,42 @@ describe("Claude", () => {
 		});
 	});
 
-	it("skips a window without a usable percent or an unknown kind, and is unknown when none is usable", async () => {
+	it("passes an unusable window through and is unknown when none is usable", async () => {
 		const mixed = fake(() =>
 			json({
 				limits: [
 					{ kind: "session", percent: null },
-					{ kind: "mystery_kind", percent: 100, resets_at: new Date(plus(HOUR)).toISOString() },
 					{ kind: "weekly_scoped", percent: 20, resets_at: new Date(plus(HOUR)).toISOString() },
 				],
 			}),
 		);
-		assert.deepEqual(await readClaudeUsage({ ...auth, fetch: mixed.fetch }), { kind: "open" });
+		assert.deepEqual(await readClaudeUsage({ ...auth, fetch: mixed.fetch }), { kind: "unknown" });
 		const unusable = fake(() =>
 			json({
-				limits: [{ kind: "session", percent: "x" }, { kind: "mystery_kind", percent: 100 }, "not a window"],
+				limits: [{ kind: "session", percent: "x" }, { kind: "mystery_kind", percent: 50 }, "not a window"],
 			}),
 		);
 		assert.deepEqual(await readClaudeUsage({ ...auth, fetch: unusable.fetch }), { kind: "unknown" });
+	});
+
+	it("keeps an unknown kind at 100% as a limit and never reads an unusable window as open", async () => {
+		const reset = new Date(plus(2 * HOUR)).toISOString();
+		const session = { kind: "session", percent: 20, resets_at: reset };
+		const unknownSpent = fake(() =>
+			json({
+				limits: [session, { kind: "monthly_all", percent: 100, resets_at: reset }],
+			}),
+		);
+		assert.deepEqual(await readClaudeUsage({ ...auth, fetch: unknownSpent.fetch }), {
+			kind: "closed",
+			resetAt: plus(2 * HOUR),
+		});
+		const unusableWeekly = fake(() =>
+			json({
+				limits: [session, { kind: "weekly_all", percent: null, resets_at: reset }],
+			}),
+		);
+		assert.deepEqual(await readClaudeUsage({ ...auth, fetch: unusableWeekly.fetch }), { kind: "unknown" });
 	});
 
 	it("cannot tell an unlabelled spent scope from its own: unknown", async () => {
@@ -411,7 +430,7 @@ describe("OpenCode Go", () => {
 		});
 	});
 
-	it("skips an unusable window, never treats a blocked one as open, and is unknown with none usable", async () => {
+	it("never treats an unusable or blocked window as open, and is unknown with none usable", async () => {
 		const past = new Date(plus(-HOUR)).toISOString();
 		const blocked = fake(() =>
 			json({
@@ -426,6 +445,21 @@ describe("OpenCode Go", () => {
 		});
 		const none = fake(() => json({ usage: { rolling: { percent: null }, monthly: {}, weekly: "x" } }));
 		assert.deepEqual(await readOpenCodeGoUsage({ apiKey: "key", now: NOW, fetch: none.fetch }), {
+			kind: "unknown",
+		});
+	});
+
+	it("never reads an unusable window as open", async () => {
+		const reset = new Date(plus(HOUR)).toISOString();
+		const mock = fake(() =>
+			json({
+				usage: {
+					rolling: { percent: null, resetsAt: reset },
+					weekly: { percent: 20, resetsAt: reset },
+				},
+			}),
+		);
+		assert.deepEqual(await readOpenCodeGoUsage({ apiKey: "key", now: NOW, fetch: mock.fetch }), {
 			kind: "unknown",
 		});
 	});
@@ -477,6 +511,19 @@ describe("Codex", () => {
 			kind: "closed",
 			resetAt: plus(HOUR),
 		});
+	});
+
+	it("never reads an unusable window as open", async () => {
+		const reset = Math.floor(plus(HOUR) / 1000);
+		const mock = fake(() =>
+			json({
+				rate_limit: {
+					primary_window: { used_percent: "100", reset_at: reset },
+					secondary_window: { used_percent: 20, reset_at: reset },
+				},
+			}),
+		);
+		assert.deepEqual(await readCodexUsage({ access, now: NOW, fetch: mock.fetch }), { kind: "unknown" });
 	});
 
 	it("says unknown without an account id, and for malformed answers", async () => {
@@ -581,7 +628,7 @@ describe("reports for the settings page", () => {
 				json({
 					limits: [
 						{ kind: "session", percent: null },
-						{ kind: "mystery_kind", percent: 100 },
+						{ kind: "mystery_kind", percent: 50 },
 					],
 					error: "secret-error-body",
 				}),

@@ -97,14 +97,16 @@ export function answerFields(data: Record<string, unknown>): string[] {
 
 /**
  * The answer of one set of windows at `now`: spent windows at 100% or more or marked rate-limited; a window whose
- * reset has passed counts as open. A window without a usable percent is skipped, except one marked blocked, which
- * counts as spent and never as open. Several spent windows take the latest reset; one spent window without a usable
- * reset makes the answer closed with no reset. No usable window is unknown, never open.
+ * reset has passed counts as open. A window without a usable percent never makes the answer open: while nothing is
+ * spent, any such window makes it unknown. A window marked blocked counts as spent and never as open. Several spent
+ * windows take the latest reset; one spent window without a usable reset makes the answer closed with no reset. No
+ * usable or blocked window is unknown, never open.
  */
 export function windowsReading(windows: readonly UsageWindow[], now: EpochMs): Reading {
 	if (windows.length === 0) return { kind: "unknown" };
 	let blocked = false;
 	let missing = false;
+	let unusable = false;
 	let latest: EpochMs | undefined;
 	let counted = 0;
 	for (const window of windows) {
@@ -113,7 +115,10 @@ export function windowsReading(windows: readonly UsageWindow[], now: EpochMs): R
 		const marked = window.blocked === true;
 		const reset = parseTimeValue(window.reset);
 		if (percent === undefined) {
-			if (!marked) continue;
+			if (!marked) {
+				unusable = true;
+				continue;
+			}
 			// An unusable window marked blocked counts as spent, never as open.
 			counted++;
 			blocked = true;
@@ -130,7 +135,7 @@ export function windowsReading(windows: readonly UsageWindow[], now: EpochMs): R
 		else latest = latest === undefined ? reset : epochOf(Math.max(latest, reset));
 	}
 	if (counted === 0) return { kind: "unknown" };
-	if (!blocked) return { kind: "open" };
+	if (!blocked) return unusable ? { kind: "unknown" } : { kind: "open" };
 	return missing || latest === undefined ? { kind: "closed" } : { kind: "closed", resetAt: latest };
 }
 
@@ -328,7 +333,7 @@ export async function readProviderUsageReport(args: {
 					}
 					return failed({ kind: "couldntOpen" });
 				}
-				// Never send a token to another address than the built-in one: not to the built-in one, nor anywhere.
+				// Never send a token to another address than the built-in one.
 				if (auth.auth.baseUrl !== undefined) {
 					return { usage: { kind: "none" }, problem: { kind: "customAddress" } };
 				}
@@ -383,7 +388,7 @@ function snapshotOf(report: SnapshotReport): UsageSnapshot {
 	return { kind: "windows", windows: report.windows.map(({ label: _label, ...rest }) => rest) };
 }
 
-/** The Claude window kinds we know: `five_hour` (or `session`) and weekly; anything else is skipped. */
+/** The Claude window kinds we know: `five_hour` (or `session`) and weekly; any other kind counts only when spent. */
 function claudeKind(kind: unknown): "five_hour" | "weekly" | undefined {
 	if (kind === "five_hour" || kind === "session") return "five_hour";
 	if (typeof kind === "string" && (kind.startsWith("seven_day") || kind.startsWith("weekly"))) return "weekly";
@@ -424,11 +429,22 @@ async function readClaudeUsageReport(args: {
 		for (const row of data.limits) {
 			if (typeof row !== "object" || row === null) continue;
 			const limit = row as { kind?: unknown; percent?: unknown; resets_at?: unknown; scope?: unknown };
+			if (limit.kind === "extra_usage" || limit.kind === "spending") continue;
 			const kind = claudeKind(limit.kind);
-			if (kind === undefined) continue;
-			if (usablePercent(limit.percent) === undefined) continue;
+			const percent = usablePercent(limit.percent);
+			if (kind === undefined) {
+				// An unknown kind at 100% or more is still a spent limit; below it, the kind carries no meaning we know.
+				if (percent === undefined || percent < 100) continue;
+				windows.push({
+					percent,
+					reset: limit.resets_at,
+					...(limit.scope === undefined ? {} : { scope: limit.scope }),
+					label: "limit",
+				});
+				continue;
+			}
 			windows.push({
-				percent: limit.percent,
+				...(percent === undefined ? {} : { percent }),
 				reset: limit.resets_at,
 				...(limit.scope === undefined ? {} : { scope: limit.scope }),
 				label: claudeLabel(kind, limit.scope),
@@ -446,9 +462,9 @@ async function readClaudeUsageReport(args: {
 			if (w === undefined || w === null) continue;
 			if (typeof w !== "object") continue;
 			const window = w as { utilization?: unknown; resets_at?: unknown };
-			if (usablePercent(window.utilization) === undefined) continue;
+			const percent = usablePercent(window.utilization);
 			windows.push({
-				percent: window.utilization,
+				...(percent === undefined ? {} : { percent }),
 				reset: window.resets_at,
 				...(family === undefined ? {} : { family }),
 				label:
@@ -462,7 +478,8 @@ async function readClaudeUsageReport(args: {
 			});
 		}
 	}
-	if (windows.length === 0) return { kind: "failed", problem: { kind: "noLimits", fields: answerFields(data) } };
+	if (!windows.some((window) => usablePercent(window.percent) !== undefined))
+		return { kind: "failed", problem: { kind: "noLimits", fields: answerFields(data) } };
 	return { kind: "windows", windows };
 }
 
@@ -509,7 +526,6 @@ async function readOpenCodeGoUsageReport(args: {
 			const window = w as { percent?: unknown; status?: unknown; resetsAt?: unknown };
 			const blocked = window.status === "rate-limited";
 			const percent = usablePercent(window.percent);
-			if (percent === undefined && !blocked) continue;
 			windows.push({
 				...(percent === undefined ? {} : { percent }),
 				blocked,
@@ -518,7 +534,7 @@ async function readOpenCodeGoUsageReport(args: {
 			});
 		}
 	}
-	if (windows.length === 0)
+	if (!windows.some((window) => usablePercent(window.percent) !== undefined || window.blocked === true))
 		return { kind: "failed", problem: { kind: "noLimits", fields: answerFields(answer.data) } };
 	return { kind: "windows", windows };
 }
@@ -584,15 +600,15 @@ async function readCodexUsageReport(args: {
 			if (w === undefined || w === null) continue;
 			if (typeof w !== "object") continue;
 			const window = w as { used_percent?: unknown; reset_at?: unknown };
-			if (usablePercent(window.used_percent) === undefined) continue;
+			const percent = usablePercent(window.used_percent);
 			windows.push({
-				percent: window.used_percent,
+				...(percent === undefined ? {} : { percent }),
 				reset: window.reset_at,
 				label: name === "primary_window" ? "5-hour limit" : "weekly",
 			});
 		}
 	}
-	if (windows.length === 0)
+	if (!windows.some((window) => usablePercent(window.percent) !== undefined))
 		return { kind: "failed", problem: { kind: "noLimits", fields: answerFields(answer.data) } };
 	return { kind: "windows", windows };
 }
