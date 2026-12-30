@@ -416,6 +416,69 @@ describe("project view: plan", () => {
 		assert.match(rows[2]?.textContent ?? "", /task P1-A2: Depends on names unknown task P9-Z9/);
 	});
 
+	it("shows each task's computed state: open, in development, done, archived unticked or no folder", async () => {
+		const on = await open();
+		const statesPlan = `# PLAN — States
+
+## Milestones
+- **P1 — States.** One state per task.
+
+**P1 tasks**
+- **P1-A1** Open active.
+- **P1-A2** In development.
+- **P1-A3** Done archived.
+- **P1-A4** Archived unticked.
+- **P1-A5** Open work no folder.
+- **P1-A6** No folder.
+
+## Open work
+
+| Next step by | Items |
+|---|---|
+| Ada | P1-A5 work |
+`;
+		const stateProject = project({
+			changes: [change("p1-a1", 0, 2), change("p1-a2-build", 1, 3)],
+			archived: [archived("2026-01-01-p1-a3", "p1-a3", 2, 2), archived("2026-01-02-p1-a4", "p1-a4", 1, 4)],
+			checkouts: [
+				{
+					folder: `${ROOT}/wt-p1-a2-build`,
+					changes: ["p1-a2-build"],
+					worktree: "repo-p1-a2-build",
+					branch: "p1-a2-build",
+				},
+			],
+		});
+		const stateMethods = methodsFor({ ...TEXTS, [PLAN_PATH]: statesPlan });
+		on.render(
+			<Harness
+				initial={{ list: "plan", item: "P1" }}
+				methods={stateMethods}
+				project={stateProject}
+				went={() => {}}
+			/>,
+		);
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-milestone-page="P1"]')));
+		const expectState = async (id: string, kind: string, words: RegExp) => {
+			await waitFor(() => assert.ok(document.querySelector(`[data-openspec-task="${id}"]`)));
+			const row = document.querySelector(`[data-openspec-task="${id}"]`);
+			const tag = row?.querySelector("[data-openspec-task-state]");
+			assert.equal(tag?.getAttribute("data-openspec-task-state"), kind);
+			assert.match(tag?.textContent ?? "", words);
+		};
+		await expectState("P1-A1", "open", /^open$/);
+		await expectState("P1-A2", "development", /in development/);
+		await expectState("P1-A3", "done", /^done$/);
+		await expectState("P1-A4", "archived-unticked", /archived, 3 boxes unticked/);
+		await expectState("P1-A5", "open", /^open$/);
+		await expectState("P1-A6", "no-folder", /no folder/);
+		await click(on, '[data-openspec-task="P1-A4"]');
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-task-page="P1-A4"]')));
+		const pageTag = document.querySelector('[data-openspec-task-page="P1-A4"] [data-openspec-task-state]');
+		assert.equal(pageTag?.getAttribute("data-openspec-task-state"), "archived-unticked");
+		assert.match(pageTag?.textContent ?? "", /archived, 3 boxes unticked/);
+	});
+
 	it("keeps a plan spot through the address", () => {
 		for (const spot of [
 			{ list: "plan" },

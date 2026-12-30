@@ -6,7 +6,7 @@ import { Button } from "@earendil-works/elanor-react";
 import { ArrowBackIcon, DescriptionIcon, ErrorLine, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useMemo } from "react";
 import type { Methods } from "./change-view.tsx";
-import type { Archived, Change, Project } from "./contract.ts";
+import type { Archived, Change, Checkout, Project } from "./contract.ts";
 import { LinkedMarkdown } from "./links.tsx";
 import { useLoad } from "./load.ts";
 import { messages } from "./messages.ts";
@@ -33,7 +33,9 @@ import {
 	planCitations,
 	planEdges,
 	planProgress,
+	planTaskStates,
 	type TaskCount,
+	type TaskState,
 } from "./plan.ts";
 import type { SpotValue } from "./spot.ts";
 import { WorkBadge, WorkList, WorkNow } from "./working-view.tsx";
@@ -73,6 +75,7 @@ export type PlanFacts = {
 	readonly edges: Edges;
 	readonly badges: Readonly<Record<string, string>>;
 	readonly tasks: ReadonlyMap<string, TaskAt>;
+	readonly states: Readonly<Record<string, TaskState>>;
 };
 
 /** PLAN.md's text for `project`, loaded through the project's methods when `enabled` (the page showing it needs it). */
@@ -95,11 +98,19 @@ export function usePlan(project: Project, methods: Methods, enabled = true): Pla
 /** What the Plan pages derive from `state`'s plan and the project's changes; nothing until the plan is ready. */
 export function usePlanFacts(project: Project, state: PlanState): PlanFacts | undefined {
 	const plan = state.kind === "ready" ? state.plan : undefined;
-	const { changes, archived } = project;
-	return useMemo(() => (plan === undefined ? undefined : factsOf(changes, archived, plan)), [plan, changes, archived]);
+	const { changes, archived, checkouts } = project;
+	return useMemo(
+		() => (plan === undefined ? undefined : factsOf(changes, archived, plan, checkouts)),
+		[plan, changes, archived, checkouts],
+	);
 }
 
-function factsOf(changes: readonly Change[], archived: readonly Archived[], plan: Plan): PlanFacts {
+function factsOf(
+	changes: readonly Change[],
+	archived: readonly Archived[],
+	plan: Plan,
+	checkouts: readonly Checkout[] | undefined,
+): PlanFacts {
 	const counts: Record<string, TaskCount> = {};
 	for (const change of changes) counts[change.name] = { done: change.done, total: change.total };
 	for (const change of archived) counts[change.id] = { done: change.done, total: change.total };
@@ -112,6 +123,10 @@ function factsOf(changes: readonly Change[], archived: readonly Archived[], plan
 	for (const milestone of plan.milestones) {
 		for (const task of milestone.tasks) tasks.set(task.id, { milestone, task });
 	}
+	const folders = [
+		...changes.map(({ name, done, total }) => ({ name, archived: false, done, total })),
+		...archived.map(({ id, done, total }) => ({ name: id, archived: true, done, total })),
+	];
 	return {
 		counts,
 		index,
@@ -120,6 +135,7 @@ function factsOf(changes: readonly Change[], archived: readonly Archived[], plan
 		edges: planEdges(plan),
 		badges: openWorkBadges(plan),
 		tasks,
+		states: planTaskStates(plan, folders, checkouts ?? []),
 	};
 }
 
@@ -440,6 +456,7 @@ export function PlanPage({
 				planPath={planPath}
 				progress={facts?.progress.milestones[milestone.id]}
 				state={state.plan.states[milestone.id] ?? ""}
+				states={facts?.states}
 				statusText={state.plan.statusText[milestone.id] ?? ""}
 			/>
 		);
@@ -464,6 +481,7 @@ function MilestonePage({
 	edges,
 	badges,
 	ownedByTask,
+	states,
 	planPath,
 	go,
 	backButton,
@@ -475,6 +493,7 @@ function MilestonePage({
 	readonly edges: Edges | undefined;
 	readonly badges: Readonly<Record<string, string>> | undefined;
 	readonly ownedByTask: Readonly<Record<string, ChangeMatch>> | undefined;
+	readonly states: Readonly<Record<string, TaskState>> | undefined;
 	readonly planPath: string;
 	readonly go: Navigate;
 	readonly backButton: ReactNode;
@@ -539,6 +558,7 @@ function MilestonePage({
 									edges={edges}
 									go={go}
 									key={task.id}
+									state={states?.[task.id]}
 									task={task}
 								/>
 							);
@@ -555,12 +575,14 @@ function TaskRow({
 	badge,
 	change,
 	edges,
+	state,
 	go,
 }: {
 	readonly task: PlanTask;
 	readonly badge: string | undefined;
 	readonly change: string | undefined;
 	readonly edges: Edges | undefined;
+	readonly state: TaskState | undefined;
 	readonly go: Navigate;
 }) {
 	const { t } = useMessages(messages);
@@ -592,6 +614,7 @@ function TaskRow({
 					<span className={styles.planRowWords}>{short === "" ? t("dash") : short}</span>
 					<WorkBadge change={change} />
 				</span>
+				<TaskStateTag state={state} />
 				{badge === undefined ? null : (
 					<span className={styles.planTag} data-kind="open-work">
 						{badge}
@@ -638,6 +661,7 @@ function TaskPage({
 			<header className={styles.planDetailHead}>
 				<div className={styles.planTitleRow}>
 					<h2 className={styles.title}>{task.id}</h2>
+					<TaskStateTag state={facts.states[task.id]} />
 					{badge === undefined ? null : (
 						<span className={styles.planTag} data-kind="open-work">
 							{badge}
@@ -913,6 +937,27 @@ function ChangeChip({
 			<span>{archiveBase(match.name)}</span>
 			{counted === "" ? null : <span className={styles.chipCount}>{counted}</span>}
 		</button>
+	);
+}
+
+/** A task's computed state: open, in development, done, archived with N boxes unticked, or no folder. */
+function TaskStateTag({ state }: { readonly state: TaskState | undefined }): ReactNode {
+	const { t } = useMessages(messages);
+	if (state === undefined) return null;
+	const label =
+		state.kind === "open"
+			? t("taskState_open")
+			: state.kind === "development"
+				? t("taskState_development")
+				: state.kind === "done"
+					? t("taskState_done")
+					: state.kind === "archived-unticked"
+						? t("taskState_archived", state.unticked)
+						: t("taskState_noFolder");
+	return (
+		<span className={styles.planTag} data-kind={state.kind} data-openspec-task-state={state.kind}>
+			{label}
+		</span>
 	);
 }
 

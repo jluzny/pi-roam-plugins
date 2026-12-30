@@ -101,6 +101,23 @@ prose, not an ID.
   same letters as the left side (`P1-A1..A3` gives `P1-A1`, `P1-A2`, `P1-A3`). A right side with digits only is part of
   a literal ID such as `P7-KX-1..5`.
 
+## Task state
+
+Each task gets a computed state, shown on its row and its page:
+
+- **open**: it has an active change folder and no worktree of its own, or it has no folder and an `## Open work` row
+  names it.
+- **in development**: a worktree is for its change folder, or is named for the task when it has no folder.
+- **done**: its change folder is archived and every box in it is ticked.
+- **archived, N boxes unticked**: its change folder is archived with boxes left unticked; it is not called done.
+- **no folder**: no change folder matches it, no Open work row names it and no worktree is for it. It is never shown as
+  open or as blocking by itself.
+
+The change folder is matched by the task ID (see **Names** below); the `Open-work folders` row adds only the folders
+named differently (for example `runtime-platform` for `P4-R5`). The hand-written `## Status` stays the milestone's own
+state and drives its bar; `## Open work` keeps its badges, and the waits the dependency phrases and `Depends on:` state
+stay as written. A task whose state is done or no folder does not become open because of its milestone's Status.
+
 ## Explicit dependencies
 
 Write `Depends on:` in the task line before its spec link, or on an indented continuation line:

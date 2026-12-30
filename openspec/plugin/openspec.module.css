@@ -1553,3 +1553,23 @@ span.chip {
 	font-variant-numeric: tabular-nums;
 	color: var(--semantic-color-text-primary);
 }
+
+.planTag[data-kind="open"] {
+	background: var(--semantic-color-background-fill-secondary-information);
+	color: var(--semantic-color-text-on-secondary-fill-information);
+}
+
+.planTag[data-kind="development"] {
+	background: var(--semantic-color-background-fill-secondary-information);
+	color: var(--semantic-color-text-primary);
+}
+
+.planTag[data-kind="done"] {
+	background: var(--semantic-color-background-fill-secondary-positive);
+	color: var(--semantic-color-text-primary);
+}
+
+.planTag[data-kind="archived-unticked"] {
+	background: var(--semantic-color-background-fill-secondary-warning);
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+}

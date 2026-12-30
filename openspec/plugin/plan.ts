@@ -1112,6 +1112,125 @@ export function matchChangeIn(
 	return find(index?.active ?? [], false) ?? find(index?.archived ?? [], true);
 }
 
+/**
+ * A task's computed state: open (an active change folder or an Open work row), in development (a worktree is for it),
+ * done (an archived folder with every box ticked), archived with N boxes unticked, or no folder (never shown as open
+ * or blocking by itself). The hand-written Status stays the milestone's state, and Open work keeps its badges.
+ */
+export type TaskState =
+	| { readonly kind: "no-folder" }
+	| { readonly kind: "open"; readonly folder: string | null }
+	| { readonly kind: "development"; readonly folder: string | null }
+	| { readonly kind: "done"; readonly folder: string }
+	| { readonly kind: "archived-unticked"; readonly folder: string; readonly unticked: number };
+
+/** One change folder `planTaskStates` looks at: its name, whether archived, and its checkbox counts. */
+export type FolderState = {
+	readonly name: string;
+	readonly archived: boolean;
+	readonly done: number;
+	readonly total: number;
+};
+
+/** One worktree as the project lists it: its folder and branch names and the open changes it is for. */
+export type WorktreeState = {
+	readonly worktree?: string | undefined;
+	readonly branch?: string | undefined;
+	readonly changes?: readonly string[] | undefined;
+};
+
+/** Lower case, every run of other characters one `-`, none at the ends. */
+function foldedId(text: string): string {
+	return text
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-+|-+$/g, "");
+}
+
+/** Whether a worktree is named for one of `names` (its folder, branch or the changes it is for). */
+function worktreeNames(worktree: WorktreeState, names: readonly string[]): boolean {
+	const wanted = names.map(foldedId).filter((name) => name !== "");
+	if (wanted.length === 0) return false;
+	const folder = String(worktree.worktree ?? "");
+	if (folder === "") return false;
+	if ((worktree.changes ?? []).some((name) => wanted.includes(foldedId(name)))) return true;
+	const places = [
+		folder,
+		String(worktree.branch ?? "")
+			.split("/")
+			.at(-1) ?? "",
+	].map(foldedId);
+	return places.some(
+		(place) =>
+			place !== "" &&
+			wanted.some(
+				(id) => place === id || place.startsWith(`${id}-`) || place.endsWith(`-${id}`) || place.includes(`-${id}-`),
+			),
+	);
+}
+
+/**
+ * Each task's computed state from the project's change folders and worktrees. Folders match by task ID
+ * (`matchChangeIn`: exact, slice prefix, archived base); the `Open-work folders` row adds only the folders named
+ * differently. An archived folder with every box ticked is done; boxes left unticked are counted, not called done. An
+ * active folder is in development when a worktree is for it, else open. A task with no folder is still open when an
+ * Open work row names it (or a worktree is named for it), and never open or blocking otherwise.
+ */
+export function planTaskStates(
+	plan: Plan | null | undefined,
+	folders: readonly FolderState[],
+	worktrees: readonly WorktreeState[] = [],
+): Record<string, TaskState> {
+	const index = changeIndex(
+		folders.filter((folder) => !folder.archived).map(({ name }) => name),
+		folders.filter((folder) => folder.archived).map(({ name }) => name),
+	);
+	const byName = new Map(folders.map((folder) => [folder.name, folder]));
+	const exceptions = new Map<string, string>();
+	const openListed = new Set<string>();
+	for (const row of plan?.openWork ?? []) {
+		for (const id of row.ids ?? []) openListed.add(id);
+		if (!/^open-work folders$/i.test(String(row.who ?? "").trim())) continue;
+		for (const item of row.folders ?? []) {
+			for (const id of item.ids ?? []) {
+				if (!exceptions.has(id) && byName.has(item.name)) exceptions.set(id, item.name);
+			}
+		}
+	}
+	const states: Record<string, TaskState> = {};
+	for (const milestone of plan?.milestones ?? []) {
+		for (const task of milestone.tasks ?? []) {
+			const id = task.id;
+			const match = matchChangeIn(id, index);
+			const folder = match !== null ? byName.get(match.name) : undefined;
+			const exception = folder === undefined ? exceptions.get(id) : undefined;
+			const resolved = folder ?? (exception === undefined ? undefined : byName.get(exception));
+			const folderName = resolved?.name ?? null;
+			const working = worktrees.some((worktree) => worktreeNames(worktree, [id, folderName ?? ""]));
+			if (resolved !== undefined) {
+				if (resolved.archived) {
+					const unticked = Math.max(0, resolved.total - resolved.done);
+					states[id] =
+						unticked > 0
+							? { kind: "archived-unticked", folder: resolved.name, unticked }
+							: { kind: "done", folder: resolved.name };
+				} else {
+					states[id] = working
+						? { kind: "development", folder: resolved.name }
+						: { kind: "open", folder: resolved.name };
+				}
+			} else if (working) {
+				states[id] = { kind: "development", folder: null };
+			} else if (openListed.has(id)) {
+				states[id] = { kind: "open", folder: null };
+			} else {
+				states[id] = { kind: "no-folder" };
+			}
+		}
+	}
+	return states;
+}
+
 /** One requirement a main spec states. */
 export type SpecRequirement = { title: string; body: string };
 

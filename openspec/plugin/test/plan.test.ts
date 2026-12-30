@@ -19,6 +19,7 @@ import {
 	planCitations,
 	planEdges,
 	planProgress,
+	planTaskStates,
 	resolveLinkPath,
 } from "../plan.ts";
 
@@ -973,6 +974,97 @@ describe("planProgress", () => {
 				milestones: { P9: { done: 0, total: 0, pct: null, changes: [], mode: "all", state: null } },
 			},
 		);
+	});
+});
+
+describe("planTaskStates", () => {
+	const text = `## Milestones
+- **P1 — One.**
+- **P2 — Two.**
+
+**P1 tasks**
+- **P1-A1** Active folder.
+- **P1-A2** In development.
+- **P1-A3** Archived with every box ticked.
+- **P1-A4** Archived with boxes unticked.
+- **P1-A5** Open work with no folder.
+- **P1-A6** No folder.
+- **P1-R5** Exception folder.
+- **P1-R6** Exception folder archived.
+- **P1-W1** Worktree with no folder.
+- **P1-M1** Own folder named by id, though the row names another.
+
+**P2 tasks**
+- **P2-A1** In a Done milestone but still open.
+
+## Status
+
+| Milestone | State |
+|---|---|
+| P1 | Open. |
+| P2 | Done. |
+
+## Open work
+
+| Next step by | Items |
+|---|---|
+| Ada | P1-A5 work |
+| Open-work folders | P1-R5 [runtime-platform](openspec/changes/runtime-platform/); P1-R6 [shared-old](openspec/changes/archive/2026-01-01-shared-old/); P1-M1 [other-folder](openspec/changes/other-folder/) |
+`;
+	const folders = [
+		{ name: "p1-a1", archived: false, done: 0, total: 2 },
+		{ name: "p1-a2-build", archived: false, done: 1, total: 3 },
+		{ name: "runtime-platform", archived: false, done: 2, total: 5 },
+		{ name: "p1-m1", archived: false, done: 0, total: 1 },
+		{ name: "other-folder", archived: false, done: 0, total: 1 },
+		{ name: "p2-a1", archived: false, done: 0, total: 1 },
+		{ name: "2026-01-01-p1-a3", archived: true, done: 2, total: 2 },
+		{ name: "2026-01-02-p1-a4", archived: true, done: 1, total: 4 },
+		{ name: "2026-01-01-shared-old", archived: true, done: 0, total: 2 },
+	];
+	const worktrees = [
+		{ worktree: "repo-p1-a2-build", branch: "p1-a2-build", changes: ["p1-a2-build"] },
+		{ worktree: "repo-p1-w1", branch: "p1-w1", changes: [] },
+	];
+	const states = planTaskStates(parsePlan(text), folders, worktrees);
+
+	it("computes open, development, done, archived unticked and no folder", () => {
+		assert.deepEqual(states, {
+			"P1-A1": { kind: "open", folder: "p1-a1" },
+			"P1-A2": { kind: "development", folder: "p1-a2-build" },
+			"P1-A3": { kind: "done", folder: "2026-01-01-p1-a3" },
+			"P1-A4": { kind: "archived-unticked", folder: "2026-01-02-p1-a4", unticked: 3 },
+			"P1-A5": { kind: "open", folder: null },
+			"P1-A6": { kind: "no-folder" },
+			"P1-R5": { kind: "open", folder: "runtime-platform" },
+			"P1-R6": { kind: "archived-unticked", folder: "2026-01-01-shared-old", unticked: 2 },
+			"P1-W1": { kind: "development", folder: null },
+			"P1-M1": { kind: "open", folder: "p1-m1" },
+			"P2-A1": { kind: "open", folder: "p2-a1" },
+		});
+	});
+
+	it("keeps the hand-written Status out of a task state and matches folders by id first", () => {
+		// P2 is Done in Status but its task has an active folder, so the task is open.
+		assert.equal(states["P2-A1"]?.kind, "open");
+		// P1-M1's id names p1-m1; the Open-work folders row names other-folder, which does not override it.
+		assert.deepEqual(states["P1-M1"], { kind: "open", folder: "p1-m1" });
+		// Without worktrees the development task is open.
+		const noWorktrees = planTaskStates(parsePlan(text), folders, []);
+		assert.deepEqual(noWorktrees["P1-A2"], { kind: "open", folder: "p1-a2-build" });
+		assert.deepEqual(noWorktrees["P1-W1"], { kind: "no-folder" });
+	});
+
+	it("treats an archived folder with no boxes at all as done", () => {
+		const plan = parsePlan(`## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** Task.
+`);
+		assert.deepEqual(planTaskStates(plan, [{ name: "2026-01-01-p1-a1", archived: true, done: 0, total: 0 }]), {
+			"P1-A1": { kind: "done", folder: "2026-01-01-p1-a1" },
+		});
 	});
 });
 
