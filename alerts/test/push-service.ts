@@ -10,13 +10,18 @@ export type Got = { readonly path: string; readonly headers: IncomingHttpHeaders
 export async function pushService() {
 	const got: Got[] = [];
 	const statuses = new Map<string, number>();
+	let delayMs = 0;
 	const server = createServer((request, response) => {
 		const chunks: Buffer[] = [];
 		request.on("data", (chunk: Buffer) => chunks.push(chunk));
 		request.on("end", () => {
 			const path = request.url ?? "";
-			got.push({ path, headers: request.headers, body: Buffer.concat(chunks) });
-			response.writeHead(statuses.get(path) ?? 201).end();
+			const finish = () => {
+				got.push({ path, headers: request.headers, body: Buffer.concat(chunks) });
+				response.writeHead(statuses.get(path) ?? 201).end();
+			};
+			if (delayMs > 0) setTimeout(finish, delayMs);
+			else finish();
 		});
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -26,6 +31,9 @@ export async function pushService() {
 		origin,
 		got,
 		answer: (path: string, status: number) => void statuses.set(path, status),
+		delay: (ms: number) => {
+			delayMs = ms;
+		},
 		close: () => new Promise((resolve) => server.close(resolve)),
 	};
 }

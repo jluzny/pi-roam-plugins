@@ -2,8 +2,8 @@
 // and a resume places one note and one continue run, refusing when the failure moved on.
 
 import assert from "node:assert/strict";
+import { rm } from "node:fs/promises";
 import { afterEach, beforeEach, it } from "node:test";
-import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context, until, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { type ConversationKey, inputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import {
@@ -27,8 +27,9 @@ import {
 import { SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import { stopConversation } from "@earendil-works/pi-roam/v1/worker/sessions";
 import { Pause, type PausedRow, Resume, ResumeNote, type ResumeOutcome } from "../plugin/contract.ts";
+import { quietRepeat } from "../plugin/worker.ts";
+import { makePluginRepo } from "./fixture.ts";
 
-const ROOT = fileURLToPath(new URL("../plugin/", import.meta.url));
 const SPAWN = "pi__subagents__tools__spawn";
 const GO_LIMIT =
 	"429 GoUsageLimitError: You have reached your monthly usage limit. Limit: monthly, resets in 18d 12h. Use balance to continue.";
@@ -37,6 +38,7 @@ const DAY = 24 * 60 * 60 * 1000;
 
 let t: TestServer;
 let h: TestHarness;
+let repo: string;
 const saved = new Map<string, string | undefined>();
 
 function setEnv(key: string, value: string): void {
@@ -55,9 +57,10 @@ function restoreEnv(): void {
 beforeEach(async () => {
 	setEnv("PI_AUTO_RESUME_MINUTE_MS", "60000");
 	setEnv("PI_AUTO_RESUME_SECOND_MS", "1000");
-	t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER] }, context);
+	repo = await makePluginRepo(["auto-resume"]);
+	t = await testServer({ plugins: [repo, TEST_MODEL_PROVIDER] }, context);
 	await machineOwner(t, context);
-	h = await testHarness(t, { plugins: [ROOT], settings: "agent thing" }, context);
+	h = await testHarness(t, { plugins: [repo], settings: "agent thing" }, context);
 });
 
 afterEach(async () => {
@@ -67,6 +70,7 @@ afterEach(async () => {
 		try {
 			await t?.close(context);
 		} finally {
+			if (repo !== undefined) await rm(repo, { recursive: true, force: true });
 			restoreEnv();
 		}
 	}
@@ -389,4 +393,89 @@ it("go refuses after a person's message, a Stop or a model change", async () => 
 	assert.equal(agent?.model?.modelId, "faux-thinking", "the conversation's model changed");
 	assert.equal(await go(third), "model");
 	assert.equal((await entries()).filter((entry) => entry.kind === ResumeNote.kind).length, 0);
+});
+
+it("treats a history read that fails as no quiet repeat, so the failure still pauses", async () => {
+	const api = {
+		entries: async () => {
+			throw new Error("history unreadable");
+		},
+	} as never;
+	const end = { kind: "unanswered", taskId: 1, last: 1 } as never;
+	assert.equal(await quietRepeat(end, api, "limit", "", context), false);
+});
+
+it("Resume now places its own note even when an automatic note was left", async () => {
+	h.respond([failure(GO_LIMIT)]);
+	await h.ask("Go limit.", context);
+	const row = await waitRow();
+	const open = await h.harness(context);
+	const conversation = await open.durable.conversation(1 as ConversationId, context);
+	assert.ok(conversation !== undefined);
+	await conversation.commit(async (tx) => {
+		await conversation.admit(tx, {
+			type: "write",
+			// The key automatic notes used before this fix: an older automatic note left behind.
+			requestId: `${ResumeNote.kind}:${row.task}`,
+			entry: {
+				kind: ResumeNote.kind,
+				data: { from: row.failedAt, now: row.failedAt, automatic: true },
+				model: [
+					{
+						role: "user",
+						content: [{ type: "text", text: "Automatic note left behind." }],
+						timestamp: row.failedAt,
+					},
+				],
+			},
+		});
+	}, context);
+	h.respond([say("Continuing.")]);
+	assert.equal(await go(row), "sent");
+	const deadline = Date.now() + 3_000;
+	let list = await entries();
+	while (
+		!list.some(
+			(entry) =>
+				entry.kind === ResumeNote.kind &&
+				(entry.data as { readonly automatic?: unknown } | undefined)?.automatic !== true,
+		) &&
+		Date.now() < deadline
+	) {
+		await sleep(50);
+		list = await entries();
+	}
+	assert.ok(
+		list.some(
+			(entry) =>
+				entry.kind === ResumeNote.kind &&
+				(entry.data as { readonly automatic?: unknown } | undefined)?.automatic !== true,
+		),
+		"Resume now wrote its own, non-automatic note",
+	);
+});
+
+it("classifies the previous failure at its own time when the reset has passed", async () => {
+	const failedAt = Date.now() - 120_000;
+	const reset = new Date(failedAt + 60_000).toISOString();
+	const text = `402 {"error":{"code":"insufficient_credits_for_paid_model","message":"Your balance is too low."}} resets at ${reset}`;
+	const prior = {
+		id: 10,
+		model: [
+			{
+				role: "assistant",
+				stopReason: "error",
+				errorMessage: text,
+				timestamp: failedAt,
+			},
+		],
+	};
+	const note = { id: 20, kind: ResumeNote.kind, data: { from: failedAt, now: failedAt, automatic: true } };
+	const api = {
+		entries: async (query: { readonly maxEntryId?: number }) => ({
+			items: query.maxEntryId === 19 ? [prior] : [note],
+		}),
+	} as never;
+	const end = { kind: "unanswered", taskId: 1, first: 10, last: 30 } as never;
+	assert.equal(await quietRepeat(end, api, "limit", "radius", context), true);
 });

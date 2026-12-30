@@ -1,6 +1,7 @@
 // Alerts in a real page and a real session's own worker: turned on by a press, tested, sent when an agent asks, not
 // sent while the session is on screen. Only the browser's push service is a stand-in: `subscribe` answers a
 // subscription whose keys the test has, as headless Chromium has no service to sign up with.
+// roam-test: service worker (alerts registers its own push worker)
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

@@ -14,6 +14,8 @@ import {
 	eq,
 	type FacetHost,
 	int,
+	isChordError,
+	type KindName,
 	method,
 	obj,
 	PI_WORKSPACE,
@@ -24,15 +26,27 @@ import {
 	SessionId,
 	str,
 	type ThingId,
+	ThingsList,
 	type Tx,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { type ModelId, ModelProvider, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
+import { builtInKindOf, type ModelId, ModelProvider, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { ServerRuntime, Things, thingAs } from "@earendil-works/pi-roam/v1/server";
 import { CheckSchedule } from "@earendil-works/pi-roam/v1/server/providers";
+// Imported by relative path as a bundled copy; contracts still bind by name and version.
+import { ALERTS_PLUGIN_NAME, Notice } from "../../alerts/plugin/contract.server.ts";
+import { parseTimeValue } from "./classify.ts";
 import { UsageSources } from "./contract.server.ts";
-import { FailureReport, PausedRow, type PausedState, Resume, type ResumeOutcome } from "./contract.ts";
+import {
+	FailureReport,
+	PausedRow,
+	type PausedState,
+	Resume,
+	type ResumeOutcome,
+	UsageReport,
+	type UsageWindowView,
+} from "./contract.ts";
 import { autoResumePlugin } from "./plugin.ts";
 import {
 	GO_TIMEOUT_MS,
@@ -49,13 +63,21 @@ import {
 	READ_TIMEOUT_MS,
 	type Reading,
 	retriedRow,
+	retryMs,
 	sameLane,
 	timeoutFromEnv,
 	timerCapMs,
 	timingFromEnv,
 	usageMs,
 } from "./rules.ts";
-import { evaluateUsage, type LiveProviderRef, type ProviderUsage, readProviderUsage } from "./usage.ts";
+import {
+	evaluateUsage,
+	isTimeoutError,
+	type LiveProviderRef,
+	type ProviderUsage,
+	readProviderUsageReport,
+	type UsageRead,
+} from "./usage.ts";
 
 /** The server's internal store: the switch, the rows, and what the remotes call. Trusted code only. */
 export const AutoResumeStore = autoResumePlugin.local("store", {
@@ -74,6 +96,8 @@ export const AutoResumeStore = autoResumePlugin.local("store", {
 		set: method(obj({ on: bool() })),
 		/** Drops every row of a removed session. */
 		forgetSession: method(obj({ session: SessionId })),
+		/** What each connected provider answered, through the same reader and cache a resume uses. */
+		usage: method(obj({}), UsageReport),
 	},
 });
 
@@ -109,6 +133,13 @@ const Paused = autoResumePlugin.table("paused", {
 	indexes: { by_state: ["state", "session", "conversation"] },
 });
 
+/** A stopped alert saved with its blocked row: still owed when the server stops before sending it. */
+const OwedStops = autoResumePlugin.table("owed-stops", {
+	version: 1,
+	columns: { session: SessionId, conversation: str<ConversationKey>(), task: int() },
+	key: ["session", "conversation"],
+});
+
 const keyOf = (row: { readonly session: SessionId; readonly conversation: ConversationKey }) => ({
 	session: row.session,
 	conversation: row.conversation,
@@ -119,16 +150,220 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(AutoResumeStore, (_params, self) => {
 		const kept = self.document(Setting);
 		const table = self.table(Paused);
+		const owed = self.table(OwedStops);
 		const things = self.get(Things, {});
 		const runtime = self.registry(ServerRuntime);
 		const asProvider = thingAs(self, ModelProvider);
 		const override = self.registry(UsageSources);
 		const schedule = new CheckSchedule();
-		const usageCache = new Map<string, { at: EpochMs; usage: ProviderUsage }>();
+		const usageCache = new Map<string, { at: EpochMs; read: UsageRead }>();
 		const laneAt = new Map<string, EpochMs>();
 		const inFlight = new Map<string, { readonly session: SessionId; readonly controller: AbortController }>();
 		const lastTasks = new Map<string, number>();
 		let wakeRequested = false;
+		const ALERT_CALL_MS = 30_000;
+		const ALERT_READY_MS = 1_000;
+
+		/** Whether alerts is installed and switched on here; checked at each notice, never kept. */
+		const alertsHere = (): boolean => {
+			const view = runtime.value;
+			const found = view.plugins
+				.rows()
+				.all.some((row) => row.manifest?.name === ALERTS_PLUGIN_NAME && row.verdict.kind === "chosen");
+			if (!found) return false;
+			return !view.excluded().some((name) => (name as string) === ALERTS_PLUGIN_NAME);
+		};
+
+		type AlertEvent = {
+			readonly kind: "failed";
+			readonly event: string;
+			readonly at: EpochMs;
+			readonly reason: string;
+			readonly pausedUntil?: EpochMs;
+		};
+
+		/** Sends one event through alerts; true when alerts took the call (any failure here is reported, never thrown on). */
+		const sendAlert = async (
+			session: SessionId,
+			event: AlertEvent,
+			ctx: Ctx<PiRoamPrincipal>,
+			also?: string,
+		): Promise<boolean> => {
+			if (!alertsHere()) return false;
+			const timed = withAbortSignal(AbortSignal.timeout(ALERT_CALL_MS), ctx) as typeof ctx;
+			try {
+				const notice = await ctx.get(Notice, {}, { readyTimeout: ALERT_READY_MS });
+				await awaitWithContext(
+					notice.send({ session, event, ...(also === undefined ? {} : { also }) }, timed),
+					timed,
+				);
+				return true;
+			} catch (error) {
+				if (ctx.abortSignal?.aborted === true) throw error;
+				reportError("auto-resume: could not tell alerts", error, ctx);
+				return false;
+			}
+		};
+
+		/** Keeps one event key from alerting later, when a retry fails at the limit again. */
+		const silenceAlert = async (session: SessionId, event: string, ctx: Ctx<PiRoamPrincipal>): Promise<boolean> => {
+			if (!alertsHere()) return false;
+			const timed = withAbortSignal(AbortSignal.timeout(ALERT_CALL_MS), ctx) as typeof ctx;
+			try {
+				const notice = await ctx.get(Notice, {}, { readyTimeout: ALERT_READY_MS });
+				await awaitWithContext(notice.silence({ session, event }, timed), timed);
+				return true;
+			} catch (error) {
+				if (ctx.abortSignal?.aborted === true) throw error;
+				reportError("auto-resume: could not tell alerts", error, ctx);
+				return false;
+			}
+		};
+
+		type OwedStop = { readonly session: SessionId; readonly conversation: ConversationKey; readonly task: number };
+
+		const owedKeyOf = (row: { readonly session: SessionId; readonly conversation: ConversationKey }) => ({
+			session: row.session,
+			conversation: row.conversation,
+		});
+
+		/** Saves a stop alert owed with a blocked row, in the same transaction that saves the row. */
+		const oweStop = (tx: Tx, row: PausedRow): void => {
+			tx.put(owed, { ...owedKeyOf(row), task: row.task });
+		};
+
+		const allOwed = async (tx: Tx): Promise<OwedStop[]> => {
+			const rows: OwedStop[] = [];
+			for await (const row of tx.rows(owed, query(OwedStops))) rows.push(row);
+			return rows;
+		};
+
+		const clearOwedOne = (stop: OwedStop, ctx: Ctx<PiRoamPrincipal>) =>
+			self.tx(async (tx) => {
+				const current = await tx.get(owed, owedKeyOf(stop));
+				if (current?.task === stop.task) tx.delete(owed, owedKeyOf(stop));
+				return null;
+			}, ctx);
+
+		/** Sends stop with the run key recorded with it before pushing, and clears the debt once alerts accepted it. */
+		const deliverStop = async (stop: OwedStop, ctx: Ctx<PiRoamPrincipal>): Promise<boolean> => {
+			const sent = await sendAlert(
+				stop.session,
+				{ kind: "failed", event: `stop:${stop.task}`, at: epochNow(), reason: "resume_stopped" },
+				ctx,
+				`run:${stop.task}`,
+			);
+			if (!sent) return false;
+			await clearOwedOne(stop, ctx);
+			return true;
+		};
+
+		let sendingStops = false;
+		let stopsAgain = false;
+		let stopsTimer: ReturnType<typeof setTimeout> | undefined;
+		let closed = false;
+		let armStopRetry: () => void = () => {};
+		/** Sends owed stops in the background: never awaited by the timer or a resume, and retried while still owed. */
+		const dispatchStops = (): void => {
+			if (closed) return;
+			if (sendingStops) {
+				stopsAgain = true;
+				return;
+			}
+			if (stopsTimer !== undefined) {
+				clearTimeout(stopsTimer);
+				stopsTimer = undefined;
+			}
+			sendingStops = true;
+			void asServer(async (root) => {
+				try {
+					for (;;) {
+						const rows = await self.tx((tx) => allOwed(tx), root);
+						if (rows.length === 0) return;
+						let moved = false;
+						let retry = false;
+						for (const stop of rows) {
+							if (!alertsHere()) {
+								await clearOwedOne(stop, root);
+								moved = true;
+								continue;
+							}
+							if (await deliverStop(stop, root)) moved = true;
+							else retry = true;
+						}
+						if (retry) {
+							if (!closed) armStopRetry();
+							return;
+						}
+						if (!moved) return;
+					}
+				} finally {
+					sendingStops = false;
+					if (stopsAgain && !closed) {
+						stopsAgain = false;
+						dispatchStops();
+					}
+				}
+			}, background).catch((error: unknown) => {
+				if (background.abortSignal?.aborted !== true && !isChordError(error, "released"))
+					reportError("auto-resume: sending a stopped alert", error, background);
+			});
+		};
+		armStopRetry = () => {
+			if (closed || stopsTimer !== undefined) return;
+			stopsTimer = setTimeout(() => {
+				stopsTimer = undefined;
+				if (!closed) dispatchStops();
+			}, retryMs(timings()));
+			stopsTimer.unref?.();
+		};
+
+		/**
+		 * What alerts should hear about one failure report: a first limit, a silent retry, or giving up. A blocked row
+		 * always gets its stopped alert (owed in the report's transaction); an overload non-blocked lets alerts' own
+		 * report speak.
+		 */
+		const notifyFailure = async (
+			row: PausedRow,
+			prev: PausedRow | undefined,
+			session: SessionId,
+			report: FailureReport,
+			ctx: Ctx<PiRoamPrincipal>,
+		): Promise<void> => {
+			if (row.state === "blocked") {
+				dispatchStops();
+				return;
+			}
+			const verdict = report.verdict ?? "limit";
+			// A non-person run hitting the same limit of the same model while this row waits is the same pause.
+			const sameLimitWaiting =
+				prev?.state === "waiting" &&
+				!report.byPerson &&
+				verdict === "limit" &&
+				prev.resetAt !== 0 &&
+				prev.resetAt === row.resetAt &&
+				prev.provider === row.provider &&
+				prev.model === row.model;
+			const farReset = prev !== undefined && prev.resetAt !== 0 && row.resetAt > prev.resetAt + 60 * 60 * 1000;
+			if ((report.silent === true && prev !== undefined && !farReset) || sameLimitWaiting) {
+				await silenceAlert(session, `run:${row.task}`, ctx);
+				return;
+			}
+			if (verdict === "limit") {
+				await sendAlert(
+					session,
+					{
+						kind: "failed",
+						event: `limit:${row.task}`,
+						at: row.failedAt,
+						reason: "model_error",
+						...(row.resetAt === 0 ? {} : { pausedUntil: row.resetAt }),
+					},
+					ctx,
+					`run:${row.task}`,
+				);
+			}
+		};
 
 		const flightKey = (session: SessionId, conversation: ConversationKey) => `${session}\u0000${conversation}`;
 		const abortFlight = (session: SessionId, conversation: ConversationKey) => {
@@ -177,6 +412,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			self.tx(async (tx) => {
 				const rows = await allRows(tx);
 				for (const row of rows) tx.delete(table, keyOf(row));
+				for (const stop of await allOwed(tx)) tx.delete(owed, owedKeyOf(stop));
 				return null;
 			}, ctx);
 		/** Replaces a waiting row, unless it was cancelled, sent or changed concurrently meanwhile. */
@@ -196,25 +432,35 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					current.model !== row.model
 				)
 					return false;
-				if (next === null) tx.delete(table, keyOf(row));
-				else tx.put(table, next);
+				if (next === null) {
+					tx.delete(table, keyOf(row));
+					tx.delete(owed, keyOf(row));
+				} else {
+					tx.put(table, next);
+					if (next.state === "blocked") oweStop(tx, next);
+					else tx.delete(owed, keyOf(row));
+				}
 				return true;
 			}, ctx);
 		/** Deletes a row unchanged since `row` was read. */
 		const dropRow = (row: PausedRow, ctx: Context) =>
 			self.tx(async (tx) => {
 				const current = await tx.get(table, keyOf(row));
-				if (current !== undefined && current.task === row.task) tx.delete(table, keyOf(row));
+				if (current !== undefined && current.task === row.task) {
+					tx.delete(table, keyOf(row));
+					tx.delete(owed, keyOf(row));
+				}
 				return null;
 			}, ctx);
 
 		type Claimed = { readonly row: PausedRow; readonly previous: PausedRow };
+		type Claim = (Claimed & { readonly kind: "claimed" }) | { readonly kind: "blocked"; readonly row: PausedRow };
 
 		/**
 		 * Claims `expected` in one transaction just before a call to the worker: the switch is on, the row exists, has the
 		 * same task and may be claimed. An automatic claim counts its attempt here; Resuming now never counts one.
 		 */
-		const claimRow = (expected: PausedRow, manual: boolean, ctx: Ctx<PiRoamPrincipal>): Promise<Claimed | null> =>
+		const claimRow = (expected: PausedRow, manual: boolean, ctx: Ctx<PiRoamPrincipal>): Promise<Claim | null> =>
 			self.tx(async (tx) => {
 				const setting = await tx.draft(kept);
 				if (!setting.on) return null;
@@ -225,8 +471,10 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				} else {
 					if (current.state !== "waiting") return null;
 					if (current.attempts >= MAX_ATTEMPTS) {
-						tx.put(table, { ...current, state: "blocked", nextAt: epochOf(0) });
-						return null;
+						const blocked: PausedRow = { ...current, state: "blocked", nextAt: epochOf(0) };
+						tx.put(table, blocked);
+						oweStop(tx, blocked);
+						return { kind: "blocked", row: blocked };
 					}
 				}
 				const claimed: PausedRow = {
@@ -236,17 +484,23 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					nextAt: epochPlus(epochNow(), keepMs(timings())),
 				};
 				tx.put(table, claimed);
-				return { row: claimed, previous: current };
+				tx.delete(owed, keyOf(expected));
+				return { kind: "claimed", row: claimed, previous: current };
 			}, ctx);
 
 		/** Puts `next` back if the row is still this claim (same task, marked sending). */
-		const replaceClaim = (claimed: Claimed, next: PausedRow, ctx: Ctx<PiRoamPrincipal>) =>
-			self.tx(async (tx) => {
+		const replaceClaim = async (claimed: Claimed, next: PausedRow, ctx: Ctx<PiRoamPrincipal>) => {
+			const changed = await self.tx(async (tx) => {
 				const current = await tx.get(table, keyOf(claimed.row));
 				if (current === undefined || current.task !== claimed.row.task || current.state !== "sending") return false;
 				tx.put(table, next);
+				if (next.state === "blocked") oweStop(tx, next);
+				else tx.delete(owed, keyOf(claimed.row));
 				return true;
 			}, ctx);
+			if (changed && next.state === "blocked") dispatchStops();
+			return changed;
+		};
 
 		/** The worker was never reached: no resume could have been sent, so give an automatic attempt back. */
 		const restoreUnreached = (claimed: Claimed, counted: boolean, ctx: Ctx<PiRoamPrincipal>) => {
@@ -281,6 +535,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		/** Holds the session's worker, then asks it to resume `row`; tells a hold that failed from a lost answer. */
 		const attemptGo = async (
 			row: PausedRow,
+			automatic: boolean,
 			controller: AbortController,
 			ctx: Ctx<PiRoamPrincipal>,
 		): Promise<Attempt> => {
@@ -322,6 +577,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							provider: row.provider,
 							model: row.model,
 							from: row.failedAt,
+							automatic,
 						},
 						calling,
 					);
@@ -348,14 +604,17 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			provider: ProviderId,
 			now: EpochMs,
 			ctx: Ctx<PiRoamPrincipal>,
-		): Promise<ProviderUsage> => {
+		): Promise<UsageRead> => {
 			const timeout = AbortSignal.timeout(timeoutFromEnv("PI_AUTO_RESUME_READ_MS", READ_TIMEOUT_MS));
 			const signal = ctx.abortSignal === undefined ? timeout : AbortSignal.any([ctx.abortSignal, timeout]);
 			const calling = withAbortSignal(signal, ctx) as typeof ctx;
 			const source = override.value;
-			if (source !== undefined) return awaitWithContext(source(provider, now, ctx), withAbortSignal(signal, ctx));
+			if (source !== undefined) {
+				const answer = await awaitWithContext(source(provider, now, ctx), withAbortSignal(signal, ctx));
+				return isRead(answer) ? answer : { usage: answer };
+			}
 			return awaitWithContext(
-				readProviderUsage({
+				readProviderUsageReport({
 					provider,
 					now,
 					fetch: (url, init) => globalThis.fetch(url, init),
@@ -378,22 +637,25 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			const t = timings();
 			const cached = usageCache.get(row.provider);
 			if (cached !== undefined && now - cached.at < usageMs(t)) {
-				if (cached.usage.kind === "none" || row.failedAt < cached.at) {
-					return { kind: "read", reading: evaluateUsage(cached.usage, row.model, now) };
+				if (cached.read.usage.kind === "none" || row.failedAt < cached.at) {
+					return { kind: "read", reading: evaluateUsage(cached.read.usage, row.model, now) };
 				}
 				return { kind: "wait", at: epochOf(cached.at + usageMs(t)) };
 			}
-			let usage: ProviderUsage;
+			let read: UsageRead;
 			try {
-				usage = await readUsageLive(row.provider, now, ctx);
+				read = await readUsageLive(row.provider, now, ctx);
 			} catch (error) {
 				if (ctx.abortSignal?.aborted === true) throw error;
-				usage = { kind: "unknown" };
+				read = {
+					usage: { kind: "unknown" },
+					problem: isTimeoutError(error) ? { kind: "timedOut" } : { kind: "unexpected" },
+				};
 			}
 			const at = epochNow();
-			usageCache.set(row.provider, { at, usage });
-			if (usage.kind === "none" || row.failedAt < at) {
-				return { kind: "read", reading: evaluateUsage(usage, row.model, now) };
+			usageCache.set(row.provider, { at, read });
+			if (read.usage.kind === "none" || row.failedAt < at) {
+				return { kind: "read", reading: evaluateUsage(read.usage, row.model, now) };
 			}
 			return { kind: "wait", at: epochOf(at + usageMs(t)) };
 		};
@@ -459,7 +721,8 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				}
 				const answer = onReading(first, found.reading, now, t);
 				if (!answer.send) {
-					await replaceRow(first, answer.row, ctx);
+					const changed = await replaceRow(first, answer.row, ctx);
+					if (changed && answer.row.state === "blocked") dispatchStops();
 					continue;
 				}
 				// Archive may have landed while the look was waiting: do not claim a row of an archived session.
@@ -473,6 +736,10 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				try {
 					const claimed = await claimRow(first, false, ctx);
 					if (claimed === null) continue;
+					if (claimed.kind === "blocked") {
+						dispatchStops();
+						continue;
+					}
 					const attempted = epochNow();
 					laneAt.set(laneKey, attempted);
 					const laneUntil = epochOf(attempted + interval);
@@ -480,7 +747,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						if (other.nextAt <= attempted) await replaceRow(other, { ...other, nextAt: laneUntil }, ctx);
 					}
 					if (flight.controller.signal.aborted) continue;
-					const result = await attemptGo(claimed.row, flight.controller, ctx);
+					const result = await attemptGo(claimed.row, true, flight.controller, ctx);
 					if (result.kind === "aborted") {
 						await asServer((root) => restoreLost(claimed, true, root), background);
 						throw result.error;
@@ -498,6 +765,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					flight.endFlight();
 				}
 			}
+			dispatchStops();
 			const latest = await self.tx((tx) => allRows(tx), ctx);
 			const now1 = epochNow();
 			if (wakeRequested) schedule.dueAt(now1);
@@ -517,6 +785,19 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			}, ctx);
 
 		self.onLive(async (context) => {
+			closed = false;
+			context.abortSignal?.addEventListener(
+				"abort",
+				() => {
+					closed = true;
+					stopsAgain = false;
+					if (stopsTimer !== undefined) {
+						clearTimeout(stopsTimer);
+						stopsTimer = undefined;
+					}
+				},
+				{ once: true },
+			);
 			try {
 				await asServer((root) => recoverSending(root), context);
 			} catch (error) {
@@ -524,6 +805,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				reportError("auto-resume: recovering sending rows", error, context);
 			}
 			schedule.dueAt(0);
+			dispatchStops();
 			await schedule.run(async (ctx) => {
 				try {
 					await asServer((root) => check(root), ctx);
@@ -573,7 +855,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						const rows = await allRows(tx);
 						const prev = rows.find((r) => r.session === session && r.conversation === report.conversation);
 						const newest = prev?.task ?? lastTasks.get(taskKey);
-						if (newest !== undefined && report.task <= newest) return false;
+						if (newest !== undefined && report.task <= newest) return null;
 						lastTasks.set(taskKey, report.task);
 						abortFlight(session, report.conversation);
 						const row = onReport(
@@ -593,16 +875,22 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							t,
 						);
 						tx.put(table, row);
+						if (row.state === "blocked") {
+							if (prev?.state !== "blocked" || prev.task !== row.task) oweStop(tx, row);
+						} else {
+							tx.delete(owed, keyOf(row));
+						}
 						for (const other of rows) {
 							if (other.session === session && other.conversation === report.conversation) continue;
 							if (!sameLane(other, row)) continue;
 							const moved = movedInLane(other, row.sendAt, now, t);
 							if (moved !== undefined) tx.put(table, moved);
 						}
-						return true;
+						return { row, prev };
 					}, root);
-					if (!accepted) return null;
+					if (accepted === null) return null;
 					wake();
+					await notifyFailure(accepted.row, accepted.prev, session, report, root);
 					return null;
 				}, ctx),
 			resumeNow: ({ session, conversation }, ctx) =>
@@ -614,8 +902,12 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						if (row === undefined || row.state === "sent" || row.state === "sending") return null;
 						const claimed = await claimRow(row, true, root);
 						if (claimed === null) return null;
+						if (claimed.kind === "blocked") {
+							dispatchStops();
+							return null;
+						}
 						if (flight.controller.signal.aborted) return null;
-						const result = await attemptGo(claimed.row, flight.controller, root);
+						const result = await attemptGo(claimed.row, false, flight.controller, root);
 						if (result.kind === "aborted") {
 							await asServer((cleanup) => restoreLost(claimed, false, cleanup), background);
 							throw result.error;
@@ -646,9 +938,88 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					abortFlight(session, conversation);
 					await self.tx(async (tx) => {
 						tx.delete(table, keyOf({ session, conversation }));
+						tx.delete(owed, { session, conversation });
 					}, root);
 					wake();
 					return null;
+				}, ctx),
+			usage: (_args, ctx) =>
+				asServer(async (root) => {
+					const listed = await ctx.get(ThingsList, {
+						workspace: PI_WORKSPACE,
+						kind: "" as KindName,
+						from: "here",
+					});
+					const watch = await listed.list.watch(ctx);
+					let rows: readonly (typeof watch.value.rows)[number][];
+					try {
+						rows = watch.value.rows;
+					} finally {
+						await watch.stop();
+					}
+					const now = epochNow();
+					const t = timings();
+					const providers: UsageReport["providers"] = [];
+					const other: string[] = [];
+					for (const row of rows) {
+						if (row.implements !== ModelProvider.name || !row.letIn || row.hidden) continue;
+						const label = providerLabel(row.kind, row.name);
+						const provider = row.thing as unknown as ProviderId;
+						const cached = usageCache.get(provider);
+						let at: EpochMs;
+						let read: UsageRead;
+						if (cached !== undefined && now - cached.at < usageMs(t)) {
+							at = cached.at;
+							read = cached.read;
+						} else {
+							try {
+								read = await readUsageLive(provider, epochNow(), root);
+							} catch (error) {
+								if (root.abortSignal?.aborted === true) throw error;
+								read = {
+									usage: { kind: "unknown" },
+									problem: isTimeoutError(error) ? { kind: "timedOut" } : { kind: "unexpected" },
+								};
+							}
+							at = epochNow();
+							usageCache.set(provider, { at, read });
+						}
+						if (read.usage.kind === "none" && read.problem === undefined) {
+							if (!other.includes(row.name === "" ? label : row.name))
+								other.push(row.name === "" ? label : row.name);
+							continue;
+						}
+						if (read.problem !== undefined) {
+							providers.push({
+								provider,
+								label,
+								checkedAt: at,
+								state: { kind: "unreadable", problem: read.problem },
+							});
+							continue;
+						}
+						if (read.usage.kind === "windows") {
+							const windows = usageWindows(read.usage.windows);
+							if (windows !== undefined) {
+								providers.push({ provider, label, checkedAt: at, state: { kind: "read", windows } });
+								continue;
+							}
+						}
+						providers.push({
+							provider,
+							label,
+							checkedAt: at,
+							state: { kind: "unreadable", problem: { kind: "unexpected" } },
+						});
+					}
+					providers.sort(
+						(a, b) =>
+							providerOrder(a.label) - providerOrder(b.label) ||
+							a.label.localeCompare(b.label) ||
+							a.provider.localeCompare(b.provider),
+					);
+					other.sort((a, b) => providerOrder(a) - providerOrder(b) || a.localeCompare(b));
+					return { providers, other };
 				}, ctx),
 			set: ({ on }, ctx) =>
 				asServer(async (root) => {
@@ -670,9 +1041,52 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						for await (const row of tx.rows(table, query(Paused))) {
 							if (row.session === session) tx.delete(table, keyOf(row));
 						}
+						for (const stop of await allOwed(tx)) if (stop.session === session) tx.delete(owed, owedKeyOf(stop));
 					}, root);
 					return null;
 				}, ctx),
 		};
 	});
+}
+
+/** Whether a test's usage source already answers a read with its failure's reason. */
+function isRead(answer: ProviderUsage | UsageRead): answer is UsageRead {
+	return typeof answer === "object" && answer !== null && "usage" in answer;
+}
+
+/** Claude, Codex and OpenCode Go first, in that order, then every other provider by name. */
+function providerOrder(label: string): number {
+	if (label === "Claude") return 0;
+	if (label === "Codex") return 1;
+	if (label === "OpenCode Go") return 2;
+	return 3;
+}
+
+/** The label people read for a provider: the three the plugin reads, else its own name. */
+function providerLabel(kind: KindName, name: string): string {
+	if (kind === builtInKindOf("anthropic")?.name) return "Claude";
+	if (kind === builtInKindOf("opencode-go")?.name) return "OpenCode Go";
+	if (kind === builtInKindOf("openai-codex")?.name) return "Codex";
+	return name === "" ? "Provider" : name;
+}
+
+/** A provider's read windows as the Settings page shows them; `undefined` when one isn't a usable window. */
+function usageWindows(windows: readonly import("./usage.ts").UsageWindow[]): UsageWindowView[] | undefined {
+	if (windows.length === 0) return undefined;
+	const views: UsageWindowView[] = [];
+	for (const window of windows) {
+		const blocked = window.blocked === true;
+		let percent: number | undefined;
+		if (typeof window.percent === "number" && Number.isFinite(window.percent) && window.percent >= 0)
+			percent = Math.round(window.percent * 10) / 10;
+		else if (!blocked) return undefined;
+		const resetAt = parseTimeValue(window.reset);
+		views.push({
+			label: typeof window.label === "string" && window.label !== "" ? window.label : "limit",
+			...(percent === undefined ? {} : { percent }),
+			blocked,
+			...(resetAt === undefined ? {} : { resetAt }),
+		});
+	}
+	return views;
 }

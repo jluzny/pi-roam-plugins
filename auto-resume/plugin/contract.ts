@@ -2,11 +2,14 @@
 
 import {
 	admin,
+	arr,
 	bool,
 	EpochMs,
 	int,
+	lit,
 	method,
 	nul,
+	num,
 	obj,
 	oneOf,
 	opt,
@@ -14,6 +17,7 @@ import {
 	Session,
 	SessionId,
 	type Static,
+	str,
 	union,
 	viewer,
 } from "@earendil-works/pi-roam/v1";
@@ -22,8 +26,42 @@ import { ModelId, ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { messages } from "./messages.ts";
 import { autoResumePlugin } from "./plugin.ts";
 
-/** The one setting in Pi: on once installed. */
-export const AutoResumeSettings = autoResumePlugin.thing("settings", {
+/** Why a provider's usage could not be read; never a body, a token or an account id. */
+export const UsageProblem = union([
+	obj({ kind: lit("refused"), status: opt(int({ min: 100, max: 999 })) }),
+	obj({ kind: lit("timedOut") }),
+	obj({ kind: lit("unexpected") }),
+	obj({ kind: lit("notSignedIn") }),
+	obj({ kind: lit("customAddress") }),
+]);
+export type UsageProblem = Static<typeof UsageProblem>;
+
+/** One usage window as the Settings page shows it. */
+export const UsageWindowView = obj({
+	label: str(),
+	percent: opt(num()),
+	blocked: bool(),
+	resetAt: opt(EpochMs),
+});
+export type UsageWindowView = Static<typeof UsageWindowView>;
+
+/** One connected provider's usage check. */
+export const ProviderUsageView = obj({
+	provider: ProviderId,
+	label: str(),
+	checkedAt: EpochMs,
+	state: union([
+		obj({ kind: lit("read"), windows: arr(UsageWindowView) }),
+		obj({ kind: lit("unreadable"), problem: UsageProblem }),
+	]),
+});
+export type ProviderUsageView = Static<typeof ProviderUsageView>;
+
+/** What the Settings page's check answers: the providers it can read and the names of the others. */
+export const UsageReport = obj({ providers: arr(ProviderUsageView), other: arr(str()) });
+export type UsageReport = Static<typeof UsageReport>;
+
+const AutoResumeSettingsV1 = autoResumePlugin.thing("settings", {
 	version: 1,
 	state: { on: bool() },
 	methods: { set: method(obj({ on: bool() })) },
@@ -34,6 +72,11 @@ export const AutoResumeSettings = autoResumePlugin.thing("settings", {
 	input: obj({}),
 	seed: { name: "Auto-resume", input: {} },
 });
+
+/** The one setting in Pi: on once installed; its check reads every connected provider's usage for an editor. */
+export const AutoResumeSettings = AutoResumeSettingsV1.evolve((e) =>
+	e.addMethod("check", obj({}), UsageReport).changeTick("edit", { gives: ["read", "set", "check"] }),
+);
 
 /** What a paused conversation is doing: waiting for its window, sending, sent (kept 24 hours for the count), or stopped. */
 export const PausedState = oneOf("waiting", "sending", "sent", "blocked");
@@ -68,6 +111,10 @@ export const FailureReport = obj({
 	model: ModelId,
 	failedAt: EpochMs,
 	resetAt: opt(EpochMs),
+	/** What the error text was: a usage limit or an overload; absent in older test reports means limit. */
+	verdict: opt(oneOf("limit", "overload")),
+	/** True when this is auto-resume's own automatic continue failing again at a limit or overload with no work done. */
+	silent: opt(bool()),
 });
 export type FailureReport = Static<typeof FailureReport>;
 
@@ -75,18 +122,19 @@ export type FailureReport = Static<typeof FailureReport>;
 export const ResumeOutcome = oneOf("sent", "superseded", "model", "notready");
 export type ResumeOutcome = Static<typeof ResumeOutcome>;
 
-/** What a worker's `go` is asked: whose failed task, which lane, and when the work stopped. */
+/** What a worker's `go` is asked: whose failed task, which lane, when the work stopped, and whether the timer sent it. */
 export const GoArgs = obj({
 	conversation: ConversationKey,
 	task: int({ min: 1 }),
 	provider: ProviderId,
 	model: ModelId,
 	from: EpochMs,
+	automatic: opt(bool()),
 });
 export type GoArgs = Static<typeof GoArgs>;
 
 /** The note a resumed conversation carries, without an author: see `worker.ts`. */
-export const NoteData = obj({ from: EpochMs, now: EpochMs });
+export const NoteData = obj({ from: EpochMs, now: EpochMs, automatic: opt(bool()) });
 export type NoteData = Static<typeof NoteData>;
 export const ResumeNote = autoResumePlugin.entry<NoteData>("note");
 

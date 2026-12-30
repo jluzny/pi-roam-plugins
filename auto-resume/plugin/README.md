@@ -11,7 +11,14 @@ work. One switch in Pi's Settings, **Resume after usage limits**, covers the who
   pause.
 - When it continues, the transcript shows a muted line, **Resumed after a limit, paused 22:52–02:00**, and the agent
   is told when work stopped and to check anything it read before pausing again.
-- Pi's Settings → **Auto-resume** has the one switch. Turning it off drops every waiting pause.
+- Pi's Settings → **Auto-resume** has the one switch. Turning it off drops every waiting pause. Under it, a person who
+  may edit the setting sees one line per connected provider the plugin reads, e.g. **Claude: 5-hour limit 43% used,
+  resets 02:00; weekly 61% used, resets 4 Jan; Opus weekly 40% used, resets 4 Jan**, or **Claude: can't be read
+  (refused, 429)**, with when it was checked. A per-model window is named by its model, or **one model's weekly**
+  when the provider names none.
+  Other providers get one line saying they give no reset time, so interval retries apply. Opening the page checks once;
+  **Check again** checks again. Neither polls. A refused answer shows its HTTP status only, never a body, token or
+  account id; the reasons are refused, timed out, unexpected answer, not signed in and custom address.
 
 ## What it does
 
@@ -26,6 +33,29 @@ It knows these sign-in providers' usage endpoints:
 - **Claude** (Anthropic sign-in): 5-hour, weekly and per-model windows
 - **OpenCode Go**: rolling, weekly and monthly windows
 - **Codex** (OpenAI Codex sign-in): its two windows
+
+The Settings check goes through the same reader and the same per-provider 60 s cache as a real resume, so it proves
+that path; a failed check leaves waiting rows as they are and later reads go on.
+
+When **Alerts** is installed and on, a usage limit alerts once instead of once per retry. The first failure's alert
+adds **Paused until 02:00** when the error text states a reset time. An automatic retry that fails again without doing
+any work is silent only when it fails the same way as the failure just announced (limit after limit, or overload after
+overload); a retry that hits the other kind alerts. A resumed run that worked, a person's Resume now (also when an
+earlier automatic note was left), and a retry whose reset is more than an hour later than the announced one all alert.
+A second non-person run hitting the same limit of the same provider and model with the same stated reset while the row
+waits does not alert again; another model's limit, another kind of failure, or a limit with no stated reset does. When
+auto-resume gives up (after 8 tries or a worker out of reach) one alert says **Stopped: couldn't resume; needs you**. A
+finished run after a resume gets the normal **Finished** alert, and any failure for another reason alerts as it does
+without auto-resume, except that an overload give-up sends only the Stopped alert. With Alerts absent or off, or with
+auto-resume switched off, alerts are unchanged. Auto-resume imports Alerts' contract file by relative path (bundled as
+its own copy; the contract binds by name and version), so it needs no npm dependency and Alerts stays optional at
+runtime.
+
+Alerts records an event key before its lookups and the run key only just before pushing, and never retries a push
+that failed; auto-resume follows that. If a lookup fails, the run key stays open and the worker's own alert arrives. If
+a push fails after both keys were recorded, that alert is not sent again: a stop retry finds its key already recorded,
+counts it as accepted and clears the debt. A failure before Alerts records the key leaves the worker's own alert open,
+and the retry sends again.
 
 For other providers, and when an endpoint does not answer, a stated reset in the error text is used if there is one
 (OpenCode Go's "resets in 18d 12h", Codex's "Try again in ~N min", a `resets_at` or `resets_in_seconds` field, and

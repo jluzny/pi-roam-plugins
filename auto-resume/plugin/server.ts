@@ -62,6 +62,7 @@ export default defineFacet((host) => {
 					await store.set({ on }, ctx);
 					return null;
 				},
+				check: (_args, ctx) => store.usage({}, ctx),
 			};
 		},
 		making: async ({ workspace }, ctx) => {

@@ -4,10 +4,14 @@
 import type { Ctx, EpochMs, PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import type { ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { autoResumePlugin } from "./plugin.ts";
-import type { ProviderUsage } from "./usage.ts";
+import type { ProviderUsage, UsageRead } from "./usage.ts";
 
 /** Reads `provider`'s usage windows as of `now`, instead of the three real readers. */
-export type UsageSource = (provider: ProviderId, now: EpochMs, context: Ctx<PiRoamPrincipal>) => Promise<ProviderUsage>;
+export type UsageSource = (
+	provider: ProviderId,
+	now: EpochMs,
+	context: Ctx<PiRoamPrincipal>,
+) => Promise<ProviderUsage | UsageRead>;
 
 /** The one stand-in a test plugin contributes, if any; the first by plugin name wins. */
 export const UsageSources = autoResumePlugin.registry<UsageSource, UsageSource | undefined>("usage-sources", {

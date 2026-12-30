@@ -1,7 +1,9 @@
 // Alerts for what an agent does in a run: a question it asks, and work long enough that a person would leave it.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, epochNow, RequestInbox } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, epochNow, RequestInbox, type SessionId } from "@earendil-works/pi-roam/v1";
+import { Notice } from "../plugin/contract.server.ts";
+import { AlertStore } from "../plugin/store.ts";
 import {
 	ASK,
 	as,
@@ -17,6 +19,7 @@ import {
 	service,
 	setUp,
 	TEST_FINISHED_AFTER_MS,
+	t,
 	tearDown,
 } from "./fixture.ts";
 import { checkVapid } from "./push-service.ts";
@@ -71,4 +74,23 @@ it("alerts for a finish only after work a person would leave", async () => {
 	await h.ask("Take your time.", context);
 	await came(1);
 	assert.equal(phone.alerts()[0]!.body, "Finished: Done: all tests pass");
+});
+
+it("keeps the other event key open when the session lookup fails before pushing", async () => {
+	const session = "missing-session" as SessionId;
+	const event = { kind: "failed" as const, event: "limit:1", at: epochNow(), reason: "model_error" };
+	await t.host.root(async (ctx) => {
+		const notice = await ctx.get(Notice, {});
+		await notice.send({ session, event, also: "run:1" }, ctx);
+	}, context);
+	const used = await t.host.root(async (ctx) => {
+		const store = await ctx.get(AlertStore, {});
+		return {
+			event: !(await store.first({ key: `${session}/${event.event}` }, ctx)),
+			also: !(await store.first({ key: `${session}/run:1` }, ctx)),
+		};
+	}, context);
+	assert.equal(service.got.length, 0, "nothing was pushed");
+	assert.equal(used.event, true, "the event key was recorded before the lookup");
+	assert.equal(used.also, false, "the other event key is still open for its own alert");
 });

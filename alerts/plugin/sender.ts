@@ -11,6 +11,7 @@ import {
 	isChordError,
 	method,
 	obj,
+	opt,
 	PersonId,
 	type PiRoamPrincipal,
 	reportError,
@@ -24,7 +25,7 @@ import {
 import { OneThing, RequestOutcomeOf, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { Secrets, valueUnavailable, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
-import { TestEndpoints } from "./contract.server.ts";
+import { Notice, TestEndpoints } from "./contract.server.ts";
 import {
 	AlertsKind,
 	type Choices,
@@ -61,9 +62,10 @@ export const Sender = alertsPlugin.local("sender", {
 	params: {},
 	members: {
 		publicKey: method(obj({}), str()),
-		event: method(obj({ session: SessionId, event: SessionEvent })),
+		event: method(obj({ session: SessionId, event: SessionEvent, also: opt(str()) })),
 		message: method(obj({ session: SessionId, message: Message }), Delivery),
 		test: method(obj({ person: PersonId, device: str() }), PushResult),
+		silence: method(obj({ session: SessionId, event: str() })),
 	},
 });
 
@@ -166,7 +168,7 @@ export function serveSender(host: FacetHost<PiRoamPrincipal>): void {
 
 		return {
 			publicKey: async (_args, ctx) => (await keyOnce(ctx)).publicKey,
-			event: async ({ session, event }, ctx) => {
+			event: async ({ session, event, also }, ctx) => {
 				if (epochNow() - event.at > NEWS_MS) return null;
 				// Told before it is sent: a crash in between loses one alert, never repeats one.
 				if (!(await store.first({ key: `${session}/${event.event}` }, ctx))) return null;
@@ -175,6 +177,8 @@ export function serveSender(host: FacetHost<PiRoamPrincipal>): void {
 				if (event.request !== undefined && !(await isOpen(event.request.id, ctx))) return null;
 				const name = await nameOf(session, ctx);
 				if (name === undefined) return null;
+				// The other key is used up only once this alert is about to be pushed; a failed lookup leaves it open.
+				if (also !== undefined) await store.first({ key: `${session}/${also}` }, ctx);
 				await Promise.all(
 					[...byPerson].map(async ([person, devices]) => {
 						try {
@@ -240,6 +244,18 @@ export function serveSender(host: FacetHost<PiRoamPrincipal>): void {
 				if (found === undefined) throw invalid("args", "alerts: no such device");
 				return send(found, { ...TEST_ALERT, path: `/?modal=pi.chrome.me/${SECTION}` }, ctx);
 			},
+			silence: async ({ session, event }, ctx) => {
+				await store.first({ key: `${session}/${event}` }, ctx);
+				return null;
+			},
+		};
+	});
+	host.serve(Notice, (_params, self) => {
+		const sender = self.get(Sender, {});
+		return {
+			send: ({ session, event, also }, ctx) =>
+				sender.event({ session, event, ...(also === undefined ? {} : { also }) }, ctx),
+			silence: ({ session, event }, ctx) => sender.silence({ session, event }, ctx),
 		};
 	});
 }

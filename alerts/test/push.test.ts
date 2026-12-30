@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { describe, it } from "node:test";
 import { runInNewContext } from "node:vm";
+import { epochOf } from "@earendil-works/pi-roam/v1";
 import { firstLine, LINE_MAX } from "../plugin/first-line.ts";
 import { isPublicAddress, publicEndpoint, publicLookup } from "../plugin/push/address.ts";
 import { encrypt, PAYLOAD_MAX, validKeys } from "../plugin/push/encrypt.ts";
 import { newVapidJwk, vapidHeader, vapidKey } from "../plugin/push/vapid.ts";
 import { OPEN_MESSAGE, WORKER_SOURCE } from "../plugin/service-worker.ts";
+import { alertFor } from "../plugin/words.ts";
 import { checkVapid, decrypt } from "./push-service.ts";
 
 const bytes = (text: string) => Buffer.from(text, "base64url");
@@ -114,6 +116,18 @@ describe("where the server may push", () => {
 	});
 });
 
+it("carries a pause timestamp beside the server's fallback words", () => {
+	const pausedUntil = epochOf(Date.now() + 60_000);
+	const payload = alertFor(
+		{ kind: "failed", event: "run:1", at: pausedUntil, reason: "model_error", pausedUntil },
+		"session-1",
+		"Work",
+		{ needsYou: true, failed: true, finished: true, hideDetails: false },
+	);
+	assert.equal(payload.pausedUntil, pausedUntil);
+	assert.match(payload.body, /Paused until /);
+});
+
 it("takes the first line of words", () => {
 	assert.equal(
 		firstLine("\n---\n```sh\nrm x\n```\n## **Done**: see [the PR](https://x.y/1)\nmore"),
@@ -129,7 +143,7 @@ it("takes the first line of words", () => {
 
 describe("the service worker", () => {
 	/** The worker's script run in a scope of its own, with `pages` open. */
-	function started(pages: { answers: boolean; focused?: boolean }[]) {
+	function started(pages: { answers: boolean; focused?: boolean }[], globals: Record<string, unknown> = {}) {
 		const did: string[] = [];
 		const heard = new Map<string, (event: object) => void>();
 		const scope = {
@@ -152,7 +166,7 @@ describe("the service worker", () => {
 				openWindow: async (path: string) => did.push(`open ${path}`),
 			},
 		};
-		runInNewContext(WORKER_SOURCE, { self: scope, MessageChannel, setTimeout, clearTimeout });
+		runInNewContext(WORKER_SOURCE, { self: scope, MessageChannel, setTimeout, clearTimeout, ...globals });
 		const send = async (name: string, event: object) => {
 			const waits: Promise<unknown>[] = [];
 			heard.get(name)!({ ...event, waitUntil: (one: Promise<unknown>) => void waits.push(one) });
@@ -169,6 +183,36 @@ describe("the service worker", () => {
 		assert.deepEqual({ title, body, tag, path: data.path }, payload);
 		assert.equal((await started([])("push", { data: null })).length, 1);
 	});
+	it("formats Paused until in the phone's zone, else keeps the server's time", async () => {
+		const pausedUntil = Date.now() + 60_000;
+		const payload = {
+			title: "Work",
+			body: "Failed: the model didn't answer. Paused until 02:00",
+			path: "/at/w/s",
+			tag: "s",
+			pausedUntil,
+		};
+		class PhoneFormat {
+			readonly options: Intl.DateTimeFormatOptions;
+			constructor(_locale: unknown, options: Intl.DateTimeFormatOptions) {
+				this.options = options;
+			}
+			format(at: Date) {
+				return `phone-${at.getTime()}-${this.options.month === undefined ? "time" : "date"}`;
+			}
+		}
+		const [phone] = await started([], { Intl: { DateTimeFormat: PhoneFormat } })("push", {
+			data: { json: () => payload },
+		});
+		assert.equal(JSON.parse(phone!).body, `Failed: the model didn't answer. Paused until phone-${pausedUntil}-time`);
+		const [withDate] = await started([], { Intl: { DateTimeFormat: PhoneFormat } })("push", {
+			data: { json: () => ({ ...payload, pausedUntil: pausedUntil + 3 * 24 * 60 * 60 * 1000 }) },
+		});
+		assert.match(JSON.parse(withDate!).body, /Paused until phone-.*-date$/);
+		const [fallback] = await started([], { Intl: undefined })("push", { data: { json: () => payload } });
+		assert.equal(JSON.parse(fallback!).body, payload.body, "the server's time stays when the worker can't format");
+	});
+
 	it("opens the session in a page that answers, the focused one first, else in a new one", async () => {
 		assert.deepEqual(
 			await started([{ answers: true }, { answers: true, focused: true }])("notificationclick", tap("/at/w/s")),
