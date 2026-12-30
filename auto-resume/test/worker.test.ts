@@ -2,8 +2,8 @@
 // and a resume places one note and one continue run, refusing when the failure moved on.
 
 import assert from "node:assert/strict";
+import { rm } from "node:fs/promises";
 import { afterEach, beforeEach, it } from "node:test";
-import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context, until, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { type ConversationKey, inputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import {
@@ -27,8 +27,8 @@ import {
 import { SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import { stopConversation } from "@earendil-works/pi-roam/v1/worker/sessions";
 import { Pause, type PausedRow, Resume, ResumeNote, type ResumeOutcome } from "../plugin/contract.ts";
+import { makePluginRepo } from "./fixture.ts";
 
-const ROOT = fileURLToPath(new URL("../plugin/", import.meta.url));
 const SPAWN = "pi__subagents__tools__spawn";
 const GO_LIMIT =
 	"429 GoUsageLimitError: You have reached your monthly usage limit. Limit: monthly, resets in 18d 12h. Use balance to continue.";
@@ -37,6 +37,7 @@ const DAY = 24 * 60 * 60 * 1000;
 
 let t: TestServer;
 let h: TestHarness;
+let repo: string;
 const saved = new Map<string, string | undefined>();
 
 function setEnv(key: string, value: string): void {
@@ -55,9 +56,10 @@ function restoreEnv(): void {
 beforeEach(async () => {
 	setEnv("PI_AUTO_RESUME_MINUTE_MS", "60000");
 	setEnv("PI_AUTO_RESUME_SECOND_MS", "1000");
-	t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER] }, context);
+	repo = await makePluginRepo(["auto-resume"]);
+	t = await testServer({ plugins: [repo, TEST_MODEL_PROVIDER] }, context);
 	await machineOwner(t, context);
-	h = await testHarness(t, { plugins: [ROOT], settings: "agent thing" }, context);
+	h = await testHarness(t, { plugins: [repo], settings: "agent thing" }, context);
 });
 
 afterEach(async () => {
@@ -67,6 +69,7 @@ afterEach(async () => {
 		try {
 			await t?.close(context);
 		} finally {
+			if (repo !== undefined) await rm(repo, { recursive: true, force: true });
 			restoreEnv();
 		}
 	}
