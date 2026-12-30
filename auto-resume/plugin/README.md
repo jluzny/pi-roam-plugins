@@ -36,10 +36,12 @@ The Settings check goes through the same reader and the same per-provider 60 s c
 that path; a failed check leaves waiting rows as they are and later reads go on.
 
 When **Alerts** is installed and on, a usage limit alerts once instead of once per retry. The first failure's alert
-adds **Paused until 02:00** when the error text states a reset time; an automatic retry that fails at the limit again
-sends no alert; and when auto-resume gives up (after 8 tries or a worker out of reach) one alert says
+adds **Paused until 02:00** when the error text states a reset time; an automatic retry that fails again at the limit
+or an overload without doing any work sends no alert (a resumed run that worked, or a person's Resume now, still
+alerts); and when auto-resume gives up (after 8 tries or a worker out of reach) one alert says
 **Stopped: couldn't resume; needs you**. A finished run after a resume gets the normal **Finished** alert, and any
-failure for another reason alerts as it does without auto-resume. With Alerts absent or off, or with auto-resume
+failure for another reason alerts as it does without auto-resume, except that an overload give-up sends only the
+Stopped alert. A second non-person run hitting the same limit while the row waits does not alert again. With Alerts absent or off, or with auto-resume
 switched off, alerts are unchanged. Auto-resume imports Alerts' contract file by relative path (bundled as its own
 copy; the contract binds by name and version), so it needs no npm dependency and Alerts stays optional at runtime.
 

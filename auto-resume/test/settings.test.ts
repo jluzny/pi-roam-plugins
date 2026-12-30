@@ -9,7 +9,6 @@ import {
 	BACKGROUND_CONTEXT as context,
 	epochNow,
 	epochOf,
-	isChordError,
 	type KindName,
 	PI_WORKSPACE,
 	ThingsList,
@@ -17,7 +16,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { ModelProvider, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
-import { person } from "@earendil-works/pi-roam/v1/testing";
+import { person, thingsStore } from "@earendil-works/pi-roam/v1/testing";
 import { AutoResumeSettings, type FailureReport, type UsageReport } from "../plugin/contract.ts";
 import {
 	as,
@@ -220,14 +219,31 @@ it("reports a read deadline as timed out", async () => {
 
 it("lets only a person who may edit the setting ask for a check", async () => {
 	await connectProviders(world, ["anthropic"]);
-	const vera = await person(world.t, { name: "Vera", in: [world.home], role: "viewer" }, context);
 	const { thing, pi } = await settingThing(world);
-	const attempt = as(world, vera, async (ctx) => {
+	const vera = await person(world.t, { name: "Vera", in: [pi, world.home], role: "admin" }, context);
+	const store = await thingsStore(world.t.host, context);
+	await as(world, vera, async (ctx) => {
 		const ref = await ctx.get(AutoResumeSettings.contract, { workspace: pi, thing });
-		assert.equal(withTicks(ref, "edit"), undefined, "a viewer has no Edit");
-		const called = ref.check;
-		assert.ok(called !== undefined, "the check method is declared");
-		await called({}, ctx);
+		const edit = withTicks(ref, "edit");
+		assert.ok(edit !== undefined, "a person who may edit has Edit");
+		const called = edit.check;
+		assert.ok(called !== undefined, "Edit gives the check method");
+		await store.setRole(
+			{
+				workspace: pi,
+				party: { kind: "person", person: vera.person },
+				role: "viewer",
+				source: { kind: "manual" },
+				by: { kind: "plugin", plugin: "pi.testing" as never },
+			},
+			context,
+		);
+		await sleep(75);
+		const fresh = await ctx.get(AutoResumeSettings.contract, { workspace: pi, thing });
+		assert.equal(withTicks(fresh, "edit"), undefined, "a viewer has no Edit");
+		await assert.rejects(called({}, ctx), (error: unknown) => {
+			assert.equal((error as { code?: unknown }).code, "forbidden");
+			return true;
+		});
 	});
-	await assert.rejects(attempt, (error) => isChordError(error, "forbidden"));
 });

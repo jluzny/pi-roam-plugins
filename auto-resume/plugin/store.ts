@@ -292,14 +292,12 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			report: FailureReport,
 			ctx: Ctx<PiRoamPrincipal>,
 		): Promise<void> => {
-			void prev;
 			if (row.state === "blocked") {
 				dispatchStops();
 				return;
 			}
 			// A non-person run hitting the same limit while this conversation's row waits is the same pause, not a new one.
-			const sameLimitWaiting =
-				prev?.state === "waiting" && !report.byPerson && prev.resetAt !== 0 && prev.resetAt === row.resetAt;
+			const sameLimitWaiting = prev?.state === "waiting" && !report.byPerson && prev.resetAt === row.resetAt;
 			if (report.silent === true || sameLimitWaiting) {
 				await silenceAlert(session, `run:${row.task}`, ctx);
 				return;
