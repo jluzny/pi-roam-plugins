@@ -1,5 +1,5 @@
 // PLAN.md and OpenSpec reading rules: milestones and tasks, Status and Open work tables, explicit edges and citations,
-// progress modes, link classification and spec parsing, and the example in PLAN-FORMAT.md read as documented.
+// progress modes, link classification and spec parsing, and the example in PLAN-SPEC.md read as documented.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -1933,10 +1933,19 @@ it("types a parsed plan as Plan", () => {
 	assert.equal(plan.milestones.length, 3);
 });
 
-it("reads the example in PLAN-FORMAT.md as the doc says", () => {
-	const doc = readFileSync(new URL("../PLAN-FORMAT.md", import.meta.url), "utf8");
+it("ships a self-contained plan-md skill with the public spec URL", () => {
+	const skill = readFileSync(new URL("../skills/plan-md/SKILL.md", import.meta.url), "utf8");
+	assert.match(skill, /^---\nname: plan-md\ndescription: .+\n---\n/);
+	assert.match(skill, /https:\/\/github\.com\/jluzny\/pi-roam-plugins\/blob\/main\/openspec\/plugin\/PLAN-SPEC\.md/);
+	assert.match(skill, /plan-check PLAN\.md/);
+	assert.match(skill, /Never rename or reuse a task ID/);
+	assert.match(skill, /Do not add a status field/);
+});
+
+it("reads the example in PLAN-SPEC.md as the doc says", () => {
+	const doc = readFileSync(new URL("../PLAN-SPEC.md", import.meta.url), "utf8");
 	const block = /```markdown\n([\s\S]*?)```/.exec(doc)?.[1];
-	assert.ok(block !== undefined, "PLAN-FORMAT.md has a markdown example");
+	assert.ok(block !== undefined, "PLAN-SPEC.md has a markdown example");
 	const plan = parsePlan(block);
 	// Milestones and their tasks, the continuation kept.
 	assert.deepEqual(
@@ -2003,11 +2012,9 @@ it("reads the example in PLAN-FORMAT.md as the doc says", () => {
 	);
 	// No loss: all three tasks, both rows, every section.
 	assert.equal(plan.milestones.flatMap((milestone) => milestone.tasks).length, 3);
-	// The doc carries the lines to paste into a project's AGENTS.md.
-	assert.match(
-		doc,
-		/Follow PLAN-FORMAT\.md when editing PLAN\.md\. After editing the plan, run `plan-check PLAN\.md`/,
-	);
+	// The doc carries lines for AGENTS.md pointing to the skill and plan-check.
+	assert.match(doc, /Before editing PLAN\.md, read the plan-md skill/);
+	assert.match(doc, /After editing PLAN\.md, run `plan-check PLAN\.md`/);
 	assert.equal(plan.openWork.length, 2);
 	assert.deepEqual(plan.sections, ["Milestones", "Status", "Open work"]);
 	// That folder is what the open milestone's bar counts.

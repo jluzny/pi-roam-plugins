@@ -26,8 +26,9 @@ When the main checkout has a `PLAN.md`, the Plan lists its milestones, open work
 changes and specs each task names. It expects `## Milestones` bullets (`- **P1 — Title.** purpose`), task blocks
 (`**P1 tasks**`), a `## Status` table and an `## Open work` table. Anything else shows as the raw file. Lines that look
 like plan content but can't be read, and bad dependencies, are listed at the top of the Plan with line and reason. The
-full format, with an example, is in [PLAN-FORMAT.md](../PLAN-FORMAT.md). Each task also carries a computed state from
-its change folder and worktrees: open, in development, done, archived with N boxes unticked, or no folder.
+full format, with an example, is in [PLAN-SPEC.md](../PLAN-SPEC.md); agents can follow the short
+[plan-md skill](../skills/plan-md/SKILL.md). Each task also carries a computed state from its change folder and
+worktrees: open, in development, done, archived with N boxes unticked, archived with no task list, or no folder.
 
 ## How agents are matched to changes and plan tasks
 

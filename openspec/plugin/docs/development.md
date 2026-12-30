@@ -19,6 +19,7 @@ The files, how to test, and what to know before changing the code.
 | `web.tsx`, `session.tsx`, `app.tsx` | The page parts: pane, message box area, OpenSpec page. |
 | `project-view.tsx`, `change-view.tsx`, `parts.tsx` | The lists and a change's page. |
 | `plan.ts`, `plan-check.ts`, `plan-check` | PLAN.md parsing, states and warnings; the `plan-check` command and its launcher. |
+| `PLAN-SPEC.md`, `skills/plan-md/SKILL.md` | The full PLAN.md format and the short skill agents follow for it. |
 
 ## Tests
 

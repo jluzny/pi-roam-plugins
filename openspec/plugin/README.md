@@ -13,10 +13,10 @@ the writing.
 - **Beside the chat:** the project's open and archived changes and its specs, up to date as files change.
 - **Pinned progress:** a change above the message box, with its tasks done and left.
 - **The plan:** a project's `PLAN.md` beside its changes, with milestones, open work and dependencies, in the format of
-  [PLAN-FORMAT.md](PLAN-FORMAT.md). Each task shows its own state: open, in development, done, archived with boxes
+  [PLAN-SPEC.md](PLAN-SPEC.md). Each task shows its own state: open, in development, done, archived with boxes
   unticked, no task list, or no folder. Lines that look like plan content but can't be read, unknown dependency ids and
-  cycles show at the top of the Plan with their line and reason. [PLAN-FORMAT.md](PLAN-FORMAT.md) ends with two lines to paste into
-  your `AGENTS.md` so agents check the plan after editing.
+  cycles show at the top of the Plan with their line and reason. [PLAN-SPEC.md](PLAN-SPEC.md) ends with lines to paste
+  into your `AGENTS.md`, pointing agents to the [plan-md skill](skills/plan-md/SKILL.md) and `plan-check`.
 - **The next step in one press:** Implement, Update the plan, Explore or Archive puts the request in the message box.
   You press Send.
 - **Who is working on what:** the agents on each change or plan task, those that need you first.

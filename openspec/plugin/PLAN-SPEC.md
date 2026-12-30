@@ -103,10 +103,11 @@ prose, not an ID.
 
 ## Lines for your AGENTS.md
 
-Add this to a project's `AGENTS.md` so plan edits are checked:
+Add these lines to a project's `AGENTS.md` so plan edits follow the skill and are checked:
 
 ```text
-Follow PLAN-FORMAT.md when editing PLAN.md. After editing the plan, run `plan-check PLAN.md` and fix what it reports.
+Before editing PLAN.md, read the plan-md skill (if it is not installed: https://github.com/jluzny/pi-roam-plugins/blob/main/openspec/plugin/skills/plan-md/SKILL.md).
+After editing PLAN.md, run `plan-check PLAN.md` and fix what it reports.
 ```
 
 ## Task state
