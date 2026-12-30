@@ -148,11 +148,12 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		/** Registers a call before the row is claimed, so cancel, switch-off and archive can abort the whole gap. */
 		const beginFlight = (session: SessionId, conversation: ConversationKey) => {
 			const key = flightKey(session, conversation);
+			if (inFlight.has(key)) return null;
 			const controller = new AbortController();
 			inFlight.set(key, { session, controller });
 			return {
 				controller,
-				release: () => {
+				endFlight: () => {
 					const current = inFlight.get(key);
 					if (current?.controller === controller) inFlight.delete(key);
 				},
@@ -468,6 +469,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					continue;
 				}
 				const flight = beginFlight(first.session, first.conversation);
+				if (flight === null) continue;
 				try {
 					const claimed = await claimRow(first, false, ctx);
 					if (claimed === null) continue;
@@ -493,7 +495,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						await restoreLost(claimed, true, ctx);
 					}
 				} finally {
-					flight.release();
+					flight.endFlight();
 				}
 			}
 			const latest = await self.tx((tx) => allRows(tx), ctx);
@@ -606,6 +608,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			resumeNow: ({ session, conversation }, ctx) =>
 				asServer(async (root) => {
 					const flight = beginFlight(session, conversation);
+					if (flight === null) return null;
 					try {
 						const row = await self.tx((tx) => tx.get(table, keyOf({ session, conversation })), root);
 						if (row === undefined || row.state === "sent" || row.state === "sending") return null;
@@ -634,7 +637,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						}
 						return null;
 					} finally {
-						flight.release();
+						flight.endFlight();
 						wake();
 					}
 				}, ctx),

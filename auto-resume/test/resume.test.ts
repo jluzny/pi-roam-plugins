@@ -377,6 +377,86 @@ it("wakes the timer when Resume now fails while holding the only row", async () 
 	assert.equal(JSON.stringify(entries).includes("Continuing."), true);
 });
 
+it("does not resume when two Resume now calls overlap and the row is cancelled", async () => {
+	await stopWorld(world);
+	world = await startWorld([SLOW_WORKER]);
+	setEnv("PI_AUTO_RESUME_SLOW_WORKER_MS", "800");
+	setUsage(async () => ({ kind: "closed", resetAt: (epochNow() + 30_000) as never }));
+	const { session } = await makeSession(world, "Work", [failure(LIMIT_SECONDS(30)), say("Continuing.")]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	const row = await waitRow(world, session, (r) => r != null);
+	assert.ok(row !== null);
+	await restartWorld(world);
+	const call = async () => {
+		const client = await world.t.client(world.owner, context);
+		return client.root(async (ctx) => {
+			const ref = await ctx.get(Pause, { session, conversation: row.conversation });
+			await withTicks(ref, "send")!.resumeNow!(ctx);
+		}, context);
+	};
+	const first = call().catch((error: unknown) => error);
+	const sendingBy = Date.now() + 2_000;
+	while (Date.now() < sendingBy) {
+		const current = await rowOf(world, session);
+		if (current?.state === "sending") break;
+		await sleep(10);
+	}
+	assert.ok((await call()) == null, "the second Resume now returns without taking over the flight");
+	await as(world, world.owner, async (ctx) => {
+		const ref = await ctx.get(Pause, { session, conversation: row.conversation });
+		await withTicks(ref, "send")!.cancel(ctx);
+	});
+	await waitRow(world, session, (r) => r === null);
+	await first;
+	await sleep(1_200);
+	const entries = await entriesOf<{ kind?: string }>(world, world.owner, session);
+	assert.equal(
+		entries.some((entry) => entry.kind === ResumeNote.kind),
+		false,
+		"nothing resumed",
+	);
+	assert.equal(JSON.stringify(entries).includes("Continuing."), false, "no continued answer");
+});
+
+it("resumes exactly once when two Resume now calls overlap", async () => {
+	await stopWorld(world);
+	world = await startWorld([SLOW_WORKER]);
+	setEnv("PI_AUTO_RESUME_SLOW_WORKER_MS", "800");
+	setUsage(async () => ({ kind: "closed", resetAt: (epochNow() + 30_000) as never }));
+	const { session } = await makeSession(world, "Work", [failure(LIMIT_SECONDS(30)), say("Continuing.")]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	const row = await waitRow(world, session, (r) => r != null);
+	assert.ok(row !== null);
+	await restartWorld(world);
+	const call = async () => {
+		const client = await world.t.client(world.owner, context);
+		return client.root(async (ctx) => {
+			const ref = await ctx.get(Pause, { session, conversation: row.conversation });
+			await withTicks(ref, "send")!.resumeNow!(ctx);
+		}, context);
+	};
+	const first = call();
+	const sendingBy = Date.now() + 2_000;
+	while (Date.now() < sendingBy) {
+		const current = await rowOf(world, session);
+		if (current?.state === "sending") break;
+		await sleep(10);
+	}
+	assert.ok((await call()) == null, "the second Resume now returns without taking over the flight");
+	await first;
+	const deadline = Date.now() + 4_000;
+	let entries: readonly { kind?: string }[] = [];
+	for (;;) {
+		entries = await entriesOf<{ kind?: string }>(world, world.owner, session);
+		if (entries.some((entry) => entry.kind === ResumeNote.kind) && JSON.stringify(entries).includes("Continuing."))
+			break;
+		if (Date.now() >= deadline) break;
+		await sleep(50);
+	}
+	assert.equal(entries.filter((entry) => entry.kind === ResumeNote.kind).length, 1, "one note");
+	assert.equal(JSON.stringify(entries).split("Continuing.").length - 1, 1, "one continued answer");
+});
+
 it("starts its timer by itself after a restart with no pause held", async () => {
 	setUsage(async () => ({ kind: "open" }));
 	const { session } = await makeSession(world, "Work", [failure(LIMIT_SECONDS(1)), say("Continuing.")]);
