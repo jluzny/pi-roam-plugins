@@ -214,12 +214,11 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		): Promise<void> => {
 			const verdict = report.verdict ?? "limit";
 			const newlyBlocked = row.state === "blocked" && prev?.state !== "blocked";
-			const automaticRetry = prev !== undefined && prev.state === "sent" && row.attempts > 0;
 			if (verdict === "limit") {
 				if (newlyBlocked) {
 					await silenceAlert(session, `run:${row.task}`, ctx);
 					await announceStopped(row, ctx);
-				} else if (automaticRetry) {
+				} else if (report.silent === true) {
 					await silenceAlert(session, `run:${row.task}`, ctx);
 				} else {
 					await sendAlert(
@@ -396,6 +395,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		/** Holds the session's worker, then asks it to resume `row`; tells a hold that failed from a lost answer. */
 		const attemptGo = async (
 			row: PausedRow,
+			automatic: boolean,
 			controller: AbortController,
 			ctx: Ctx<PiRoamPrincipal>,
 		): Promise<Attempt> => {
@@ -437,6 +437,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							provider: row.provider,
 							model: row.model,
 							from: row.failedAt,
+							automatic,
 						},
 						calling,
 					);
@@ -604,7 +605,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						if (other.nextAt <= attempted) await replaceRow(other, { ...other, nextAt: laneUntil }, ctx);
 					}
 					if (flight.controller.signal.aborted) continue;
-					const result = await attemptGo(claimed.row, flight.controller, ctx);
+					const result = await attemptGo(claimed.row, true, flight.controller, ctx);
 					if (result.kind === "aborted") {
 						await asServer((root) => restoreLost(claimed, true, root), background);
 						throw result.error;
@@ -744,7 +745,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							return null;
 						}
 						if (flight.controller.signal.aborted) return null;
-						const result = await attemptGo(claimed.row, flight.controller, root);
+						const result = await attemptGo(claimed.row, false, flight.controller, root);
 						if (result.kind === "aborted") {
 							await asServer((cleanup) => restoreLost(claimed, false, cleanup), background);
 							throw result.error;

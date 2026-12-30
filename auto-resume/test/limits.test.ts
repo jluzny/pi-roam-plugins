@@ -21,11 +21,12 @@ import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { type PagePerson, within } from "@earendil-works/pi-roam/v1/testing";
 import { Alerts } from "../../alerts/plugin/contract.ts";
 import { type PushService, pushService, testBrowser } from "../../alerts/test/push-service.ts";
-import { AutoResumeSettings } from "../plugin/contract.ts";
+import { AutoResumeSettings, Pause } from "../plugin/contract.ts";
 import {
 	as,
 	makePluginRepo,
 	makeSession,
+	reportFailure,
 	rowOf,
 	sendAsPerson,
 	setEnv,
@@ -185,6 +186,88 @@ it("alerts once when auto-resume gives up after 8 automatic tries", async () => 
 	assert.equal(phone.alerts()[1]!.body, "Stopped: couldn't resume; needs you");
 	await quiet();
 	assert.equal(service.got.length, 2, "one alert for the failure and one for stopping");
+});
+
+it("alerts again when a new limit hits within 4 hours after a successful resume", async () => {
+	const { session } = await makeSession(world, "Work", [failure(LIMIT(RESET_IN(1500))), "All done."]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	await poll(() => phone.alerts().length >= 2);
+	assert.equal(phone.alerts()[1]!.body, "Finished: All done.");
+	const sent = await waitRow(world, session, (row) => row?.state === "sent");
+	assert.ok(sent !== null);
+	await reportFailure(world, session, {
+		conversation: sent.conversation,
+		task: sent.task + 1,
+		first: sent.first,
+		byPerson: false,
+		provider: sent.provider,
+		model: sent.model,
+		failedAt: epochNow(),
+		resetAt: (epochNow() + 60_000) as never,
+		verdict: "limit",
+	});
+	await poll(() => phone.alerts().length >= 3);
+	assert.match(phone.alerts()[2]!.body!, /^Failed: the model didn't answer\. Paused until /);
+	await quiet();
+	assert.equal(service.got.length, 3, "the later limit alerted");
+});
+
+it("alerts when a resumed run worked and then hits the next limit", async () => {
+	const { session } = await makeSession(world, "Work", [
+		failure(LIMIT(RESET_IN(1500))),
+		'!call codemode {"code":"return 1;"}',
+		failure(LIMIT(RESET_IN(60_000))),
+	]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	await poll(() => phone.alerts().length >= 1);
+	assert.match(phone.alerts()[0]!.body!, /Paused until /);
+	await poll(() => phone.alerts().length >= 2);
+	assert.match(phone.alerts()[1]!.body!, /^Failed: the model didn't answer\. Paused until /);
+	await quiet();
+	assert.equal(service.got.length, 2, "the resumed run's later limit alerted once");
+});
+
+it("alerts when Resume now hits the limit", async () => {
+	const { session } = await makeSession(world, "Work", [
+		failure(LIMIT(RESET_IN(60_000))),
+		failure(LIMIT(RESET_IN(60_000))),
+	]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	await poll(() => phone.alerts().length >= 1);
+	const row = await waitRow(world, session, (r) => r?.state === "waiting");
+	assert.ok(row !== null);
+	await as(world, world.owner, async (ctx) => {
+		const ref = await ctx.get(Pause, { session, conversation: row.conversation });
+		const send = withTicks(ref, "send");
+		assert.ok(send !== undefined);
+		await send.resumeNow(ctx);
+	});
+	await poll(() => phone.alerts().length >= 2);
+	assert.match(phone.alerts()[1]!.body!, /^Failed: the model didn't answer\. Paused until /);
+	await quiet();
+	assert.equal(service.got.length, 2, "Resume now counts as a person's own try and alerted");
+});
+
+it("alerts when Resume now hits the limit after earlier automatic tries", async () => {
+	const { session } = await makeSession(world, "Work", [
+		failure(LIMIT(RESET_IN(1500))),
+		failure(LIMIT(RESET_IN(60_000))),
+		failure(LIMIT(RESET_IN(60_000))),
+	]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	await poll(() => phone.alerts().length >= 1);
+	const retried = await waitRow(world, session, (r) => r?.state === "waiting" && r.attempts === 1);
+	assert.ok(retried !== null);
+	await as(world, world.owner, async (ctx) => {
+		const ref = await ctx.get(Pause, { session, conversation: retried.conversation });
+		const send = withTicks(ref, "send");
+		assert.ok(send !== undefined);
+		await send.resumeNow(ctx);
+	});
+	await poll(() => phone.alerts().length >= 2);
+	assert.match(phone.alerts()[1]!.body!, /^Failed: the model didn't answer\. Paused until /);
+	await quiet();
+	assert.equal(service.got.length, 2, "the person's Resume now alerted");
 });
 
 async function autoResumeOn(on: boolean): Promise<void> {

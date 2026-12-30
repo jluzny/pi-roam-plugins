@@ -113,6 +113,8 @@ export const FailureReport = obj({
 	resetAt: opt(EpochMs),
 	/** What the error text was: a usage limit or an overload; absent in older test reports means limit. */
 	verdict: opt(oneOf("limit", "overload")),
+	/** True when this is auto-resume's own automatic continue failing again at a limit or overload with no work done. */
+	silent: opt(bool()),
 });
 export type FailureReport = Static<typeof FailureReport>;
 
@@ -120,18 +122,19 @@ export type FailureReport = Static<typeof FailureReport>;
 export const ResumeOutcome = oneOf("sent", "superseded", "model", "notready");
 export type ResumeOutcome = Static<typeof ResumeOutcome>;
 
-/** What a worker's `go` is asked: whose failed task, which lane, and when the work stopped. */
+/** What a worker's `go` is asked: whose failed task, which lane, when the work stopped, and whether the timer sent it. */
 export const GoArgs = obj({
 	conversation: ConversationKey,
 	task: int({ min: 1 }),
 	provider: ProviderId,
 	model: ModelId,
 	from: EpochMs,
+	automatic: opt(bool()),
 });
 export type GoArgs = Static<typeof GoArgs>;
 
 /** The note a resumed conversation carries, without an author: see `worker.ts`. */
-export const NoteData = obj({ from: EpochMs, now: EpochMs });
+export const NoteData = obj({ from: EpochMs, now: EpochMs, automatic: opt(bool()) });
 export type NoteData = Static<typeof NoteData>;
 export const ResumeNote = autoResumePlugin.entry<NoteData>("note");
 

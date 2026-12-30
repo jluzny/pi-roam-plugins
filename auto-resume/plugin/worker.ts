@@ -121,7 +121,7 @@ export default defineFacet((host) => {
 							requestId: noteRequest,
 							entry: {
 								kind: ResumeNote.kind,
-								data: { from: args.from, now },
+								data: { from: args.from, now, ...(args.automatic === true ? { automatic: true } : {}) },
 								model: [{ role: "user", content: [{ type: "text", text }], timestamp: now }],
 							},
 						});
@@ -206,6 +206,7 @@ export default defineFacet((host) => {
 			const task = Number(end.taskId);
 			const first = end.first === undefined ? 0 : Number(end.first);
 			if (!Number.isSafeInteger(task) || task < 1 || !Number.isSafeInteger(first) || first < 0) return;
+			const silent = await quietRepeat(end, api, context);
 			await report(
 				{
 					conversation: key,
@@ -216,6 +217,7 @@ export default defineFacet((host) => {
 					model: model.modelId as ModelId,
 					failedAt: now,
 					verdict: classified.verdict,
+					silent,
 					...(classified.resetAt === undefined ? {} : { resetAt: classified.resetAt }),
 				},
 				context,
@@ -248,6 +250,49 @@ export default defineFacet((host) => {
 		});
 	});
 });
+
+/**
+ * Whether this failure is only our own automatic continue failing again before doing any work: the most recent note
+ * is automatic, nothing said or answered came after it, and this failure is a limit or overload. Anything else,
+ * including any doubt, is false so it alerts.
+ */
+async function quietRepeat(end: RunEnd, api: RunEndApi, context: Context): Promise<boolean> {
+	if (end.kind !== "unanswered" || end.last === undefined) return false;
+	let cursor: Readonly<Record<string, unknown>> | undefined;
+	let worked = false;
+	let said = false;
+	for (;;) {
+		const page = await api.entries(
+			{
+				...(end.first === undefined ? {} : { minEntryId: end.first }),
+				maxEntryId: end.last,
+				order: "descending",
+			},
+			100,
+			cursor as never,
+			context,
+		);
+		for (const entry of page.items) {
+			if (entry.kind === ResumeNote.kind) {
+				const automatic =
+					typeof entry.data === "object" && entry.data !== null
+						? (entry.data as { readonly automatic?: unknown }).automatic === true
+						: false;
+				return automatic && !worked && !said;
+			}
+			for (const message of entry.model ?? []) {
+				if (message.role === "user") said = true;
+				if (
+					message.role === "assistant" &&
+					!["error", "aborted", "pending", "deferred"].includes(message.stopReason)
+				)
+					worked = true;
+			}
+		}
+		if (page.next === undefined) return false;
+		cursor = page.next;
+	}
+}
 
 /** What a provider thing is, as far as the worker knows: its pi-ai type and the name the note calls it. */
 function providerInfo(provider: ProviderId, holding: Holding | undefined | null): { type: string; label: string } {
