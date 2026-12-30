@@ -353,17 +353,20 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			const calling = withAbortSignal(signal, ctx) as typeof ctx;
 			const source = override.value;
 			if (source !== undefined) return awaitWithContext(source(provider, now, ctx), withAbortSignal(signal, ctx));
-			return readProviderUsage({
-				provider,
-				now,
-				fetch: (url, init) => globalThis.fetch(url, init),
-				context: calling,
-				lookup: {
-					kindOf: (p) => things.kindOf({ thing: p as unknown as ThingId }, ctx),
-					hold: async (p) =>
-						(await asProvider({ workspace: PI_WORKSPACE, thing: p }, ctx)) as unknown as LiveProviderRef,
-				},
-			});
+			return awaitWithContext(
+				readProviderUsage({
+					provider,
+					now,
+					fetch: (url, init) => globalThis.fetch(url, init),
+					context: calling,
+					lookup: {
+						kindOf: (p) => things.kindOf({ thing: p as unknown as ThingId }, calling),
+						hold: async (p) =>
+							(await asProvider({ workspace: PI_WORKSPACE, thing: p }, calling)) as unknown as LiveProviderRef,
+					},
+				}),
+				withAbortSignal(signal, ctx),
+			);
 		};
 
 		type Found =

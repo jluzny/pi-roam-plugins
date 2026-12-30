@@ -1,7 +1,7 @@
 // The three usage readers: Claude's sign-in, OpenCode Go and OpenAI Codex, ported from MIT-licensed adapters
 // (see LICENSE-THIRD-PARTY). The fetch and clock are passed in.
 
-import { type Context, type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
+import { awaitWithContext, type Context, type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
 import { builtInKindOf, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { parseTimeValue, RESET_AHEAD_MS } from "./classify.ts";
 import type { Reading } from "./rules.ts";
@@ -202,37 +202,51 @@ export async function readProviderUsage(args: {
 	readonly lookup: LiveLookup;
 }): Promise<ProviderUsage> {
 	const { provider, now, fetch, context, lookup } = args;
-	const kind = await lookup.kindOf(provider);
-	if (kind === null) return { kind: "none" };
-	const type =
-		kind === builtInKindOf("anthropic")?.name
-			? "anthropic"
-			: kind === builtInKindOf("opencode-go")?.name
-				? "opencode-go"
-				: kind === builtInKindOf("openai-codex")?.name
-					? "openai-codex"
-					: undefined;
-	if (type === undefined) return { kind: "none" };
-	const ref = await lookup.hold(provider);
-	try {
-		const info = ref.info.value;
-		if (info.status !== "signedIn") return { kind: "unknown" };
-		const rightMethod = type === "opencode-go" ? "api_key" : "oauth";
-		if (info.method !== rightMethod) return { kind: "none" };
-		if (ref.authorize === undefined) return { kind: "unknown" };
-		const auth = await ref.authorize({}, context);
-		if (auth.auth.baseUrl !== undefined) return { kind: "none" };
-		const key = auth.auth.apiKey;
-		if (key === undefined || key === "") return { kind: "unknown" };
-		const signal = context.abortSignal;
-		if (type === "anthropic") return readClaudeUsageSnapshot({ access: key, now, fetch, signal });
-		if (type === "opencode-go") return readOpenCodeGoUsageSnapshot({ apiKey: key, now, fetch, signal });
-		return readCodexUsageSnapshot({ access: key, now, fetch, signal });
-	} finally {
-		ref.release();
-	}
+	return awaitWithContext(
+		(async () => {
+			const kind = await lookup.kindOf(provider);
+			if (kind === null) return { kind: "none" as const };
+			const type =
+				kind === builtInKindOf("anthropic")?.name
+					? "anthropic"
+					: kind === builtInKindOf("opencode-go")?.name
+						? "opencode-go"
+						: kind === builtInKindOf("openai-codex")?.name
+							? "openai-codex"
+							: undefined;
+			if (type === undefined) return { kind: "none" as const };
+			const holding = lookup.hold(provider);
+			let ref: LiveProviderRef;
+			try {
+				ref = await awaitWithContext(holding, context);
+			} catch (error) {
+				void holding.then(
+					(late) => late.release(),
+					() => {},
+				);
+				throw error;
+			}
+			try {
+				const info = ref.info.value;
+				if (info.status !== "signedIn") return { kind: "unknown" as const };
+				const rightMethod = type === "opencode-go" ? "api_key" : "oauth";
+				if (info.method !== rightMethod) return { kind: "none" as const };
+				if (ref.authorize === undefined) return { kind: "unknown" as const };
+				const auth = await ref.authorize({}, context);
+				if (auth.auth.baseUrl !== undefined) return { kind: "none" as const };
+				const key = auth.auth.apiKey;
+				if (key === undefined || key === "") return { kind: "unknown" as const };
+				const signal = context.abortSignal;
+				if (type === "anthropic") return readClaudeUsageSnapshot({ access: key, now, fetch, signal });
+				if (type === "opencode-go") return readOpenCodeGoUsageSnapshot({ apiKey: key, now, fetch, signal });
+				return readCodexUsageSnapshot({ access: key, now, fetch, signal });
+			} finally {
+				ref.release();
+			}
+		})(),
+		context,
+	);
 }
-
 /** Claude's sign-in windows before model scoping: `limits` when present, else the older per-window fields. */
 export async function readClaudeUsageSnapshot(args: {
 	readonly access: string;

@@ -1,13 +1,14 @@
 // Pure: the three usage readers and what their answers mean, with a stand-in fetch and time.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, type EpochMs, epochOf, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { builtInKindOf, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import {
 	codexAccountId,
 	evaluateUsage,
 	type FetchLike,
 	type LiveLookup,
+	type LiveProviderRef,
 	readClaudeUsage,
 	readCodexUsage,
 	readOpenCodeGoUsage,
@@ -82,6 +83,41 @@ describe("the live provider path", () => {
 		assert.deepEqual([held, authorized, released], [1, 1, 1]);
 		assert.equal(mock.calls[0]?.url, "https://api.anthropic.com/api/oauth/usage");
 		assert.equal(headersOf(mock.calls[0]!.init).authorization, "Bearer claude-access");
+	});
+
+	it("stops waiting when its context aborts while finding or holding the provider", async () => {
+		for (const where of ["kind", "hold"] as const) {
+			const controller = new AbortController();
+			const hanging = new Promise<never>(() => {});
+			const held: LiveProviderRef = {
+				info: { value: { status: "signedIn", method: "oauth" } },
+				authorize: async () => ({ auth: { apiKey: "key" } }),
+				release: () => {},
+			};
+			const call = readProviderUsage({
+				provider,
+				now: NOW,
+				fetch: fake(() => json({})).fetch,
+				context: withAbortSignal(controller.signal, context),
+				lookup: {
+					kindOf: async () => (where === "kind" ? hanging : claudeKind),
+					hold: async () => (where === "hold" ? hanging : held),
+				},
+			});
+			const timer = setTimeout(() => controller.abort(), 20);
+			try {
+				const outcome = await Promise.race([
+					call.then(
+						() => "finished" as const,
+						() => "aborted" as const,
+					),
+					new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 300)),
+				]);
+				assert.equal(outcome, "aborted", `the provider lookup (${where}) stops when its context aborts`);
+			} finally {
+				clearTimeout(timer);
+			}
+		}
 	});
 
 	it("uses the right sign-in and refuses a custom base URL before any fetch", async () => {
