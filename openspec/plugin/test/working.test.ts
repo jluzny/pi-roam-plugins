@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import type { Change, Project } from "../contract.ts";
+import type { Archived, Change, Project } from "../contract.ts";
 import { type Agent, changesFor, type Where, workersIn } from "../working.ts";
 import type { Worker } from "../working-context.ts";
 
@@ -247,6 +247,180 @@ describe("which change an agent is on", () => {
 		assert.deepEqual(named([]), ["harbor-7-docs"]);
 		assert.deepEqual(named(["harbor-7"]), ["harbor-7"]);
 		assert.deepEqual(named(["harbor-7-docs"]), ["harbor-7-docs"]);
+	});
+});
+
+describe("plan tasks with no change folder yet", () => {
+	const plan = (tasks: readonly string[]): Partial<Project> => ({
+		plan: { path: "/work/demo/PLAN.md", stamp: "p1", tasks: [...tasks] },
+	});
+	const mainFolder = { checkouts: [{ folder: "/work/demo", changes: [] as string[] }] };
+	const worktree = (name: string, branch: string) => ({
+		checkouts: [
+			{ folder: "/work/demo", changes: [] as string[] },
+			{ folder: `/work/demo/.worktrees/${name}`, changes: [] as string[], worktree: name, branch },
+		],
+	});
+	const gone = (id: string, name: string): Archived => ({
+		id,
+		name,
+		date: "2026-12-01",
+		path: `/work/demo/openspec/changes/archive/${id}`,
+		artifacts: [],
+		done: 0,
+		total: 0,
+		stamp: "a1",
+	});
+
+	it("marks a task by a subagent's name, a session's name, and a worktree's folder or branch", () => {
+		const at = where(["dock-2-gate"], {}, { ...plan(["H8-BRIEF-20"]), ...mainFolder });
+		assert.deepEqual(
+			changesFor(
+				agent({ main: false, conversation: sub, name: "h8-brief-20-architect", sessionName: "Dock brief" }),
+				at,
+			),
+			["H8-BRIEF-20"],
+		);
+		assert.deepEqual(changesFor(agent({ sessionName: "H8-BRIEF-20 brief", name: "H8-BRIEF-20 brief" }), at), [
+			"H8-BRIEF-20",
+		]);
+		const folder = "/work/demo/.worktrees/h8-brief-20";
+		const byFolder = where([], {}, { ...plan(["H8-BRIEF-20"]), ...worktree("h8-brief-20", "main-work") });
+		assert.deepEqual(changesFor(agent({ folder, sessionName: "Dock brief", name: "Dock brief" }), byFolder), [
+			"H8-BRIEF-20",
+		]);
+		const byBranch = where([], {}, { ...plan(["H8-BRIEF-20"]), ...worktree("brief-work", "anna/h8-brief-20") });
+		assert.deepEqual(
+			changesFor(
+				agent({ folder: "/work/demo/.worktrees/brief-work", sessionName: "Dock brief", name: "Dock brief" }),
+				byBranch,
+			),
+			["H8-BRIEF-20"],
+		);
+	});
+
+	it("does not match a task id's prefix, nor let a bare milestone take it on", () => {
+		const at = where([], {}, { ...plan(["H8-BRIEF-20", "H8-BRIEF-2"]), ...mainFolder });
+		assert.deepEqual(changesFor(agent({ sessionName: "H8-BRIEF-2 work", name: "H8-BRIEF-2 work" }), at), [
+			"H8-BRIEF-2",
+		]);
+		assert.deepEqual(
+			changesFor(
+				agent({ main: false, conversation: sub, name: "h8-brief-2-reviewer", sessionName: "Dock brief" }),
+				at,
+			),
+			["H8-BRIEF-2"],
+		);
+		assert.deepEqual(changesFor(agent({ sessionName: "H8", name: "H8" }), at), []);
+		const only20 = where(["dock-2-gate"], {}, { ...plan(["H8-BRIEF-20"]), ...mainFolder });
+		assert.deepEqual(changesFor(agent({ sessionName: "h8-brief-2 work", name: "h8-brief-2 work" }), only20), []);
+		assert.deepEqual(changesFor(agent({ sessionName: "H8", name: "H8" }), only20), []);
+		const byFolder = where([], {}, { ...plan(["H8-BRIEF-20"]), ...worktree("h8-brief-2", "h8-brief-2") });
+		assert.deepEqual(
+			changesFor(
+				agent({ folder: "/work/demo/.worktrees/h8-brief-2", sessionName: "Dock brief", name: "Dock brief" }),
+				byFolder,
+			),
+			[],
+		);
+	});
+
+	it("takes a worktree named exactly a task id instead of the checkout's issue-number change", () => {
+		const at = where(
+			["dock-42-a"],
+			{},
+			{
+				...plan(["DOCK-42-B"]),
+				checkouts: [
+					{ folder: "/work/demo", changes: [] },
+					{
+						folder: "/work/demo/.worktrees/dock-42-b",
+						changes: ["dock-42-a"],
+						worktree: "dock-42-b",
+						branch: "dock-42-b",
+					},
+				],
+			},
+		);
+		const tree = "/work/demo/.worktrees/dock-42-b";
+		const inTree = (name: string) => changesFor(agent({ folder: tree, sessionName: "Dock brief", name }), at);
+		assert.deepEqual(inTree("Dock brief"), ["DOCK-42-B"]);
+		assert.deepEqual(inTree("dock-42-b-writer"), ["DOCK-42-B"]);
+		// A branch named exactly the task id counts too.
+		const byBranch = where(
+			["dock-42-a"],
+			{},
+			{
+				...plan(["DOCK-42-B"]),
+				checkouts: [
+					{ folder: "/work/demo", changes: [] },
+					{
+						folder: "/work/demo/.worktrees/brief-tree",
+						changes: ["dock-42-a"],
+						worktree: "brief-tree",
+						branch: "anna/dock-42-b",
+					},
+				],
+			},
+		);
+		assert.deepEqual(
+			changesFor(
+				agent({ folder: "/work/demo/.worktrees/brief-tree", sessionName: "Dock brief", name: "Dock brief" }),
+				byBranch,
+			),
+			["DOCK-42-B"],
+		);
+	});
+
+	it("is one mark once a change folder exists, and none for an archived change", () => {
+		const withChange = where(
+			["h8-brief-20"],
+			{},
+			{
+				...plan(["H8-BRIEF-20"]),
+				checkouts: [
+					{ folder: "/work/demo", changes: [] },
+					{
+						folder: "/work/demo/.worktrees/h8-brief-20",
+						changes: ["h8-brief-20"],
+						worktree: "h8-brief-20",
+						branch: "h8-brief-20",
+					},
+				],
+			},
+		);
+		assert.deepEqual(
+			changesFor(
+				agent({ main: false, conversation: sub, name: "h8-brief-20-architect", sessionName: "Dock brief" }),
+				withChange,
+			),
+			["h8-brief-20"],
+		);
+		assert.deepEqual(
+			changesFor(
+				agent({ folder: "/work/demo/.worktrees/h8-brief-20", sessionName: "Dock brief", name: "Dock brief" }),
+				withChange,
+			),
+			["h8-brief-20"],
+		);
+		// A task id that is the change folder's prefix: the same mark, once.
+		const slice = where(["h8-brief-20-slices"], {}, { ...plan(["H8-BRIEF-20"]), ...mainFolder });
+		assert.deepEqual(
+			changesFor(
+				agent({ main: false, conversation: sub, name: "h8-brief-20-architect", sessionName: "Dock brief" }),
+				slice,
+			),
+			["h8-brief-20-slices"],
+		);
+		const archived = where(
+			[],
+			{},
+			{ ...plan(["H8-BRIEF-20"]), archived: [gone("2026-12-01-h8-brief-20", "h8-brief-20")], ...mainFolder },
+		);
+		assert.deepEqual(
+			changesFor(agent({ sessionName: "H8-BRIEF-20 brief", name: "H8-BRIEF-20 brief" }), archived),
+			[],
+		);
 	});
 });
 

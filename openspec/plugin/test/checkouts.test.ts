@@ -105,6 +105,11 @@ describe("a project's checkouts", () => {
 		assert.deepEqual(by.get(join(repo, ".worktrees/dock-2-light")), ["dock-2-light"]);
 		assert.deepEqual(by.get(join(repo, ".worktrees/light-work")), ["dock-3-sign"]);
 		assert.deepEqual(by.get(far), ["dock-5-far"]);
+		// A linked worktree also carries its folder's name and branch; the main folder is nobody's worktree.
+		const named = new Map(read.checkouts?.map((checkout) => [checkout.folder, [checkout.worktree, checkout.branch]]));
+		assert.deepEqual(named.get(repo), [undefined, undefined]);
+		assert.deepEqual(named.get(join(repo, ".worktrees/dock-2-light")), ["dock-2-light", "release-1"]);
+		assert.deepEqual(named.get(join(repo, ".worktrees/light-work")), ["light-work", "anna/dock-3-sign"]);
 	});
 
 	it("leaves out a detached worktree", async () => {
