@@ -40,6 +40,7 @@ import {
 	onReport,
 	type Reading,
 	retriedRow,
+	sameLane,
 	sentRow,
 	timerCapMs,
 	timingFromEnv,
@@ -389,6 +390,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						tx.put(table, row);
 						for (const other of rows) {
 							if (other.session === session && other.conversation === report.conversation) continue;
+							if (!sameLane(other, row)) continue;
 							const moved = movedInLane(other, row.sendAt, now, t);
 							if (moved !== undefined) tx.put(table, moved);
 						}

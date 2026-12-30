@@ -95,6 +95,35 @@ it("stops after 8 looks while closed with no reset known", async () => {
 	assert.equal((await rowOf(world, session))?.attempts, 8, "no more tries once blocked");
 });
 
+it("a failure in one provider and model leaves another lane's send time alone", async () => {
+	const a = await makeIdleSession();
+	const b = await makeIdleSession();
+	const closed = epochOf(epochNow() + 60_000);
+	setUsage(async () => ({ kind: "closed", resetAt: closed }));
+	await reportFailure(
+		world,
+		b.session,
+		report({ task: 1, provider: "provider-b" as ProviderId, model: "model-b" as ModelId }),
+	);
+	const before = await waitRow(world, b.session, (r) => r?.seenClosed);
+	assert.ok(before !== null);
+	const day = 24 * 60 * 60 * 1000;
+	await reportFailure(
+		world,
+		a.session,
+		report({
+			task: 1,
+			provider: "provider-a" as ProviderId,
+			model: "model-a" as ModelId,
+			resetAt: epochOf(epochNow() + 18 * day),
+		}),
+	);
+	await waitRow(world, a.session, (r) => r?.task === 1);
+	const after = await rowOf(world, b.session);
+	assert.ok(after !== null);
+	assert.equal(after.sendAt, before.sendAt, "another provider and model must not delay this row");
+});
+
 it("deletes a row on Cancel, on switching off, archive and removal", async () => {
 	const { session, workspace } = await makeIdleSession();
 	const closed = epochOf(epochNow() + 60_000);
