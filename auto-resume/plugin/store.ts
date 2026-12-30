@@ -49,10 +49,13 @@ import {
 } from "./contract.ts";
 import { autoResumePlugin } from "./plugin.ts";
 import {
+	causeOfKind,
 	GO_TIMEOUT_MS,
 	gaveBackRow,
+	isTroubleKind,
 	keepMs,
 	keptOut,
+	kindOfReport,
 	laneMs,
 	MAX_ATTEMPTS,
 	movedInLane,
@@ -60,6 +63,7 @@ import {
 	oldestFirst,
 	onReading,
 	onReport,
+	type PausedKind,
 	READ_TIMEOUT_MS,
 	type Reading,
 	retriedRow,
@@ -77,6 +81,7 @@ import {
 	type ProviderUsage,
 	readProviderUsageReport,
 	type UsageRead,
+	windowResetPassedSince,
 } from "./usage.ts";
 
 /** The server's internal store: the switch, the rows, and what the remotes call. Trusted code only. */
@@ -110,8 +115,8 @@ const Setting = autoResumePlugin.document("setting", {
 	checkpointWhen: () => true,
 });
 
-/** One row per paused conversation: no error text, prompt or token is ever put here. */
-const Paused = autoResumePlugin.table("paused", {
+/** One row per paused conversation: no error text, prompt or token is ever put here. Version 1 is the 923b818 shape. */
+export const PausedV1 = autoResumePlugin.table("paused", {
 	version: 1,
 	columns: {
 		session: SessionId,
@@ -132,6 +137,19 @@ const Paused = autoResumePlugin.table("paused", {
 	key: ["session", "conversation"],
 	indexes: { by_state: ["state", "session", "conversation"] },
 });
+const Paused = PausedV1;
+
+/** Beside the unchanged paused table, what each row's failure was; old rows without one count as a limit. */
+export const PausedKinds = autoResumePlugin.table("paused-kinds", {
+	version: 1,
+	columns: {
+		session: SessionId,
+		conversation: str<ConversationKey>(),
+		task: int(),
+		kind: str<PausedKind>(),
+	},
+	key: ["session", "conversation"],
+});
 
 /** A stopped alert saved with its blocked row: still owed when the server stops before sending it. */
 const OwedStops = autoResumePlugin.table("owed-stops", {
@@ -150,6 +168,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(AutoResumeStore, (_params, self) => {
 		const kept = self.document(Setting);
 		const table = self.table(Paused);
+		const kinds = self.table(PausedKinds);
 		const owed = self.table(OwedStops);
 		const things = self.get(Things, {});
 		const runtime = self.registry(ServerRuntime);
@@ -408,10 +427,22 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			for await (const row of tx.rows(table, query(Paused))) rows.push(row);
 			return rows;
 		};
+		type StoredKind = { readonly task: number; readonly kind: PausedKind };
+		const allKinds = async (tx: Tx): Promise<Map<string, StoredKind>> => {
+			const found = new Map<string, StoredKind>();
+			for await (const row of tx.rows(kinds, query(PausedKinds)))
+				found.set(flightKey(row.session, row.conversation), { task: row.task, kind: row.kind as PausedKind });
+			return found;
+		};
+		const kindFor = (stored: ReadonlyMap<string, StoredKind>, row: PausedRow): PausedKind => {
+			const found = stored.get(flightKey(row.session, row.conversation));
+			return found !== undefined && found.task === row.task ? found.kind : "limit";
+		};
 		const clearRows = (ctx: Context) =>
 			self.tx(async (tx) => {
 				const rows = await allRows(tx);
 				for (const row of rows) tx.delete(table, keyOf(row));
+				for await (const kind of tx.rows(kinds, query(PausedKinds))) tx.delete(kinds, keyOf(kind));
 				for (const stop of await allOwed(tx)) tx.delete(owed, owedKeyOf(stop));
 				return null;
 			}, ctx);
@@ -434,6 +465,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					return false;
 				if (next === null) {
 					tx.delete(table, keyOf(row));
+					tx.delete(kinds, keyOf(row));
 					tx.delete(owed, keyOf(row));
 				} else {
 					tx.put(table, next);
@@ -448,6 +480,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				const current = await tx.get(table, keyOf(row));
 				if (current !== undefined && current.task === row.task) {
 					tx.delete(table, keyOf(row));
+					tx.delete(kinds, keyOf(row));
 					tx.delete(owed, keyOf(row));
 				}
 				return null;
@@ -538,6 +571,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			automatic: boolean,
 			controller: AbortController,
 			ctx: Ctx<PiRoamPrincipal>,
+			cause?: "connection" | "server",
 		): Promise<Attempt> => {
 			const timeout = timeoutFromEnv("PI_AUTO_RESUME_GO_MS", GO_TIMEOUT_MS);
 			const timeoutSignal = AbortSignal.timeout(timeout);
@@ -578,6 +612,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							model: row.model,
 							from: row.failedAt,
 							automatic,
+							...(cause === undefined ? {} : { cause }),
 						},
 						calling,
 					);
@@ -638,7 +673,11 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		const lookup = async (row: PausedRow, now: EpochMs, ctx: Ctx<PiRoamPrincipal>): Promise<Found> => {
 			const t = timings();
 			const cached = usageCache.get(row.provider);
-			if (cached !== undefined && now - cached.at < usageMs(t)) {
+			if (
+				cached !== undefined &&
+				now - cached.at < usageMs(t) &&
+				!windowResetPassedSince(cached.read.usage, cached.at, now)
+			) {
 				if (cached.read.usage.kind === "none" || row.failedAt < cached.at) {
 					return { kind: "read", reading: evaluateUsage(cached.read.usage, row.model, now) };
 				}
@@ -671,7 +710,9 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				return;
 			}
 			const now0 = epochNow();
-			let rows = await self.tx((tx) => allRows(tx), ctx);
+			const loaded = await self.tx(async (tx) => ({ rows: await allRows(tx), kinds: await allKinds(tx) }), ctx);
+			let rows = loaded.rows;
+			const kindsAtStart = loaded.kinds;
 			const goneSessions = new Set<string>();
 			const sessions = [...new Set(rows.map((r) => r.session))];
 			if (sessions.length > 0) {
@@ -688,7 +729,10 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				await self.tx(async (tx) => {
 					for (const row of gone) {
 						const current = await tx.get(table, keyOf(row));
-						if (current !== undefined && current.task === row.task) tx.delete(table, keyOf(row));
+						if (current !== undefined && current.task === row.task) {
+							tx.delete(table, keyOf(row));
+							tx.delete(kinds, keyOf(row));
+						}
 					}
 				}, ctx);
 				rows = rows.filter((r) => !drop.has(`${r.session}/${r.conversation}/${r.task}`));
@@ -716,7 +760,10 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					}
 				}
 				const now = epochNow();
-				const found = await lookup(first, now, ctx);
+				const kind = kindFor(kindsAtStart, first);
+				const found: Found = isTroubleKind(kind)
+					? { kind: "read", reading: { kind: "none" } }
+					: await lookup(first, now, ctx);
 				if (found.kind === "wait") {
 					await replaceRow(first, { ...first, nextAt: found.at }, ctx);
 					continue;
@@ -749,7 +796,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						if (other.nextAt <= attempted) await replaceRow(other, { ...other, nextAt: laneUntil }, ctx);
 					}
 					if (flight.controller.signal.aborted) continue;
-					const result = await attemptGo(claimed.row, true, flight.controller, ctx);
+					const result = await attemptGo(claimed.row, true, flight.controller, ctx, causeOfKind(kind));
 					if (result.kind === "aborted") {
 						await asServer((root) => restoreLost(claimed, true, root), background);
 						throw result.error;
@@ -870,6 +917,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 								provider: report.provider,
 								model: report.model,
 								failedAt: report.failedAt,
+								verdict: report.verdict ?? "limit",
 								...(report.resetAt === undefined ? {} : { resetAt: report.resetAt }),
 							},
 							now,
@@ -877,6 +925,12 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							t,
 						);
 						tx.put(table, row);
+						tx.put(kinds, {
+							session,
+							conversation: report.conversation,
+							task: report.task,
+							kind: kindOfReport(report.verdict ?? "limit", report.cause),
+						});
 						if (row.state === "blocked") {
 							if (prev?.state !== "blocked" || prev.task !== row.task) oweStop(tx, row);
 						} else {
@@ -900,7 +954,15 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					const flight = beginFlight(session, conversation);
 					if (flight === null) return null;
 					try {
-						const row = await self.tx((tx) => tx.get(table, keyOf({ session, conversation })), root);
+						const looked = await self.tx(async (tx) => {
+							const row = await tx.get(table, keyOf({ session, conversation }));
+							if (row === undefined) return { row: undefined, kind: "limit" as PausedKind };
+							const kindRow = await tx.get(kinds, keyOf({ session, conversation }));
+							const kind: PausedKind =
+								kindRow !== undefined && kindRow.task === row.task ? (kindRow.kind as PausedKind) : "limit";
+							return { row, kind };
+						}, root);
+						const row = looked.row;
 						if (row === undefined || row.state === "sent" || row.state === "sending") return null;
 						const claimed = await claimRow(row, true, root);
 						if (claimed === null) return null;
@@ -909,7 +971,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							return null;
 						}
 						if (flight.controller.signal.aborted) return null;
-						const result = await attemptGo(claimed.row, false, flight.controller, root);
+						const result = await attemptGo(claimed.row, false, flight.controller, root, causeOfKind(looked.kind));
 						if (result.kind === "aborted") {
 							await asServer((cleanup) => restoreLost(claimed, false, cleanup), background);
 							throw result.error;
@@ -940,6 +1002,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					abortFlight(session, conversation);
 					await self.tx(async (tx) => {
 						tx.delete(table, keyOf({ session, conversation }));
+						tx.delete(kinds, { session, conversation });
 						tx.delete(owed, { session, conversation });
 					}, root);
 					wake();
@@ -1042,6 +1105,9 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					await self.tx(async (tx) => {
 						for await (const row of tx.rows(table, query(Paused))) {
 							if (row.session === session) tx.delete(table, keyOf(row));
+						}
+						for await (const kind of tx.rows(kinds, query(PausedKinds))) {
+							if (kind.session === session) tx.delete(kinds, keyOf(kind));
 						}
 						for (const stop of await allOwed(tx)) if (stop.session === session) tx.delete(owed, owedKeyOf(stop));
 					}, root);

@@ -2,6 +2,8 @@
 
 Live collaborative task checklists stored as Chord things, with a session side pane, header progress badge, race-free partial edits, and compaction-resilient context injection.
 
+![A checklist for a user guide beside its chat, two of five tasks done](docs/screenshot.png)
+
 ## What it adds
 
 - **Task list** (`powerpack.tasks.list`): persistent checklist holding up to 64 items (`pending`, `in_progress`, `completed`, `blocked`, `cancelled`) with priorities and notes.

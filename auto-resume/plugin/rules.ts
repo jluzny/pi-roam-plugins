@@ -12,6 +12,9 @@ export const MAX_ATTEMPTS = 8;
 /** Fixed intervals in minutes, by attempt (the last one repeats). */
 export const FIXED_MINUTES = [5, 15, 30, 60] as const;
 
+/** Fixed intervals in minutes for server errors and dropped connections (the last one repeats). */
+export const TROUBLE_MINUTES = [1, 5, 15, 30, 60] as const;
+
 /** How long after a reset to wait before sending. */
 export const MARGIN_SECONDS = 30;
 
@@ -89,6 +92,8 @@ export function timingFromEnv(env: Readonly<Record<string, string | undefined>> 
 
 export const fixedMs = (attempts: number, t: Timing): number =>
 	FIXED_MINUTES[Math.min(Math.max(attempts, 0), FIXED_MINUTES.length - 1)]! * t.minuteMs;
+export const troubleMs = (attempts: number, t: Timing): number =>
+	TROUBLE_MINUTES[Math.min(Math.max(attempts, 0), TROUBLE_MINUTES.length - 1)]! * t.minuteMs;
 export const marginMs = (t: Timing): number => MARGIN_SECONDS * t.secondMs;
 export const lookMs = (t: Timing): number => LOOK_MINUTES * t.minuteMs;
 export const recheckMs = (t: Timing): number => RECHECK_MINUTES * t.minuteMs;
@@ -115,7 +120,27 @@ export type ReportInput = {
 	readonly model: ModelId;
 	readonly failedAt: EpochMs;
 	readonly resetAt?: EpochMs;
+	readonly verdict?: "limit" | "overload" | "trouble";
 };
+
+/** What a paused row's failure was: a limit, an overload, or which kind of trouble. */
+export type PausedKind = "limit" | "overload" | "connection" | "server";
+
+/** The stored kind of a report's verdict and trouble cause. */
+export function kindOfReport(verdict: "limit" | "overload" | "trouble", cause?: "connection" | "server"): PausedKind {
+	if (verdict !== "trouble") return verdict;
+	return cause === "server" ? "server" : "connection";
+}
+
+/** Whether a stored kind is a server error or dropped connection. */
+export function isTroubleKind(kind: PausedKind): boolean {
+	return kind === "connection" || kind === "server";
+}
+
+/** The trouble cause of a stored kind, if it is one. */
+export function causeOfKind(kind: PausedKind): "connection" | "server" | undefined {
+	return kind === "connection" || kind === "server" ? kind : undefined;
+}
 
 /** The row a report makes, taking over the count a previous row of the same conversation had. */
 export function onReport(
@@ -126,16 +151,20 @@ export function onReport(
 	t: Timing,
 ): PausedRow {
 	let attempts = prev?.attempts ?? 0;
-	if (
-		prev !== undefined &&
-		((report.byPerson && report.first !== prev.first) || now - prev.failedAt > resetAgeMs(t))
-	) {
+	const anchor = prev === undefined ? 0 : prev.resetAt === 0 ? Math.max(prev.failedAt, prev.sendAt) : prev.failedAt;
+	if (prev !== undefined && ((report.byPerson && report.first !== prev.first) || now - anchor > resetAgeMs(t))) {
 		attempts = 0;
 	}
 	const failedAt = epochOf(Math.min(report.failedAt, now));
+	const trouble = report.verdict === "trouble";
 	const resetAt =
-		report.resetAt !== undefined && acceptReset(report.resetAt, failedAt, now) ? report.resetAt : epochOf(0);
-	const sendAt = resetAt !== 0 ? epochPlus(resetAt, marginMs(t)) : epochPlus(now, fixedMs(attempts, t));
+		!trouble && report.resetAt !== undefined && acceptReset(report.resetAt, failedAt, now)
+			? report.resetAt
+			: epochOf(0);
+	const sendAt =
+		resetAt !== 0
+			? epochPlus(resetAt, marginMs(t))
+			: epochPlus(now, trouble ? troubleMs(attempts, t) : fixedMs(attempts, t));
 	return {
 		session,
 		conversation: report.conversation,

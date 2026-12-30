@@ -2,6 +2,8 @@
 
 Web search and page fetch for the agents, through Tavily and Exa.
 
+![An agent searched the web and answered with three linked sources](docs/screenshot.png)
+
 ## What it adds
 
 - **Web tools** (kind `web-tools.tools`): a configuration thing with two switches, `search` (gives `web_search`)

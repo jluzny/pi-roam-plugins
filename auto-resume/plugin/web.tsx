@@ -121,10 +121,16 @@ function PauseChip({
 /** The muted transcript line of a resumed conversation. */
 function ResumeNoteRow({ entry }: EntryRendererProps<NoteData>) {
 	const { t } = useMessages(messages);
-	const { from, now } = entry.data;
+	const { from, now, cause } = entry.data;
+	const text =
+		cause === "connection"
+			? t("resumedAfterConnection", from, now)
+			: cause === "server"
+				? t("resumedAfterServerError", from, now)
+				: t("resumedAfterLimit", from, now);
 	return (
 		<div className={styles.note} data-auto-resume-note="">
-			{t("resumedAfterLimit", from, now)}
+			{text}
 		</div>
 	);
 }

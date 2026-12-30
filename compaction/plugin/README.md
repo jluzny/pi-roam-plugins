@@ -3,6 +3,8 @@
 Pi summarizes a conversation when its model's context is nearly full. With a context of a million tokens that is very
 late: every step re-reads it all. This starts the summary at a size you choose, 400,000 tokens unless you change it.
 
+![The Compaction settings: summarize after 400,000 tokens](docs/screenshot.png)
+
 - **Setting:** Pi's Settings → **Compaction** → **Summarize after**. It applies to every session, from its agent's next
   step. **Only when nearly full** leaves it to Pi.
 - **A limit to stop at:** **Stop and summarize at** makes the agent wait for the summary once the conversation is

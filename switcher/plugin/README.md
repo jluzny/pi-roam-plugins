@@ -2,7 +2,7 @@
 
 Ctrl+Tab for Pi Roam's sessions and subagents, modelled on a switcher made for the herdr desktop app.
 
-![The switcher](../docs/switcher.png)
+![The switcher over a chat: one session failed, one needs you, two are working](docs/screenshot.png)
 
 ## Use
 

@@ -86,6 +86,7 @@ export default defineFacet((host) => {
 		{
 			admit: (_params, principal) =>
 				constant(principal.kind === "worker" ? allow({}) : deny("auto-resume: only a session's worker reports")),
+			accepts: { 1: { methods: { failed: { args: (args) => args } } } },
 		},
 	);
 	host.serve(

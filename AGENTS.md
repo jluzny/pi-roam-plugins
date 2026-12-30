@@ -53,6 +53,18 @@ Ordinary folders, linked to their upstream's history. Keep their `LICENSE` (the 
 - openspec's server tests need a real `openspec` on `PATH`: mise's shim has no version in temporary folders.
   `PATH=$(dirname "$(cd <project> && mise which openspec)"):$PATH`.
 
+## Documentation
+- `README.md` files are for people deciding whether to use a plugin and how: what it does for them, one picture, install,
+  use, good to know. About one screen, everyday words, no code names.
+- Everything deeper goes to `<name>/plugin/docs/<topic>.md`: how it works, exact rules, formats, limits, tests. Pi's agents
+  read these by topic (`pi__docs__tools__read`, id `<plugin name>:<topic>`), so start each with a `# Title` and one short
+  paragraph, and use headings that say what follows.
+- Each plugin has one large picture on its page (`<name>/plugin/docs/screenshot.png`, 1600 px wide) and a small one on the
+  root README (`docs/images/<name>.png`, 640x480). They show invented data, in the light theme, and have alt text.
+- In subtrees keep upstream's README, but for the picture, unless ours differs a lot: each change makes merges harder.
+- `mnemosyne/` is retired: kept for its history and tests, not in `chord.plugins`, so no Pi installs it.
+- After a Pi Roam update look first at `switcher`, which reads marks in Pi's own page.
+
 ## Setup
 - Node: `export PATH=$HOME/.local/share/pi/install/current/node/bin:$HOME/.local/bin:$PATH` (26.15.1). No global npx.
 - `./setup.sh` fills `node_modules` with tsc, biome, the test tools and a copy of the installed Pi Roam. Don't run npm

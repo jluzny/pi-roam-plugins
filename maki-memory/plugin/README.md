@@ -3,6 +3,8 @@
 [maki](https://github.com/tontinton/maki)'s project memory for Pi Roam. Agents in Pi Roam and in maki read and write
 the same notes.
 
+![A project's memory notes with their tags](docs/screenshot.png)
+
 ## What you get
 
 - A `memory` tool for every session's agent and subagents, with maki's commands (`list`, `read`, `write`, `append`,

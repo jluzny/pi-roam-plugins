@@ -1,73 +1,137 @@
 # Pi Roam plugins
 
-The plugins I use in [Pi Roam](https://pi.dev).
+Eight plugins for [Pi Roam](https://pi.dev/roam): get told when an agent needs you, let work go on after a usage limit,
+and see your project's plan beside the chat.
 
-| Folder | What it does | Source |
-| --- | --- | --- |
-| [`alerts`](alerts/plugin/README.md) | Push alerts on phone and desktop when an agent needs you, fails or finishes | [jan-bures](https://github.com/jan-bures/pi-roam-plugins) |
-| [`auto-resume`](auto-resume/plugin/README.md) | Resumes a session's main agent after a usage limit, once the limit's window is open again | this repository |
-| [`compaction`](compaction/plugin/README.md) | Long conversations summarized earlier, from a size you choose | [jan-bures](https://github.com/jan-bures/pi-roam-plugins), with changes |
-| [`maki-memory`](maki-memory/plugin/README.md) | maki's project memory notes, shared with maki | this repository |
-| [`mnemosyne`](mnemosyne/plugin/README.md) — retired, not in `chord.plugins` | Agents search and, if you allow it, save a Hermes profile's long-term memory | this repository |
-| [`openspec`](openspec/plugin/README.md) | A project's OpenSpec changes and specs beside the chat | [Superdao](https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins) (MIT), with changes |
-| [`tasks`](tasks/plugin/README.md) | A session's checklist, shared by the agent and you | [Shariq Riaz](https://github.com/shariqriazz/pi-roam-power-pack) (MIT) |
-| [`switcher`](switcher/plugin/README.md) | Ctrl+Tab through sessions and subagents | this repository |
-| [`web-tools`](web-tools/plugin/README.md) | Web search and page reading for agents, with your Tavily or Exa key | [Irfan Sofyana Putra](https://github.com/irfansofyana/my-pi-roam) (MIT) |
+## The plugins
 
-Each folder has `plugin/`, which Pi runs, and its tests. The plugins work without each other. `mnemosyne` is kept for
-its history and tests but is not listed in `chord.plugins`, so a Pi installing this repository does not get it.
+<table>
+<tr>
+<td width="300"><a href="alerts/plugin/README.md"><img src="docs/images/alerts.png" width="280" alt="Alerts settings with three devices"></a></td>
+<td>
 
-## Install on a Pi
+**[Alerts](alerts/plugin/README.md)**
 
-The repository as one plugin source, pinned to a commit (its `chord.plugins` lists the plugins):
+Your phone or computer tells you when an agent needs you, fails or finishes, also when Pi isn't open.
+
+*Needs Pi over https.*
+
+</td>
+</tr>
+<tr>
+<td width="300"><a href="auto-resume/plugin/README.md"><img src="docs/images/auto-resume.png" width="280" alt="Paused until 19:55, with Resume now and Cancel"></a></td>
+<td>
+
+**[Auto-resume](auto-resume/plugin/README.md)**
+
+A session stopped by a usage limit or a dropped connection goes on by itself.
+
+</td>
+</tr>
+<tr>
+<td width="300"><a href="openspec/plugin/README.md"><img src="docs/images/openspec.png" width="280" alt="A change with 2 of 5 tasks done"></a></td>
+<td>
+
+**[OpenSpec](openspec/plugin/README.md)**
+
+A project's plan beside the chat: what is done, what is next and who is working on it.
+
+*Needs the `openspec` command.*
+
+</td>
+</tr>
+<tr>
+<td width="300"><a href="switcher/plugin/README.md"><img src="docs/images/switcher.png" width="280" alt="A list of sessions, one needs you"></a></td>
+<td>
+
+**[Agent switcher](switcher/plugin/README.md)**
+
+Ctrl+Tab between sessions and subagents. Those that need you stand out.
+
+</td>
+</tr>
+<tr>
+<td width="300"><a href="tasks/plugin/README.md"><img src="docs/images/tasks.png" width="280" alt="A checklist beside a chat"></a></td>
+<td>
+
+**[Task list](tasks/plugin/README.md)**
+
+A checklist for each session that you and the agent share.
+
+</td>
+</tr>
+<tr>
+<td width="300"><a href="compaction/plugin/README.md"><img src="docs/images/compaction.png" width="280" alt="Summarize after 400,000 tokens"></a></td>
+<td>
+
+**[Early compaction](compaction/plugin/README.md)**
+
+Long conversations are summarized sooner, at a size you choose.
+
+</td>
+</tr>
+<tr>
+<td width="300"><a href="web-tools/plugin/README.md"><img src="docs/images/web-tools.png" width="280" alt="An answer with linked sources"></a></td>
+<td>
+
+**[Web tools](web-tools/plugin/README.md)**
+
+Agents can search the web and read pages.
+
+*Needs a Tavily or Exa key.*
+
+</td>
+</tr>
+<tr>
+<td width="300"><a href="maki-memory/plugin/README.md"><img src="docs/images/maki-memory.png" width="280" alt="A list of project notes"></a></td>
+<td>
+
+**[Maki memory](maki-memory/plugin/README.md)**
+
+Project notes that agents keep between sessions, shared with [maki](https://github.com/tontinton/maki).
+
+</td>
+</tr>
+</table>
+
+Press a picture for more. The plugins don't depend on each other: use all of them or only a few. The pictures show an
+invented project.
+
+## Install
+
+You need a running Pi Roam. These are used with version 1.12.
+
+On Pi's **Plugins** page, press **Add plugin** and paste `https://github.com/jluzny/pi-roam-plugins`. Or, in a terminal on
+Pi's computer:
 
 ```sh
-pi-roam plugin install "git:github.com/jluzny/pi-roam-plugins@<commit>" --yes
+pi-roam plugin install https://github.com/jluzny/pi-roam-plugins
 ```
 
-Or list it in the Pi's `pi.json`: `"plugins": { "sources": ["git:github.com/jluzny/pi-roam-plugins@<commit>"] }`.
+This adds all eight. Turn off the ones you don't want on the **Plugins** page.
 
-Or each plugin as a folder of its own:
+> [!IMPORTANT]
+> Plugins run with the same rights as Pi itself. Look through the code before you install it, here and anywhere else.
 
-```sh
-git clone https://github.com/jluzny/pi-roam-plugins ~/Projects/pi-roam-plugins
-cd ~/Projects/pi-roam-plugins
-for plugin in */plugin; do pi-roam plugin install "$PWD/$plugin" --yes; done
-```
+To stay on a version you have checked, add its commit: `git:github.com/jluzny/pi-roam-plugins@<commit>`.
 
-Pi runs the plugins from these folders: keep them where they are. After an edit, **Apply** on the Plugins page (or
-`pi-roam apply`) loads every changed plugin at once.
+## Help and changes
 
-## Work on them
-
-`./setup.sh` once, and after each Pi Roam update. Then `npm run check` and `npm test`, and `npm run test:browser`
-for the tests in a real page. [`AGENTS.md`](AGENTS.md) has the rules and what cost time before.
-
-After a Pi Roam update look first at `switcher`, which reads marks in Pi's own page.
-
-`alerts`, `compaction`, `openspec`, `tasks` and `web-tools` are git subtrees of their sources: `scripts/upstream.sh <name>` merges what is new there.
-A plugin with a repository of its own is not copied here: it is loaded from upstream, or from a fork while we carry a
-patch ([`AGENTS.md`](AGENTS.md), "Third-party plugins").
+Something broken or missing? [Open an issue](https://github.com/jluzny/pi-roam-plugins/issues). To change a plugin, start
+with [AGENTS.md](AGENTS.md): setup, tests and the rules, for people and agents. Each plugin's page links to its details.
 
 ## Credits
 
-Much of the work here is other people's.
+Several of these are other people's work, some with changes made here:
 
-- **Jan Bureš**, [pi-roam-plugins](https://github.com/jan-bures/pi-roam-plugins): `alerts` and `compaction` are his plugins,
-  and this repository began as a fork of his, with its tooling and ways of testing.
-- **Superdao** and [T3 Labs](https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins): `openspec` is their
-  `openspec-view`.
-- **Shariq Riaz**, [pi-roam-power-pack](https://github.com/shariqriazz/pi-roam-power-pack): `tasks` is his plugin.
-- **Irfan Sofyana Putra**, [my-pi-roam](https://github.com/irfansofyana/my-pi-roam): `web-tools` is his plugin.
-- **Tony Solomonik**: `maki-memory` is a port of the memory plugin of his maki.
-- **Dan Bachelder**, [pi-roam-threads](https://github.com/dbachelder/pi-roam-threads): `switcher` adapts his work to
-  tell what is waiting for you.
+- **Alerts** and **Early compaction** by [Jan Bureš](https://github.com/jan-bures/pi-roam-plugins). This repository began
+  as a fork of his.
+- **OpenSpec** by [Superdao and T3 Labs](https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins)
+- **Task list** by [Shariq Riaz](https://github.com/shariqriazz/pi-roam-power-pack)
+- **Web tools** by [Irfan Sofyana Putra](https://github.com/irfansofyana/my-pi-roam)
+- **Maki memory** is a port of the memory plugin in Tony Solomonik's [maki](https://github.com/tontinton/maki).
+- **Agent switcher** builds on [Dan Bachelder's threads](https://github.com/dbachelder/pi-roam-threads).
 
-I follow the upstream of `alerts`, `compaction`, `openspec`, `tasks` and `web-tools`, and will offer any relevant
-fix or improvement made here to its authors. If you are one of them and see something you want, or something I should
-credit differently, a pull request is welcome.
+If you made one of these and want something credited differently, open a pull request.
 
-## License
-
-[MIT](LICENSE). `openspec`, `maki-memory`, `tasks` and `web-tools` keep their authors' notices
-([openspec](openspec/plugin/LICENSE), [maki-memory](maki-memory/plugin/LICENSE), [tasks](tasks/plugin/LICENSE), [web-tools](web-tools/plugin/LICENSE)).
+[MIT](LICENSE). Plugins with a `LICENSE` file of their own keep their author's notice.

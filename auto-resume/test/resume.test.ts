@@ -31,6 +31,7 @@ import {
 	setEnv,
 	setSwitch,
 	setUsage,
+	setUsageRaw,
 	sleep,
 	startWorld,
 	stopWorld,
@@ -101,6 +102,124 @@ it("resumes early at the next look when the window opens early", async () => {
 	assert.ok(sent !== null);
 	assert.ok(sent.resetAt > epochNow() + 10_000, "sent before the reset");
 	assert.ok(reads >= 2);
+});
+
+it("reads again after a window reset that passed since the cached reading before sending", async () => {
+	setEnv("PI_AUTO_RESUME_MINUTE_MS", "1");
+	setEnv("PI_AUTO_RESUME_SECOND_MS", "1000");
+	let firstAt: number | undefined;
+	let reset: number | undefined;
+	const reads: number[] = [];
+	setUsageRaw(async (_provider, now) => {
+		reads.push(now);
+		if (firstAt === undefined) {
+			firstAt = now;
+			reset = now + 2_000;
+			return { kind: "windows", windows: [{ percent: 100, reset }] };
+		}
+		return { kind: "windows", windows: [{ percent: 0 }] };
+	});
+	const { session } = await makeSession(world, "Work", [failure(LIMIT_SECONDS(30)), say("Continuing.")]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	const closed = await waitRow(world, session, (row) => row?.seenClosed === true);
+	assert.ok(closed !== null);
+	assert.equal(closed.resetAt, reset);
+	const sent = await waitRow(world, session, (row) => row?.state === "sent");
+	assert.ok(sent !== null, "the row resumed after the reset");
+	assert.equal(sent.attempts, 1);
+	assert.equal(reads.length, 2, "one cached reading and one fresh check after the reset");
+	assert.ok((reads[0] ?? 0) < reset!, "the cached reading was taken before the reset");
+	assert.ok(
+		reads.some((at) => at >= reset!),
+		"a read after the reset preceded the send",
+	);
+});
+
+it("uses no attempt when the fresh reading after the reset is still closed with a new reset", async () => {
+	setEnv("PI_AUTO_RESUME_MINUTE_MS", "1");
+	setEnv("PI_AUTO_RESUME_SECOND_MS", "1000");
+	let reset: number | undefined;
+	let newReset: number | undefined;
+	const reads: number[] = [];
+	setUsageRaw(async (_provider, now) => {
+		reads.push(now);
+		if (reset === undefined) {
+			reset = now + 2_000;
+			return { kind: "windows", windows: [{ percent: 100, reset }] };
+		}
+		newReset = now + 30_000;
+		return { kind: "windows", windows: [{ percent: 100, reset: newReset }] };
+	});
+	const { session } = await makeSession(world, "Work", [failure(LIMIT_SECONDS(30)), say("Continuing.")]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	const closed = await waitRow(world, session, (row) => row?.seenClosed === true);
+	assert.ok(closed !== null);
+	const deadline = Date.now() + 5_000;
+	let row = await rowOf(world, session);
+	while (Date.now() < deadline && row?.state !== "sent" && row?.resetAt !== newReset) {
+		await sleep(20);
+		row = await rowOf(world, session);
+	}
+	assert.notEqual(row?.state, "sent", "a closed fresh reading must not send");
+	assert.equal(row?.resetAt, newReset, "the new reset is kept");
+	assert.equal(row?.attempts, 0, "a closed fresh reading counts no attempt");
+	assert.equal(reads.length, 2, "one fresh read only");
+	await sleep(200);
+	const still = await rowOf(world, session);
+	assert.equal(still?.state, "waiting");
+	assert.equal(still?.attempts, 0);
+	assert.equal(reads.length, 2, "no further read until the new reset or the cache expires");
+});
+
+it("does not reuse a stale cached reading for another session of the same lane", async () => {
+	setEnv("PI_AUTO_RESUME_MINUTE_MS", "1");
+	setEnv("PI_AUTO_RESUME_SECOND_MS", "1000");
+	const provider = await makeFakeProvider(world, [failure(LIMIT_SECONDS(30)), say("Continuing.")]);
+	const a = await makeSessionWith(world, "A", provider);
+	const b = await makeSessionWith(world, "B", provider);
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let reset2: number | undefined;
+	const reads: number[] = [];
+	setUsageRaw(async (_provider, now) => {
+		reads.push(now);
+		if (reads.length === 1) {
+			await gate;
+			const firstReset = epochNow() + 2_000;
+			return { kind: "windows", windows: [{ percent: 100, reset: firstReset }] };
+		}
+		reset2 = now + 30_000;
+		return { kind: "windows", windows: [{ percent: 100, reset: reset2 }] };
+	});
+	await sendAsPerson(world, world.owner, a.session, "Do the work.");
+	await sendAsPerson(world, world.owner, b.session, "Do the work.");
+	const firstA = await waitRow(world, a.session, (row) => row != null);
+	const firstB = await waitRow(world, b.session, (row) => row != null);
+	assert.ok(firstA !== null && firstB !== null);
+	release();
+	const deadline = Date.now() + 8_000;
+	let rowA = await rowOf(world, a.session);
+	let rowB = await rowOf(world, b.session);
+	while (
+		Date.now() < deadline &&
+		(rowA?.state !== "sent" || rowB?.state !== "sent") &&
+		(rowA?.resetAt !== reset2 || rowB?.resetAt !== reset2) &&
+		rowA?.attempts === 0 &&
+		rowB?.attempts === 0
+	) {
+		await sleep(20);
+		rowA = await rowOf(world, a.session);
+		rowB = await rowOf(world, b.session);
+	}
+	assert.notEqual(rowA?.state, "sent", "A must not send on the stale reading");
+	assert.notEqual(rowB?.state, "sent", "B must not send on the stale reading");
+	assert.equal(rowA?.resetAt, reset2, "A keeps the new reset");
+	assert.equal(rowB?.resetAt, reset2, "B keeps the new reset");
+	assert.equal(rowA?.attempts, 0);
+	assert.equal(rowB?.attempts, 0);
+	assert.equal(reads.length, 2, "one fresh read after the reset serves the lane");
 });
 
 it("Resume now sends at once, without counting an attempt", async () => {
@@ -548,3 +667,102 @@ it("stops a resume whose look was waiting when it is cancelled, switched off or 
 
 void within;
 void (null as unknown as SessionId);
+
+it("resumes after a dropped connection without reading usage and says so truthfully", async () => {
+	let reads = 0;
+	setUsage(async () => {
+		reads++;
+		return { kind: "closed" };
+	});
+	const { session } = await makeSession(world, "Work", [failure("the link closed"), say("Continuing.")]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	const row = await waitRow(world, session, (r) => r != null);
+	assert.ok(row !== null);
+	assert.equal(row.state, "waiting");
+	assert.equal(row.resetAt, 0);
+	const sent = await waitRow(world, session, (r) => r?.state === "sent");
+	assert.ok(sent !== null);
+	assert.equal(sent.attempts, 1);
+	assert.equal(reads, 0, "a connection failure needs no usage read");
+	const deadline = Date.now() + 8_000;
+	let entries: readonly { kind?: string; data?: unknown }[] = [];
+	while (Date.now() < deadline) {
+		entries = await entriesOf(world, world.owner, session);
+		if (entries.some((entry) => entry.kind === ResumeNote.kind) && JSON.stringify(entries).includes("Continuing."))
+			break;
+		await sleep(50);
+	}
+	const note = entries.find((entry) => entry.kind === ResumeNote.kind) as
+		| { readonly data?: { readonly cause?: unknown }; readonly model?: readonly { readonly content?: unknown }[] }
+		| undefined;
+	assert.ok(note !== undefined, "the note was placed");
+	assert.equal(note.data?.cause, "connection");
+	const content = note.model?.[0]?.content;
+	const words =
+		typeof content === "string"
+			? content
+			: Array.isArray(content)
+				? content.flatMap((part) => (part.type === "text" && "text" in part ? [part.text] : [])).join("\n")
+				: "";
+	assert.match(words ?? "", /because the connection to the model provider failed/);
+	assert.match(words ?? "", /A tool call that was under way may or may not have run: check before repeating it\./);
+	assert.equal(reads, 0, "no usage endpoint was contacted");
+});
+
+it("resumes after a server error", async () => {
+	let reads = 0;
+	setUsage(async () => {
+		reads++;
+		return { kind: "closed" };
+	});
+	const { session } = await makeSession(world, "Work", [failure("bad gateway"), say("Continuing.")]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	const sent = await waitRow(world, session, (r) => r?.state === "sent");
+	assert.ok(sent !== null);
+	assert.equal(reads, 0);
+	const deadline = Date.now() + 8_000;
+	let entries: readonly { kind?: string; data?: unknown }[] = [];
+	while (Date.now() < deadline) {
+		entries = await entriesOf(world, world.owner, session);
+		if (entries.some((entry) => entry.kind === ResumeNote.kind)) break;
+		await sleep(50);
+	}
+	const note = entries.find((entry) => entry.kind === ResumeNote.kind) as
+		| { readonly data?: { readonly cause?: unknown } }
+		| undefined;
+	assert.equal(note?.data?.cause, "server");
+});
+
+it("keeps a lane of dropped connections calm: one session probes while the others wait", async () => {
+	// A long minute keeps the first probe from firing while the three sessions are still being set up.
+	setEnv("PI_AUTO_RESUME_MINUTE_MS", "5000");
+	setEnv("PI_AUTO_RESUME_SECOND_MS", "50");
+	const dropped = "the link closed";
+	const provider = await makeFakeProvider(world, [
+		failure(dropped),
+		failure(dropped),
+		failure(dropped),
+		failure(dropped),
+		say("Continuing."),
+	]);
+	const a = await makeSessionWith(world, "A", provider);
+	const b = await makeSessionWith(world, "B", provider);
+	const c = await makeSessionWith(world, "C", provider);
+	for (const made of [a, b, c]) await sendAsPerson(world, world.owner, made.session, "Do the work.");
+	const rows = await Promise.all(
+		[a, b, c].map((made) => waitRow(world, made.session, (r) => r !== null && r.state === "waiting")),
+	);
+	assert.ok(rows.every((row) => row !== null && row.attempts === 0));
+	const first = rows[0]!;
+	// The oldest failure probes once; the other two stay untouched until the lane's minute has passed.
+	const probed = await waitRow(world, a.session, (r) => r !== null && r.task !== first.task);
+	assert.ok(probed !== null);
+	const bRow = await rowOf(world, b.session);
+	const cRow = await rowOf(world, c.session);
+	assert.equal(bRow?.attempts, 0, "B has not been probed yet");
+	assert.equal(cRow?.attempts, 0, "C has not been probed yet");
+	assert.equal(bRow?.state, "waiting");
+	assert.equal(cRow?.state, "waiting");
+	assert.ok((bRow?.nextAt ?? 0) > epochNow(), "B is delayed until the lane is free");
+	assert.ok((cRow?.nextAt ?? 0) > epochNow(), "C is delayed until the lane is free");
+});
