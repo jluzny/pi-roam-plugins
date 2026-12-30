@@ -5,6 +5,7 @@ The plugins I use in [Pi Roam](https://pi.dev).
 | Folder | What it does | Source |
 | --- | --- | --- |
 | [`alerts`](alerts/plugin/README.md) | Push alerts on phone and desktop when an agent needs you, fails or finishes | [jan-bures](https://github.com/jan-bures/pi-roam-plugins) |
+| [`auto-resume`](auto-resume/plugin/README.md) | Resumes a session's main agent after a usage limit, once the limit's window is open again | this repository |
 | [`compaction`](compaction/plugin/README.md) | Long conversations summarized earlier, from a size you choose | [jan-bures](https://github.com/jan-bures/pi-roam-plugins), with changes |
 | [`maki-memory`](maki-memory/plugin/README.md) | maki's project memory notes, shared with maki | this repository |
 | [`mnemosyne`](mnemosyne/plugin/README.md) — retired, not in `chord.plugins` | Agents search and, if you allow it, save a Hermes profile's long-term memory | this repository |

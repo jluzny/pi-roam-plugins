@@ -95,7 +95,7 @@ it("stops after 8 looks while closed with no reset known", async () => {
 	assert.equal((await rowOf(world, session))?.attempts, 8, "no more tries once blocked");
 });
 
-it("deletes a row on Cancel, on switching off, and when the session is archived", async () => {
+it("deletes a row on Cancel, on switching off, archive and removal", async () => {
 	const { session, workspace } = await makeIdleSession();
 	const closed = epochOf(epochNow() + 60_000);
 	setUsage(async () => ({ kind: "closed", resetAt: closed }));
@@ -121,6 +121,12 @@ it("deletes a row on Cancel, on switching off, and when the session is archived"
 	await waitRow(world, session, (r) => r?.task === 3);
 	const store = await thingsStore(world.t.host, context);
 	await store.setArchived({ parent: world.home, workspace, archived: true }, context);
+	await waitRow(world, session, (r) => r === null);
+
+	await store.setArchived({ parent: world.home, workspace, archived: false }, context);
+	await reportFailure(world, session, report({ task: 4 }));
+	await waitRow(world, session, (r) => r?.task === 4);
+	await store.removeWorkspace({ workspace }, context);
 	await waitRow(world, session, (r) => r === null);
 });
 
