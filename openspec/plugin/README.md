@@ -28,7 +28,8 @@ Your project's plan and its progress, right beside the chat. Read OpenSpec chang
 
 - **Plan**: when the main checkout has a `PLAN.md`, a list of its milestones, open work and dependencies, with links to
   the changes and specs each task names. It expects `## Milestones` bullets (`- **P1 — Title.** purpose`), task blocks
-  (`**P1 tasks**`), a `## Status` table and an `## Open work` table; anything else shows as the raw file.
+  (`**P1 tasks**`), a `## Status` table and an `## Open work` table; anything else shows as the raw file. The full format, with an
+  example, is in [PLAN-FORMAT.md](PLAN-FORMAT.md).
 - **Now**: who is working on what. A strip above the Plan lists the agents of the person's sessions needing you first
   (● needs you, ◌ working, each with its task chips and **Open**; idle agents show only in the lists on a task's or change's page). Changes and
   tasks they work on carry a small mark and agent count or name; a task's and a change's page list everyone on it, with

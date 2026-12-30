@@ -1,6 +1,7 @@
-// PLAN.md and OpenSpec reading rules, pure and without I/O: milestones and tasks, Status and Open work tables,
-// explicit edges and citations, progress modes, link classification and spec parsing.
+// PLAN.md and OpenSpec reading rules: milestones and tasks, Status and Open work tables, explicit edges and citations,
+// progress modes, link classification and spec parsing, and the example in PLAN-FORMAT.md read as documented.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
 	archiveBase,
@@ -945,4 +946,84 @@ It works.
 it("types a parsed plan as Plan", () => {
 	const plan: Plan = parsePlan(PLAN);
 	assert.equal(plan.milestones.length, 3);
+});
+
+it("reads the example in PLAN-FORMAT.md as the doc says", () => {
+	const doc = readFileSync(new URL("../PLAN-FORMAT.md", import.meta.url), "utf8");
+	const block = /```markdown\n([\s\S]*?)```/.exec(doc)?.[1];
+	assert.ok(block !== undefined, "PLAN-FORMAT.md has a markdown example");
+	const plan = parsePlan(block);
+	// Milestones and their tasks, the continuation kept.
+	assert.deepEqual(
+		plan.milestones.map((milestone) => ({
+			id: milestone.id,
+			title: milestone.title,
+			purpose: milestone.purpose,
+			tasks: milestone.tasks.map((task) => [task.id, task.text]),
+		})),
+		[
+			{
+				id: "P1",
+				title: "Sign in",
+				purpose: "A person can sign in.",
+				tasks: [
+					["P1-A1", "Store accounts. [accounts](openspec/specs/accounts/spec.md)"],
+					["P1-A2", "Sign-in page, after P1-A1. Checked on a phone and on a desktop."],
+				],
+			},
+			{
+				id: "P2",
+				title: "Teams",
+				purpose: "People work together.",
+				tasks: [["P2-A1", "Invite a person; needs P1-A2."]],
+			},
+		],
+	);
+	assert.deepEqual(
+		plan.milestones[0]?.tasks[0]?.links.map((link) => [link.text, link.href]),
+		[["accounts", "openspec/specs/accounts/spec.md"]],
+	);
+	// States: the pill's word and the milestone's own text.
+	assert.deepEqual(plan.states, { P1: "Open", P2: "Not started" });
+	assert.deepEqual(plan.statusText, { P1: "Open: sign-in page left", P2: "Not started" });
+	// The waits the task text states, and nothing else.
+	const edges = planEdges(plan);
+	assert.deepEqual(
+		edges.waits.map((edge) => [edge.from, edge.to, edge.evidence]),
+		[
+			["P1-A2", "P1-A1", "after P1-A1"],
+			["P2-A1", "P1-A2", "needs P1-A2"],
+		],
+	);
+	assert.deepEqual(edges.replaces, []);
+	assert.deepEqual(edges.shipsWith, []);
+	// Open work rows, and the Open-work folders row's pair.
+	assert.deepEqual(
+		plan.openWork.map((row) => ({
+			who: row.who,
+			text: row.text,
+			ids: row.ids,
+			folders: row.folders.map((folder) => ({ ids: folder.ids, name: folder.name })),
+		})),
+		[
+			{ who: "Developer", text: "P1-A2 sign-in page", ids: ["P1-A2"], folders: [] },
+			{
+				who: "Open-work folders",
+				text: "P1-A2 [p1-a2](openspec/changes/p1-a2/)",
+				ids: ["P1-A2"],
+				folders: [{ ids: ["P1-A2"], name: "p1-a2" }],
+			},
+		],
+	);
+	// No loss: all three tasks, both rows, every section.
+	assert.equal(plan.milestones.flatMap((milestone) => milestone.tasks).length, 3);
+	assert.equal(plan.openWork.length, 2);
+	assert.deepEqual(plan.sections, ["Milestones", "Status", "Open work"]);
+	// That folder is what the open milestone's bar counts.
+	const progress = planProgress(plan, { "p1-a2": { done: 0, total: 2 } }, () => null);
+	const p1 = progress.milestones.P1;
+	assert.deepEqual(
+		p1 === undefined ? undefined : { mode: p1.mode, done: p1.done, total: p1.total, changes: p1.changes },
+		{ mode: "open-work", done: 0, total: 2, changes: ["p1-a2"] },
+	);
 });

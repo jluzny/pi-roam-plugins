@@ -1,0 +1,104 @@
+# The `PLAN.md` format the Plan view reads
+
+`PLAN.md` is **not a standard**: OpenSpec defines no roadmap file, and neither do the other spec tools. This is the
+convention this plugin reads, so a project can keep a roadmap the pane understands. It is `PLAN.md` in the folder that
+holds `openspec/`, in the main checkout (usually the repository's top folder); a worktree's own `PLAN.md` is ignored.
+Without it there is no Plan tab; everything else works.
+
+## Example
+
+```markdown
+# Plan
+
+## Milestones
+
+- **P1 — Sign in.** A person can sign in.
+- **P2 — Teams.** People work together.
+
+**P1 tasks**
+
+- **P1-A1** Store accounts. [accounts](openspec/specs/accounts/spec.md)
+- **P1-A2** Sign-in page, after P1-A1. Checked on a phone
+  and on a desktop.
+
+**P2 tasks**
+
+- **P2-A1** Invite a person; needs P1-A2.
+
+## Status
+
+| Milestone | State |
+|---|---|
+| P1 | Open: sign-in page left |
+| P2 | Not started |
+
+## Open work
+
+| Next step by | Work |
+|---|---|
+| Developer | P1-A2 sign-in page |
+| Open-work folders | P1-A2 [p1-a2](openspec/changes/p1-a2/) |
+```
+
+## Rules
+
+A `##` heading that reads exactly `Milestones`, `Status` or `Open work` opens that section. All three are optional. If
+no milestone bullet parses, the Plan tab shows the whole file as plain Markdown; once milestones parse, other sections
+are not shown in the overview.
+
+**Milestones** (in `## Milestones`)
+
+- One bullet each, starting at the first column: `- **<ID> — <Title>.** <purpose>`. Use an em dash (`—`) with one
+  space on each side, and put the period inside the bold.
+- `<ID>` is capital letters and digits, starting with a letter: `P1`, `OSRS`.
+
+**Tasks** (also in `## Milestones`)
+
+- A line `**<milestone ID> tasks**` (or `slices`) starts a block. It must name a declared milestone, or the bullets
+  below are skipped. The block runs to the next such line or `##` heading.
+- One bullet each, starting at the first column: `- **<task ID>** <text>`. The ID starts with a letter or digit and
+  holds only letters, digits, `.` and `-`.
+- Indented lines continue the task above. A blank line, or an unindented line that is not a task, ends it.
+
+**Status**
+
+- A table with its `|---|` rule: milestone ID, then state. The header row's labels do not matter.
+- Any state text works. One starting with `Done`, `Open` or `Not started` shows that word as a label. Only `Done` gives
+  a full bar; every other milestone's bar counts its change folders.
+
+**Open work**
+
+- A table with its `|---|` rule: who takes the next step, then what. Rows with an empty first cell are ignored.
+- Recognized task IDs (see below) that name a task are shown as links under the row.
+- The row named `Open-work folders` (any letter case) pairs tasks with change folders: in each `;`-separated part,
+  the IDs and a link `[name](openspec/changes/<folder>/)`. For a milestone that is not `Done`, the bar counts its
+  folders from this row; with none there, it counts every change folder its own links, its tasks' links and its task
+  IDs name. The overall bar counts only this row's folders for milestones that are not `Done`.
+
+## Names
+
+- **Change folder:** the task ID in lower case (`P1-A2` → `openspec/changes/p1-a2/`), optionally with more after a
+  dash (`p1-a2-sign-in`). An exact name wins, then the shortest; an open change wins over an archived one. A milestone
+  ID without a dash matches only an exact name.
+- **Worktree, branch, agent or session:** name it after the change or the task, such as `p1-a2` or `p1-a2-developer`,
+  to show who is working on it. A task counts even before its change folder exists. See "How agents are matched to
+  changes and plan tasks" in the [README](README.md).
+
+## Task IDs in dependencies and Open work
+
+Task bullets accept any ID, but dependencies and Open work recognize only these shapes: `P1`, `P1-A1`, `P1-A1b`,
+`OS-1`, `QX-1`, `T-4b` (no other prefix, no extra dash). Use them if you want both.
+
+- **Dependencies** are read from these phrases in a task's text: `after <ID>`, `need <ID>`, `needs <ID>`,
+  `replaced by <ID>`, `install with <ID>`, `installs with <ID>`. Both IDs must be tasks in the plan.
+- An Open work row that mentions `blocked`, `need` or `wait` (or whose first cell starts with `Blocked`) also adds
+  waits: `P1-A2 (P1-A1 …)` means `P1-A2` waits for `P1-A1`.
+- **Ranges** in Open work, `P1-A1..A3`, expand to each task (`P` IDs only; use the same letter on both sides).
+
+## What goes wrong silently
+
+A line that does not fit is left out without a warning. Check the Plan tab after editing:
+
+- a milestone is missing: a hyphen instead of `—`, a missing space or period, or a lower-case ID;
+- tasks are missing: the block line names another ID, the bullet is indented, or it sits outside `## Milestones`;
+- a table shows its header as a row: the `|---|` rule is missing.
