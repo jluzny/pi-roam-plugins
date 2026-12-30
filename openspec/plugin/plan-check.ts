@@ -4,10 +4,14 @@
 
 import { readFileSync } from "node:fs";
 import { Marked } from "./marked.esm.js";
-import { type Plan, type PlanLexer, parsePlan, planEdges } from "./plan.ts";
+import { type Plan, type PlanLexer, parsePlan, planEdges, planErrorText } from "./plan.ts";
 
 /** Marked's block tokens, from the marked.esm.js copied beside plan-check. */
-const lexPlan: PlanLexer = (source) => new new Marked().Lexer().blockTokens(source);
+const lexPlan: PlanLexer = (source) => {
+	const marked = new Marked();
+	const lexer = new marked.Lexer();
+	return lexer.blockTokens(source);
+};
 
 /** Where the command writes: stdout and stderr, replaceable in tests. */
 export type PlanCheckIo = { out: (text: string) => void; err: (text: string) => void };
@@ -104,7 +108,13 @@ export function runCli(argv: readonly string[], io?: PlanCheckIo): number {
 		err(`plan-check: cannot read ${path}: ${reason}\n`);
 		return 2;
 	}
-	const plan = parsePlan(text, lexPlan);
+	let plan: Plan;
+	try {
+		plan = parsePlan(text, lexPlan);
+	} catch (error) {
+		err(`plan-check: cannot read ${path}: ${planErrorText(error)}\n`);
+		return 2;
+	}
 	const warnings = plan.warnings;
 	if (json) {
 		out(`${JSON.stringify(planCheckJson(plan), null, 2)}\n`);

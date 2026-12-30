@@ -379,6 +379,27 @@ describe("plan warnings: lines that look like plan content but cannot be read", 
 			},
 		]);
 	});
+	it("masks a fenced code block nested in a task list item", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** First task.
+  \`\`\`
+  - **P1-A9** Fake task in the fence.
+  \`\`\`
+  \`\`\`md
+  **P2 tasks**
+  \`\`\`
+- **P1-A2** Second task.
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(
+			plan.milestones.map((milestone) => [milestone.id, milestone.tasks.map((task) => task.id)]),
+			[["P1", ["P1-A1", "P1-A2"]]],
+		);
+		assert.deepEqual(plan.warnings, []);
+	});
 	it("hides milestones and tasks inside HTML comments", () => {
 		const text = `## Milestones
 <!--
@@ -406,6 +427,30 @@ describe("plan warnings: lines that look like plan content but cannot be read", 
 		assert.deepEqual(plan.warnings, []);
 	});
 
+	it("ends a table at a line without a leading pipe", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+## Status
+| Milestone | State |
+|---|---|
+| P1 | Open |
+See the note below.
+
+## Open work
+| Next step by | Items |
+|---|---|
+| Ada | P1-A1 work |
+Another note below.
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(plan.states, { P1: "Open" });
+		assert.deepEqual(
+			plan.openWork.map((row) => [row.who, row.text]),
+			[["Ada", "P1-A1 work"]],
+		);
+		assert.deepEqual(plan.warnings, []);
+	});
 	it("keeps an escaped pipe in one table cell", () => {
 		const text = `## Milestones
 - **P1 — One.**
@@ -427,6 +472,78 @@ describe("plan warnings: lines that look like plan content but cannot be read", 
 		assert.equal(plan.openWork[0]?.text, "P1-A1 works on a | b");
 		assert.deepEqual(plan.openWork[0]?.ids, ["P1-A1"]);
 		assert.deepEqual(plan.warnings, []);
+	});
+	it("reads tasks and sections after a non-comment HTML block", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+<br>
+**P1 tasks**
+- **P1-A1** Visible task.
+
+## Status
+| Milestone | State |
+|---|---|
+| P1 | Open |
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(
+			plan.milestones.map((milestone) => [milestone.id, milestone.tasks.map((task) => task.id)]),
+			[["P1", ["P1-A1"]]],
+		);
+		assert.deepEqual(plan.sections, ["Milestones", "Status"]);
+		assert.deepEqual(plan.states, { P1: "Open" });
+		assert.deepEqual(plan.warnings, []);
+	});
+
+	it("warns on an unclosed HTML comment and still reads what follows it", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+<!-- todo
+**P1 tasks**
+- **P1-A1** Visible task.
+
+## Status
+| Milestone | State |
+|---|---|
+| P1 | Open |
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(
+			plan.milestones.map((milestone) => [milestone.id, milestone.tasks.map((task) => task.id)]),
+			[["P1", ["P1-A1"]]],
+		);
+		assert.deepEqual(plan.sections, ["Milestones", "Status"]);
+		assert.deepEqual(plan.states, { P1: "Open" });
+		assert.deepEqual(plan.warnings, [
+			{
+				line: lineOf(text, "<!-- todo"),
+				reason: "HTML comment is never closed; lines below it are read",
+			},
+		]);
+	});
+
+	it("warns on a four-space-indented task bullet after a blank line", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** First.
+
+    - **P1-A2** Indented four spaces.
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(
+			plan.milestones[0]?.tasks.map((task) => task.id),
+			["P1-A1"],
+		);
+		assert.deepEqual(plan.warnings, [
+			{
+				line: lineOf(text, "    - **P1-A2**"),
+				reason: "task bullet P1-A2 is indented; task bullets start at the first column",
+			},
+		]);
 	});
 	it("keeps normal prose and a clean plan silent", () => {
 		const clean = `# Plan
@@ -2024,6 +2141,18 @@ describe("plan-check", () => {
 		assert.ok(help.out.includes(USAGE));
 	});
 
+	it("reports a plan too deeply nested for marked as a readable error", () => {
+		const { dir, path } = tempPlan(`## Milestones\n- **P1 — One.**\n\n${">".repeat(3000)}\n`);
+		try {
+			const result = cli([path]);
+			assert.equal(result.code, 2);
+			assert.equal(result.out, "");
+			assert.match(result.err, /PLAN\.md is nested too deeply to read/);
+			assert.doesNotMatch(result.err, /RangeError|Maximum call stack|at String\.replace/);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
 	it("prints the same data as JSON for before and after comparison", () => {
 		const { dir, path } = tempPlan(BAD);
 		try {

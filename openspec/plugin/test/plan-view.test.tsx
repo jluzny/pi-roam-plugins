@@ -5,13 +5,22 @@ import { afterEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import type { PageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
 import { waitFor } from "@testing-library/dom";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import type { Methods } from "../change-view.tsx";
 import type { Archived, Change, Project, Spec } from "../contract.ts";
 import { type SpotValue, spotRoute } from "../spot.ts";
 
 const { pageStandIns } = await import("@earendil-works/pi-roam/v1/testing/page");
+const { componentOf, ErrorLine } = await import("@earendil-works/pi-roam/v1/web");
 const { ProjectView } = await import("../project-view.tsx");
+
+function FakeErrorLine({ text }: { readonly text?: string | undefined }): ReactNode {
+	return text === undefined ? null : (
+		<p data-error-line="" role="alert">
+			{text}
+		</p>
+	);
+}
 
 const ROOT = "/work/demo";
 const PLAN_PATH = `${ROOT}/PLAN.md`;
@@ -150,7 +159,7 @@ afterEach(() => {
 });
 
 async function open(): Promise<PageStandIns> {
-	page = await pageStandIns({}, context);
+	page = await pageStandIns({ components: [componentOf(ErrorLine, FakeErrorLine)] }, context);
 	return page;
 }
 
@@ -594,6 +603,21 @@ describe("project view: plan", () => {
 		await waitFor(() => assert.ok(document.querySelector('[data-openspec-milestone-page="P2"]')));
 	});
 
+	it("shows a readable error when PLAN.md is too deeply nested for marked", async () => {
+		const on = await open();
+		const hostile = `## Milestones\n- **P1 — One.**\n\n${">".repeat(3000)}\n`;
+		on.render(
+			<Harness
+				initial={{ list: "active" }}
+				methods={methodsFor({ ...TEXTS, [PLAN_PATH]: hostile })}
+				project={project()}
+				went={() => {}}
+			/>,
+		);
+		await click(on, '[data-openspec-list="plan"]');
+		await waitFor(() => assert.match(text(), /PLAN\.md is nested too deeply to read/));
+		assert.doesNotMatch(text(), /RangeError|Maximum call stack/);
+	});
 	it("returns to the page left with its scroll", async () => {
 		const on = await open();
 		on.render(<Harness initial={{ list: "active" }} project={project()} went={() => {}} />);

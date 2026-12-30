@@ -93,9 +93,9 @@ export type Spec = Static<typeof Spec>;
 
 /**
  * A project's plan file (`<main checkout>/PLAN.md`): where it is and a `stamp` that differs whenever the file changed
- * (see `Change`).
+ * (see `Change`), its task ids, and a readable `error` when the plan could not be read.
  */
-export const PlanFile = obj({ path: Path, stamp: str(), tasks: opt(arr(str())) });
+export const PlanFile = obj({ path: Path, stamp: str(), tasks: opt(arr(str())), error: opt(str()) });
 
 /** A project's plan file (see `PlanFile`). */
 export type PlanFile = Static<typeof PlanFile>;

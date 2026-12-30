@@ -12,11 +12,15 @@ import { type ExecutionEnv, Marked } from "@earendil-works/pi-roam/v1/server";
 import type { Archived, Artifact, ArtifactState, Change, PlanFile, Project, ProjectRead, Spec } from "./contract.ts";
 import { matches, nameOf } from "./paths.ts";
 import { type ArchivedCopy, archivedName, type Copy, changesOf, isFor, pickArchived, pickOpen } from "./pick.ts";
-import { parsePlan } from "./plan.ts";
+import { parsePlan, planErrorText } from "./plan.ts";
 import { each, git, openspec, run } from "./run.ts";
 import { countTasks } from "./tasks.ts";
 
-const lexPlan = (source: string) => new new Marked().Lexer().blockTokens(source);
+const lexPlan = (source: string) => {
+	const marked = new Marked();
+	const lexer = new marked.Lexer();
+	return lexer.blockTokens(source);
+};
 
 /** What a read found, and what to watch for it to change. */
 export type Read = { readonly read: ProjectRead; readonly watch: Watch };
@@ -373,10 +377,25 @@ async function planIn(
 	const info = await env.fileInfo(real.value, context);
 	if (!info.ok || info.value.kind !== "file") return undefined;
 	const text = await env.readTextFile(real.value, context);
-	const tasks = text.ok
-		? parsePlan(text.value, lexPlan).milestones.flatMap((milestone) => milestone.tasks.map((task) => task.id))
-		: [];
-	return { path, stamp: stampOf([[info.value.size, info.value.mtimeMs]]), tasks };
+	let tasks: string[] = [];
+	let error: string | undefined;
+	if (text.ok) {
+		try {
+			tasks = parsePlan(text.value, lexPlan).milestones.flatMap((milestone) =>
+				milestone.tasks.map((task) => task.id),
+			);
+		} catch (caught) {
+			// A plan too deep for marked must not break the project read; the Plan page shows the same error.
+			error = planErrorText(caught);
+			tasks = [];
+		}
+	}
+	return {
+		path,
+		stamp: stampOf([[info.value.size, info.value.mtimeMs]]),
+		tasks,
+		...(error === undefined ? {} : { error }),
+	};
 }
 
 /** The root `folder` leads to, as `openspec` finds it, or why there is none. */

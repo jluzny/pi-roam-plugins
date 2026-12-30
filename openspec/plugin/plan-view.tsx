@@ -33,6 +33,7 @@ import {
 	parsePlan,
 	planCitations,
 	planEdges,
+	planErrorText,
 	planProgress,
 	planTaskStates,
 	type TaskCount,
@@ -45,7 +46,11 @@ import { WorkBadge, WorkList, WorkNow } from "./working-view.tsx";
 /** Where a plan page went: the same trail navigation the rest of a project's view uses. */
 type Navigate = (spot: SpotValue) => void;
 
-const lexPlan = (source: string) => new new Marked().Lexer().blockTokens(source);
+const lexPlan = (source: string) => {
+	const marked = new Marked();
+	const lexer = new marked.Lexer();
+	return lexer.blockTokens(source);
+};
 
 /** What the Plan pages and the strips on other pages know of PLAN.md. */
 export type PlanState =
@@ -95,7 +100,11 @@ export function usePlan(project: Project, methods: Methods, enabled = true): Pla
 		if (loaded.kind === "failed") return { kind: "failed", error: loaded.error };
 		if (loaded.kind === "loading") return LOADING;
 		if (loaded.value.kind !== "text") return OTHER;
-		return { kind: "ready", text: loaded.value.text, plan: parsePlan(loaded.value.text, lexPlan) };
+		try {
+			return { kind: "ready", text: loaded.value.text, plan: parsePlan(loaded.value.text, lexPlan) };
+		} catch (error) {
+			return { kind: "failed", error: planErrorText(error) };
+		}
 	}, [enabled, file, loaded]);
 }
 

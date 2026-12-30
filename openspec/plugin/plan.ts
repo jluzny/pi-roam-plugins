@@ -23,6 +23,8 @@ export type PlanToken = {
 	readonly depth?: number;
 	readonly text?: string;
 	readonly rows?: readonly (readonly { readonly text?: string }[])[];
+	readonly items?: readonly PlanToken[];
+	readonly tokens?: readonly PlanToken[];
 };
 
 /**
@@ -43,32 +45,147 @@ function newlineCount(text: string): number {
 	return count;
 }
 
-/** Marked's top-level block tokens with their 0-based source line ranges; marked's raw pieces cover the source. */
-function blockSpans(source: string, lex: PlanLexer): BlockSpan[] {
-	const spans: BlockSpan[] = [];
-	let line = 0;
-	for (const token of lex(source)) {
-		const raw = token.raw;
-		if (raw === "") continue;
-		const newlines = newlineCount(raw);
-		spans.push({ token, startLine: line, endLine: line + newlines - (raw.endsWith("\n") ? 1 : 0) });
-		line += newlines;
-	}
-	return spans;
+type BlockTree = { readonly top: BlockSpan[]; readonly nested: BlockSpan[] };
+
+function spanOf(token: PlanToken, startLine: number): BlockSpan {
+	const newlines = newlineCount(token.raw);
+	return { token, startLine, endLine: startLine + newlines - (token.raw.endsWith("\n") ? 1 : 0) };
 }
 
-/** Whether a marked code token is a closed fenced block; marked keeps an unclosed fence as a code token. */
-function closedFence(raw: string): boolean {
+/** Nested block tokens inside list items and blockquotes, mapped back to the source lines they came from. */
+function collectNested(token: PlanToken, startLine: number, out: BlockSpan[]): void {
+	if (token.type === "list") {
+		let line = startLine;
+		for (const item of token.items ?? []) {
+			const raw = item.raw ?? "";
+			if (raw === "") continue;
+			collectChildTokens(item.tokens, line, out);
+			line += newlineCount(raw);
+		}
+	} else if (token.type === "blockquote" && token.tokens !== undefined) {
+		collectChildTokens(token.tokens, startLine, out);
+	}
+}
+
+function collectChildTokens(tokens: readonly PlanToken[] | undefined, startLine: number, out: BlockSpan[]): void {
+	let line = startLine;
+	for (const token of tokens ?? []) {
+		const raw = token.raw ?? "";
+		if (raw === "") continue;
+		if (token.type === "code" || token.type === "html") out.push(spanOf(token, line));
+		collectNested(token, line, out);
+		line += newlineCount(raw);
+	}
+}
+
+/** Marked's top-level blocks and the code/html blocks nested in them, with 0-based source line ranges. */
+function blockTree(source: string, lex: PlanLexer): BlockTree {
+	const top: BlockSpan[] = [];
+	const nested: BlockSpan[] = [];
+	let line = 0;
+	for (const token of lex(source)) {
+		const raw = token.raw ?? "";
+		if (raw === "") continue;
+		top.push(spanOf(token, line));
+		collectNested(token, line, nested);
+		line += newlineCount(raw);
+	}
+	return { top, nested };
+}
+
+type FenceOpening = { readonly char: string; readonly length: number };
+
+/** The opening fence of a fenced code token, or null for an indented code block (which PLAN.md reads as before). */
+function fenceOpening(raw: string): FenceOpening | null {
+	const first = raw.split("\n", 1)[0] ?? "";
+	const match = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(first);
+	if (match === null) return null;
+	const run = match[2] ?? "";
+	if ((run[0] ?? "") === "`" && (match[3] ?? "").includes("`")) return null;
+	return { char: run[0] ?? "", length: run.length };
+}
+
+/** Whether a marked fenced code token closed; an open fence runs to its token's last line without a closing fence. */
+function fenceClosed(raw: string, opening: FenceOpening): boolean {
 	const lines = raw.split("\n");
 	if (lines.at(-1) === "") lines.pop();
-	const opener = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(lines[0] ?? "");
-	if (opener === null) return true;
-	const run = opener[2] ?? "";
-	if ((run[0] ?? "") === "`" && (opener[3] ?? "").includes("`")) return true;
 	if (lines.length < 2) return false;
 	const close = /^( {0,3})(`{3,}|~{3,})[ \t]*$/.exec(lines.at(-1) ?? "");
-	const closeRun = close?.[2] ?? "";
-	return close !== null && (closeRun[0] ?? "") === (run[0] ?? "") && closeRun.length >= run.length;
+	const run = close?.[2] ?? "";
+	return close !== null && (run[0] ?? "") === opening.char && run.length >= opening.length;
+}
+
+/** "closed" or "open" for an HTML comment block, "none" for other HTML blocks. */
+function commentKind(raw: string): "none" | "closed" | "open" {
+	const first = raw.split("\n", 1)[0] ?? "";
+	if (!/^ {0,3}<!--/.test(first)) return "none";
+	const open = raw.indexOf("<!--");
+	return raw.indexOf("-->", open + 4) >= 0 ? "closed" : "open";
+}
+
+type PreparedBlocks = {
+	readonly top: readonly BlockSpan[];
+	readonly nested: readonly BlockSpan[];
+	readonly lines: string[];
+};
+
+/**
+ * Marked's blocks with HTML handled as PLAN.md needs: closed comments blanked; every other HTML block (a "<br>" or
+ * "<div>" line, or an unclosed "<!--") has only its markup lines blanked and the rest read as before, re-lexed so
+ * sections and tables inside it come back. An unclosed comment warns. Marked can throw on very deep nesting, so the
+ * caller catches it.
+ */
+function prepareBlocks(
+	source: string,
+	lex: PlanLexer,
+	warnings: PlanWarning[],
+	warnedLines: Set<number>,
+): PreparedBlocks {
+	let current = source;
+	let top: readonly BlockSpan[] = [];
+	let nested: readonly BlockSpan[] = [];
+	for (;;) {
+		const tree = blockTree(current, lex);
+		top = tree.top;
+		nested = tree.nested;
+		const currentLines = current.split("\n");
+		const blank = new Set<number>();
+		for (const span of [...tree.top, ...tree.nested]) {
+			if (span.token.type !== "html") continue;
+			const raw = span.token.raw;
+			const kind = commentKind(raw);
+			if (kind === "closed") {
+				for (let at = span.startLine; at <= span.endLine && at < currentLines.length; at++) blank.add(at);
+				continue;
+			}
+			if (kind === "open") {
+				const line = span.startLine + 1;
+				if (!warnedLines.has(line)) {
+					warnings.push({ line, reason: "HTML comment is never closed; lines below it are read" });
+					warnedLines.add(line);
+				}
+			}
+			const rawLines = raw.split("\n");
+			let foundMarkup = false;
+			for (let at = 0; at < rawLines.length; at++) {
+				if (!(rawLines[at] ?? "").trimStart().startsWith("<")) continue;
+				blank.add(span.startLine + at);
+				foundMarkup = true;
+			}
+			if (!foundMarkup) blank.add(span.startLine);
+		}
+		if (blank.size === 0) break;
+		let changed = false;
+		for (const at of blank) {
+			if (at >= 0 && at < currentLines.length && currentLines[at] !== "") {
+				currentLines[at] = "";
+				changed = true;
+			}
+		}
+		if (!changed) break;
+		current = currentLines.join("\n");
+	}
+	return { top, nested, lines: current.split("\n") };
 }
 
 const ID_IN_TEXT = String.raw`[A-Z0-9][A-Za-z0-9.-]*`;
@@ -112,6 +229,13 @@ export type OpenWorkRow = {
 
 /** One problem PLAN.md has, with its line (1-based) when it has one. */
 export type PlanWarning = { line: number | null; reason: string };
+
+/** A readable message when marked cannot read the plan (for very deep nesting, its RangeError is not a stack trace). */
+export function planErrorText(error: unknown): string {
+	const message = error instanceof Error ? error.message : String(error);
+	if (/call stack|stack size/i.test(message)) return "PLAN.md is nested too deeply to read";
+	return `PLAN.md could not be read: ${message}`;
+}
 
 /** PLAN.md as `parsePlan` reads it and the warnings it carries. */
 export type Plan = {
@@ -278,12 +402,19 @@ function tableRowsAt(
 	const covered = new Set<number>();
 	for (const span of spans) {
 		if (span.token.type !== "table" || span.startLine < section.first || span.startLine >= section.end) continue;
-		for (let line = span.startLine; line <= span.endLine; line++) covered.add(line);
+
 		const tableRows = span.token.rows ?? [];
 		const rawLines = span.token.raw.split("\n");
+		if (!(rawLines[0] ?? "").trim().startsWith("|")) continue;
+		covered.add(span.startLine);
+		covered.add(span.startLine + 1);
 		for (let at = 0; at < tableRows.length; at++) {
+			const rawLine = (rawLines[2 + at] ?? "").trim();
+			// A line without a leading | ends the table, as PLAN.md has always read it (marked takes it as a row).
+			if (!rawLine.startsWith("|")) break;
+			covered.add(span.startLine + 2 + at);
 			const row = tableRows[at] ?? [];
-			const rawCells = splitTableCells((rawLines[2 + at] ?? "").trim());
+			const rawCells = splitTableCells(rawLine);
 			// Marked pads a short row and drops extra cells; keep the cells the line wrote, as PLAN.md read them before.
 			const cells = rawCells.length === row.length ? row.map((cell) => String(cell.text ?? "").trim()) : rawCells;
 			rows.push({ cells, line: span.startLine + 3 + at });
@@ -682,20 +813,24 @@ export function parsePlan(text: string | null | undefined, lex: PlanLexer): Plan
 	const source = String(text ?? "")
 		.replace(/^\uFEFF/, "")
 		.replace(/\r\n?/g, "\n");
-	const sourceLines = source.split("\n");
-	const spans = blockSpans(source, lex);
-	const lines = [...sourceLines];
 	const warnings: PlanWarning[] = [];
 	const warnedLines = new Set<number>();
-	for (const span of spans) {
-		if (span.token.type !== "code" && span.token.type !== "html") continue;
+	const prepared = prepareBlocks(source, lex, warnings, warnedLines);
+	const lines = prepared.lines;
+	for (const span of [...prepared.top, ...prepared.nested]) {
+		if (span.token.type !== "code") continue;
+		const opening = fenceOpening(span.token.raw);
+		if (opening === null) continue;
 		for (let at = span.startLine; at <= span.endLine && at < lines.length; at++) lines[at] = "";
-		if (span.token.type === "code" && !closedFence(span.token.raw)) {
+		if (!fenceClosed(span.token.raw, opening)) {
 			const line = span.startLine + 1;
-			warnings.push({ line, reason: "code fence is never closed; lines below it are ignored" });
-			warnedLines.add(line);
+			if (!warnedLines.has(line)) {
+				warnings.push({ line, reason: "code fence is never closed; lines below it are ignored" });
+				warnedLines.add(line);
+			}
 		}
 	}
+	const spans = prepared.top;
 	const headings = sectionHeadings(spans);
 	const sections = headings.map((heading) => heading.name);
 	const milestones: Milestone[] = [];

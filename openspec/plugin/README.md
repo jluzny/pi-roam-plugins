@@ -50,6 +50,7 @@ To see an agent on its change or task, name its session or subagent after it: `h
 - It shows only what you may read on that machine, and calls no outside service.
 - A `PLAN.md` can be checked from a terminal too: `plan-check PLAN.md`, or `plan-check --json PLAN.md` to compare before
   and after. It reads the same way as the Plan view and changes nothing.
+- To use the `plan-md` skill, copy `skills/plan-md/` into `~/.config/pi/skills/` or a project's `.pi/skills/` folder.
 
 ## More
 
