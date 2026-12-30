@@ -19,6 +19,8 @@ export type Payload = {
 	readonly path: string;
 	/** Alerts of one tag replace each other. */
 	readonly tag: string;
+	/** When auto-resume's pause ends, so the phone's worker may show it in its own time zone. */
+	readonly pausedUntil?: number;
 };
 
 export const WORKER_SOURCE = `
@@ -27,8 +29,24 @@ self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("push", (event) => {
 	let alert = {};
 	try { alert = event.data.json(); } catch {}
+	let body = alert.body || "";
+	if (typeof alert.pausedUntil === "number" && /\\. Paused until /.test(body)) {
+		try {
+			const then = new Date(alert.pausedUntil);
+			if (Number.isNaN(then.getTime())) throw new Error("bad time");
+			const now = new Date();
+			const today =
+				then.getFullYear() === now.getFullYear() &&
+				then.getMonth() === now.getMonth() &&
+				then.getDate() === now.getDate();
+			const text = new Intl.DateTimeFormat(undefined, today
+				? { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }
+				: { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(then);
+			body = body.replace(/\\. Paused until [\\s\\S]*$/, ". Paused until " + text);
+		} catch {}
+	}
 	event.waitUntil(self.registration.showNotification(alert.title || "Pi", {
-		body: alert.body || "",
+		body,
 		tag: alert.tag || "pi",
 		renotify: true,
 		icon: "/icons/icon-192.png",

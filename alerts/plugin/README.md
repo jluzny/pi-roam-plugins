@@ -13,6 +13,8 @@ Your settings → **Alerts**:
 
 A tap opens the session, in a page already open where there is one.
 
+When auto-resume's alert says **Paused until**, the phone's push service worker formats that time in the phone's own time zone and locale from the timestamp; if it cannot (no `Intl` there), the server's formatted time, in the server's time zone, stays.
+
 You get no alert for a session that is open and visible on any of your devices, for a subagent's own finish or failure
 (a request a subagent raises does alert: it waits for you), when someone stops a run, or for work shorter than 30
 seconds (`FINISHED_AFTER_MS` in `contract.ts`). When an agent asks you something and ends its turn, only the question

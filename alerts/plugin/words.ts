@@ -15,6 +15,7 @@ export function alertFor(event: SessionEvent, session: string, name: string, cho
 		body: pause === undefined ? head : `${head}. ${pause}`,
 		path: `/at/w/${encodeURIComponent(session)}`,
 		tag: session,
+		...(event.pausedUntil === undefined ? {} : { pausedUntil: event.pausedUntil }),
 	};
 }
 
