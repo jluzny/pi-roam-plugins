@@ -1,4 +1,5 @@
-// The three usage readers: Claude's sign-in, OpenCode Go and OpenAI Codex. The fetch and clock are passed in.
+// The three usage readers: Claude's sign-in, OpenCode Go and OpenAI Codex, ported from MIT-licensed adapters
+// (see LICENSE-THIRD-PARTY). The fetch and clock are passed in.
 
 import { type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
 import { parseTimeValue, RESET_AHEAD_MS } from "./classify.ts";
