@@ -1545,10 +1545,22 @@ span.chip {
 .planWarning {
 	display: flex;
 	flex-wrap: wrap;
+	align-items: baseline;
 	gap: var(--semantic-dimension-space-gap-x-small);
 	font: var(--semantic-typography-ui-secondary);
 	color: var(--semantic-color-text-secondary);
 	overflow-wrap: anywhere;
+}
+
+.planWarningText {
+	flex: 1 1 12rem;
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+
+.warningPill {
+	margin-inline: 0.08em;
+	vertical-align: middle;
 }
 
 .planLineNumber {

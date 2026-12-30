@@ -528,6 +528,72 @@ describe("project view: plan", () => {
 		await waitFor(() => assert.ok(document.querySelector('[data-openspec-change="p2-b1-ship"]')));
 	});
 
+	it("turns known warning IDs into pills and keeps unknown IDs plain", async () => {
+		const on = await open();
+		const warnPlan = `# PLAN — Demo
+
+## Milestones
+- **P1 — First phase.**
+- **P2 — Second phase.**
+
+**P1 tasks**
+- **P1-A1** First task. Depends on: P1-A2.
+- **P1-A2** Second task. Depends on: P1-A1 and P9-Z9.
+- **P1-A3** Third task.
+- **P1-A3** Fourth task, duplicate.
+- **P2-B1** Misplaced task in P1 block.
+
+**P2 tasks**
+- **P2-B2** Other task.
+`;
+		on.render(
+			<Harness
+				initial={{ list: "active" }}
+				methods={methodsFor({ ...TEXTS, [PLAN_PATH]: warnPlan })}
+				project={project()}
+				went={() => {}}
+			/>,
+		);
+		await click(on, '[data-openspec-list="plan"]');
+		await waitFor(() => assert.ok(document.querySelector("[data-openspec-plan-warnings]")));
+		const rows = [...document.querySelectorAll("[data-openspec-plan-warning]")];
+		assert.equal(rows.length, 4);
+		const rowText = (row: Element) => row.textContent ?? "";
+		const cycle = rows.find((row) => rowText(row).includes("dependency cycle:"));
+		assert.ok(cycle, "a cycle warning");
+		assert.match(rowText(cycle), /dependency cycle: P1-A1 → P1-A2 → P1-A1/);
+		assert.equal(cycle.querySelectorAll('[data-openspec-warning-id="P1-A1"]').length, 2);
+		assert.equal(cycle.querySelectorAll('[data-openspec-warning-id="P1-A2"]').length, 1);
+		const unknown = rows.find((row) => rowText(row).includes("names unknown task P9-Z9"));
+		assert.ok(unknown, "an unknown dependency warning");
+		assert.match(rowText(unknown), /task P1-A2: Depends on names unknown task P9-Z9/);
+		assert.equal(unknown.querySelector('[data-openspec-warning-id="P9-Z9"]'), null);
+		assert.ok(unknown.querySelector('[data-openspec-warning-id="P1-A2"]'));
+		const duplicate = rows.find((row) => rowText(row).includes("duplicate task id P1-A3"));
+		assert.ok(duplicate, "a duplicate warning");
+		assert.ok(duplicate.querySelector('[data-openspec-warning-id="P1-A3"]'));
+		const misplaced = rows.find((row) => rowText(row).includes("is in the P1 block"));
+		assert.ok(misplaced, "a misplaced task warning");
+		assert.match(rowText(misplaced), /task P2-B1 is in the P1 block, but its id starts with P2/);
+		assert.deepEqual(
+			["P2-B1", "P1", "P2"].map((id) => misplaced.querySelector(`[data-openspec-warning-id="${id}"]`)?.textContent),
+			["P2-B1", "P1", "P2"],
+		);
+		// A task pill opens its task, and Back returns to the same scroll position.
+		const scroller = document.querySelector<HTMLElement>('[style*="overflow-y"]');
+		assert.ok(scroller);
+		Object.defineProperty(scroller, "scrollTop", { configurable: true, writable: true, value: 40 });
+		await click(on, '[data-openspec-plan-warning] [data-openspec-warning-id="P2-B1"]');
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-task-page="P2-B1"]')));
+		scroller.scrollTop = 0;
+		await click(on, "[data-openspec-back]");
+		await waitFor(() => assert.ok(document.querySelector("[data-openspec-plan-progress]")));
+		await waitFor(() => assert.equal(scroller.scrollTop, 40));
+		// A milestone pill opens its milestone.
+		await click(on, '[data-openspec-plan-warning] [data-openspec-warning-id="P2"]');
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-milestone-page="P2"]')));
+	});
+
 	it("returns to the page left with its scroll", async () => {
 		const on = await open();
 		on.render(<Harness initial={{ list: "active" }} project={project()} went={() => {}} />);

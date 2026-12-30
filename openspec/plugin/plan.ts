@@ -309,6 +309,25 @@ export function idsIn(text: string | null | undefined): string[] {
 	return out;
 }
 
+/** One piece of a warning reason: plain text, or an ID token as written (possibly unknown). */
+export type WarningPart = { readonly text: string; readonly id?: string };
+
+/** Splits a warning reason at IDs with the same parser as every other plan ID; punctuation and prose stay text. */
+export function warningParts(text: string): WarningPart[] {
+	const source = String(text ?? "");
+	const out: WarningPart[] = [];
+	let at = 0;
+	for (const token of idTokens(source)) {
+		if (token.at < at) continue;
+		const end = token.at + token.id.length;
+		if (token.at > at) out.push({ text: source.slice(at, token.at) });
+		out.push({ text: token.id, id: token.id });
+		at = end;
+	}
+	if (at < source.length) out.push({ text: source.slice(at) });
+	return out;
+}
+
 /**
  * The `ids [folder](openspec/changes/<folder>/)` items of an Open work cell. The ids and the folder they point at are
  * paired inside one `;` segment, so a bare id in another row never becomes a folder: only a stated change link does. A

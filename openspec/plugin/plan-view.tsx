@@ -36,6 +36,7 @@ import {
 	planTaskStates,
 	type TaskCount,
 	type TaskState,
+	warningParts,
 } from "./plan.ts";
 import type { SpotValue } from "./spot.ts";
 import { WorkBadge, WorkList, WorkNow } from "./working-view.tsx";
@@ -161,11 +162,12 @@ export function PlanIndex({
 	const { plan, text } = state;
 	const tasksOf = (change: string) =>
 		facts.citations.ownersByChange[change] ?? (facts.tasks.has(change) ? [change] : []);
+	const knownIds = new Set<string>([...facts.tasks.keys(), ...plan.milestones.map((milestone) => milestone.id)]);
 	if (plan.milestones.length === 0) {
 		return (
 			<>
 				<WorkNow go={go} tasksOf={tasksOf} />
-				<PlanWarnings warnings={plan.warnings} />
+				<PlanWarnings go={go} known={knownIds} warnings={plan.warnings} />
 				<div className={styles.markdown} data-openspec-plan-raw="">
 					<LinkedMarkdown from={planPath} text={text} />
 				</div>
@@ -177,7 +179,7 @@ export function PlanIndex({
 	return (
 		<div className={styles.plan} data-openspec-plan="">
 			<WorkNow go={go} tasksOf={tasksOf} />
-			<PlanWarnings warnings={plan.warnings} />
+			<PlanWarnings go={go} known={knownIds} warnings={plan.warnings} />
 			<section className={styles.planCard} data-openspec-plan-progress={`${overall.done}/${overall.total}`}>
 				<div className={styles.planProgressHead}>
 					<h3 className={styles.planSectionTitle}>{t("planProgress")}</h3>
@@ -258,7 +260,15 @@ export function PlanIndex({
 }
 
 /** PLAN.md's problems: the line and reason of each unread line, unknown dependency or cycle. */
-function PlanWarnings({ warnings }: { readonly warnings: readonly PlanWarning[] }): ReactNode {
+function PlanWarnings({
+	go,
+	known,
+	warnings,
+}: {
+	readonly go: (spot: SpotValue) => void;
+	readonly known: ReadonlySet<string>;
+	readonly warnings: readonly PlanWarning[];
+}): ReactNode {
 	const { t } = useMessages(messages);
 	if (warnings.length === 0) return null;
 	return (
@@ -275,7 +285,23 @@ function PlanWarnings({ warnings }: { readonly warnings: readonly PlanWarning[] 
 						{warning.line === null ? null : (
 							<span className={styles.planLineNumber}>{t("warningLine", warning.line)}</span>
 						)}
-						<span>{warning.reason}</span>
+						<span className={styles.planWarningText}>
+							{warningParts(warning.reason).map((part, partIndex) =>
+								part.id !== undefined && known.has(part.id) ? (
+									<button
+										className={`${styles.chip} ${styles.warningPill}`}
+										data-openspec-warning-id={part.id}
+										key={`${partIndex}\n${part.id}`}
+										onClick={() => go({ list: "plan", item: part.id ?? "" })}
+										type="button"
+									>
+										{part.id}
+									</button>
+								) : (
+									<span key={`${partIndex}\n${part.text}`}>{part.text}</span>
+								),
+							)}
+						</span>
 					</li>
 				))}
 			</ul>

@@ -25,6 +25,7 @@ import {
 	planProgress,
 	planTaskStates,
 	resolveLinkPath,
+	warningParts,
 } from "../plan.ts";
 import { type planCheckJson, runCli, summaryLine, USAGE } from "../plan-check.ts";
 
@@ -587,6 +588,34 @@ describe("linksIn, idsIn and dropTrailingLinks", () => {
 			"P4-ZHT2",
 			"P4-QPC",
 		]);
+	});
+
+	it("splits a warning reason at IDs, keeping prose and code punctuation as text", () => {
+		assert.deepEqual(warningParts("task P1-A1 is in the P2 block, but its id starts with P1"), [
+			{ text: "task " },
+			{ text: "P1-A1", id: "P1-A1" },
+			{ text: " is in the " },
+			{ text: "P2", id: "P2" },
+			{ text: " block, but its id starts with " },
+			{ text: "P1", id: "P1" },
+		]);
+		assert.deepEqual(warningParts("dependency cycle: P1-A1 → P1-A2 → P1-A1"), [
+			{ text: "dependency cycle: " },
+			{ text: "P1-A1", id: "P1-A1" },
+			{ text: " → " },
+			{ text: "P1-A2", id: "P1-A2" },
+			{ text: " → " },
+			{ text: "P1-A1", id: "P1-A1" },
+		]);
+		assert.deepEqual(warningParts("duplicate task id P9-Z9 (first on line 12)."), [
+			{ text: "duplicate task id " },
+			{ text: "P9-Z9", id: "P9-Z9" },
+			{ text: " (first on line " },
+			{ text: "12", id: "12" },
+			{ text: ")." },
+		]);
+		assert.deepEqual(warningParts("no ids here"), [{ text: "no ids here" }]);
+		assert.deepEqual(warningParts(""), []);
 	});
 
 	it("caps huge ranges and reads long bracket and digit text quickly", () => {

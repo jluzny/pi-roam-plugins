@@ -42,7 +42,7 @@ const PLAN = `# PLAN — Demo
 
 **P2 tasks**
 - **P2-B1** Wait for first task. needs P1-A1 [ship](openspec/specs/ship/spec.md)
-- **HARBOR-9-BRIEF-WRITER-WITH-A-VERY-LONG-IDENTIFIER** A long id that must wrap, not widen the page.
+- **P1-BRIEF-WRITER-WITH-A-VERY-LONG-IDENTIFIER** A long id that must wrap, not widen the page. Depends on: P9-Z9.
 
 ## Status
 | Milestone | State |
@@ -313,8 +313,36 @@ for (const [look, viewport, colorScheme] of [
 						assert.match(planText, /Ada/);
 						assert.match(planText, /P2/);
 						await b.wait(`document.querySelector('[data-openspec-wait="P2-B1>P1-A1"]') !== null`);
+						const warning = await b.text("[data-openspec-plan-warnings]");
+						assert.match(warning, /task P1-BRIEF-WRITER-WITH-A-VERY-LONG-IDENTIFIER is in the P2 block/);
+						assert.match(warning, /names unknown task P9-Z9/);
+						assert.equal(await has('[data-openspec-warning-id="P9-Z9"]'), false);
 					}
 					await shot("plan");
+
+					if (!EXTERNAL) {
+						const pill = '[data-openspec-warning-id="P1-BRIEF-WRITER-WITH-A-VERY-LONG-IDENTIFIER"]';
+						await b.wait(`document.querySelector(${JSON.stringify(pill)}) !== null`);
+						const box = await b.evaluate<{ readonly height: number; readonly width: number }>(
+							`(() => {
+								const element = document.querySelector(${JSON.stringify(pill)});
+								if (element === null) return { height: 0, width: 0 };
+								const box = element.getBoundingClientRect();
+								return { height: box.height, width: box.width };
+							})()`,
+						);
+						assert.ok(
+							box.height >= 28 && box.width > 0,
+							`warning pill touch target is too small: ${JSON.stringify(box)}`,
+						);
+						await b.click(pill);
+						await b.wait(
+							`document.querySelector('[data-openspec-task-page="P1-BRIEF-WRITER-WITH-A-VERY-LONG-IDENTIFIER"]') !== null`,
+						);
+						assert.match(await b.text("[data-openspec-task-page]"), /A long id that must wrap/);
+						await b.click("[data-openspec-back]");
+						await b.wait(`document.querySelector("[data-openspec-plan]") !== null`);
+					}
 
 					const milestone = EXTERNAL ? "[data-openspec-milestone]" : '[data-openspec-milestone="P2"]';
 					if (await has(milestone)) {
