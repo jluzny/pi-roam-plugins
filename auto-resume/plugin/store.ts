@@ -81,6 +81,7 @@ import {
 	type ProviderUsage,
 	readProviderUsageReport,
 	type UsageRead,
+	windowResetPassedSince,
 } from "./usage.ts";
 
 /** The server's internal store: the switch, the rows, and what the remotes call. Trusted code only. */
@@ -672,7 +673,11 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		const lookup = async (row: PausedRow, now: EpochMs, ctx: Ctx<PiRoamPrincipal>): Promise<Found> => {
 			const t = timings();
 			const cached = usageCache.get(row.provider);
-			if (cached !== undefined && now - cached.at < usageMs(t)) {
+			if (
+				cached !== undefined &&
+				now - cached.at < usageMs(t) &&
+				!windowResetPassedSince(cached.read.usage, cached.at, now)
+			) {
 				if (cached.read.usage.kind === "none" || row.failedAt < cached.at) {
 					return { kind: "read", reading: evaluateUsage(cached.read.usage, row.model, now) };
 				}

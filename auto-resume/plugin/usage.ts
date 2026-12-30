@@ -270,6 +270,19 @@ export function evaluateUsage(usage: ProviderUsage, model: string, now: EpochMs)
 }
 
 /**
+ * Whether a window of a provider snapshot had its reset after `at` and no later than `now`: evaluating that snapshot
+ * now would treat the window as open without a read after its reset.
+ */
+export function windowResetPassedSince(usage: ProviderUsage, at: EpochMs, now: EpochMs): boolean {
+	if (usage.kind !== "windows") return false;
+	return usage.windows.some((window) => {
+		if (typeof window !== "object" || window === null) return false;
+		const reset = parseTimeValue(window.reset);
+		return reset !== undefined && reset > at && reset <= now;
+	});
+}
+
+/**
  * The whole live path for provider `provider`: its kind, its sign-in method, `authorize`, then the provider's reader with
  * the stand-in fetch. The reference held from the lookup is released after the read.
  */
