@@ -65,11 +65,11 @@ export function restoreEnv(): void {
 	saved.clear();
 }
 
-/** Starts a server with a home project, made by the machine's owner. */
-export async function startWorld(): Promise<World> {
+/** Starts a server with a home project, made by the machine's owner, and any extra plugins. */
+export async function startWorld(extraPlugins: readonly string[] = []): Promise<World> {
 	setEnv("PI_AUTO_RESUME_MINUTE_MS", "5");
 	setEnv("PI_AUTO_RESUME_SECOND_MS", "1");
-	const t = await testServer({ plugins: [ROOT, FAKE, FAKE_MODEL_DIR, TEST_MODEL_PROVIDER] }, context);
+	const t = await testServer({ plugins: [ROOT, FAKE, FAKE_MODEL_DIR, ...extraPlugins, TEST_MODEL_PROVIDER] }, context);
 	const owner = await machineOwner(t, context);
 	const store = await thingsStore(t.host, context);
 	const folder = await mkdtemp(join(tmpdir(), "pi-auto-resume-"));
