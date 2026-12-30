@@ -37,6 +37,7 @@ const calls = (): Call[] => {
 const resetFake = (): void => {
 	Reflect.set(globalThis, "autoResumeFakeAlertsCalls", []);
 	Reflect.deleteProperty(globalThis, "autoResumeFakeAlertsFail");
+	Reflect.deleteProperty(globalThis, "autoResumeFakeAlertsReadyAt");
 };
 
 const failure = (errorMessage: string) => `!error ${errorMessage}`;
@@ -129,6 +130,44 @@ it("sends stop before silencing the run, only after stop succeeded, and sends an
 		calls().filter((call) => call.kind === "send" && call.event === `stop:${blocked.task}`).length,
 		stops,
 		"the owed stop was sent once and cleared",
+	);
+});
+
+it("retries an owed stop later when Alerts becomes ready late, without a restart", async () => {
+	served = true;
+	await stopWorld(world);
+	await rm(repo, { recursive: true, force: true });
+	repo = await makePluginRepo(["auto-resume"]);
+	world = await startWorld([join(repo, "auto-resume/test/fake-alerts")], { root: repo, usage: true });
+	setEnv("PI_AUTO_RESUME_MINUTE_MS", "1");
+	setEnv("PI_AUTO_RESUME_SECOND_MS", "20");
+	Reflect.set(globalThis, "autoResumeFakeAlertsCalls", []);
+	Reflect.set(globalThis, "autoResumeFakeAlertsReadyAt", Date.now() + 1_500);
+	setUsage(async () => ({ kind: "closed" }));
+	const { session } = await makeSession(world, "Work", [failure(LIMIT)]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	const blocked = await waitRow(world, session, (row) => row?.state === "blocked");
+	assert.ok(blocked !== null);
+	await poll(
+		() =>
+			calls().filter((call) => call.kind === "send" && call.failed === true && call.event === `stop:${blocked.task}`)
+				.length >= 2,
+	);
+	assert.equal(
+		calls().some((call) => call.kind === "send" && call.failed !== true && call.event === `stop:${blocked.task}`),
+		false,
+		"Alerts is not ready yet",
+	);
+	await poll(() =>
+		calls().some((call) => call.kind === "send" && call.failed !== true && call.event === `stop:${blocked.task}`),
+	);
+	await poll(() => calls().some((call) => call.kind === "silence" && call.event === `run:${blocked.task}`));
+	await sleep(150);
+	assert.equal(
+		calls().filter((call) => call.kind === "send" && call.failed !== true && call.event === `stop:${blocked.task}`)
+			.length,
+		1,
+		"the stop is sent once after Alerts becomes ready",
 	);
 });
 

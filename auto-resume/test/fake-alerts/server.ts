@@ -21,7 +21,9 @@ export default defineFacet((host) => {
 	host.serve(Notice, (_params, _self) => ({
 		send: async ({ session, event }, _ctx) => {
 			const fail = Reflect.get(globalThis, "autoResumeFakeAlertsFail") as string | undefined;
-			const failed = fail === "all" || (fail === "stop" && event.event.startsWith("stop:"));
+			const readyAt = Reflect.get(globalThis, "autoResumeFakeAlertsReadyAt") as number | undefined;
+			const notReady = typeof readyAt === "number" && Date.now() < readyAt;
+			const failed = notReady || fail === "all" || (fail === "stop" && event.event.startsWith("stop:"));
 			calls().push({ kind: "send", session, event: event.event, ...(failed ? { failed: true } : {}) });
 			if (failed) throw invalid("args", "fake alerts: send refused");
 			return null;

@@ -63,6 +63,7 @@ import {
 	READ_TIMEOUT_MS,
 	type Reading,
 	retriedRow,
+	retryMs,
 	sameLane,
 	timeoutFromEnv,
 	timerCapMs,
@@ -250,9 +251,18 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		};
 
 		let sendingStops = false;
-		/** Sends owed stops in the background: never awaited by the timer or a resume. */
+		let stopsAgain = false;
+		let stopsTimer: ReturnType<typeof setTimeout> | undefined;
+		/** Sends owed stops in the background: never awaited by the timer or a resume, and retried while still owed. */
 		const dispatchStops = (): void => {
-			if (sendingStops) return;
+			if (sendingStops) {
+				stopsAgain = true;
+				return;
+			}
+			if (stopsTimer !== undefined) {
+				clearTimeout(stopsTimer);
+				stopsTimer = undefined;
+			}
 			sendingStops = true;
 			void asServer(async (root) => {
 				try {
@@ -266,13 +276,26 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 								moved = true;
 								continue;
 							}
-							if (!(await deliverStop(stop, root))) return;
+							if (!(await deliverStop(stop, root))) {
+								if (stopsTimer === undefined) {
+									stopsTimer = setTimeout(() => {
+										stopsTimer = undefined;
+										dispatchStops();
+									}, retryMs(timings()));
+									stopsTimer.unref?.();
+								}
+								return;
+							}
 							moved = true;
 						}
 						if (!moved) return;
 					}
 				} finally {
 					sendingStops = false;
+					if (stopsAgain) {
+						stopsAgain = false;
+						dispatchStops();
+					}
 				}
 			}, background).catch((error: unknown) => {
 				if (background.abortSignal?.aborted !== true && !isChordError(error, "released"))
@@ -735,6 +758,16 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			}, ctx);
 
 		self.onLive(async (context) => {
+			context.abortSignal?.addEventListener(
+				"abort",
+				() => {
+					if (stopsTimer !== undefined) {
+						clearTimeout(stopsTimer);
+						stopsTimer = undefined;
+					}
+				},
+				{ once: true },
+			);
 			try {
 				await asServer((root) => recoverSending(root), context);
 			} catch (error) {
