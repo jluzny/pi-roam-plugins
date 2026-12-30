@@ -24,6 +24,7 @@ import {
 	fauxToolCall,
 	LiveDoc,
 } from "@earendil-works/pi-roam/v1/worker";
+import { SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import { stopConversation } from "@earendil-works/pi-roam/v1/worker/sessions";
 import { Pause, type PausedRow, Resume, ResumeNote, type ResumeOutcome } from "../plugin/contract.ts";
 
@@ -262,6 +263,15 @@ it("throws while the harness is closing instead of dropping the row", async () =
 	await assert.rejects(go(row), "a closing harness is temporary, not superseded");
 });
 
+it("throws while the session's settings are not known yet instead of dropping the row", async () => {
+	h.respond([failure(GO_LIMIT)]);
+	await h.ask("Go limit.", context);
+	const row = await waitRow();
+	const reg = await h.host.registry(SessionSettings, context);
+	Object.defineProperty(reg.value, "known", { configurable: true, value: false });
+	await assert.rejects(go(row), /settings are not known yet/);
+});
+
 it("stops a late worker call once its context is aborted", async () => {
 	h.respond([failure(GO_LIMIT)]);
 	await h.ask("Go limit.", context);
@@ -302,6 +312,22 @@ it("stops a late worker call once its context is aborted", async () => {
 	const list = await entries();
 	assert.equal(list.filter((entry) => entry.kind === ResumeNote.kind).length, 0, "the aborted call placed no note");
 	assert.equal(JSON.stringify(list).includes("Continuing."), false, "the aborted call ran nothing");
+});
+
+it("refuses a late go for an older task after a newer failure", async () => {
+	h.respond([failure(GO_LIMIT)]);
+	await h.ask("First go limit.", context);
+	const first = await waitRow();
+	h.respond([failure(GO_LIMIT)]);
+	await h.ask("Second go limit.", context);
+	const second = await waitRow("1" as ConversationKey, first.task);
+	assert.notEqual(second.task, first.task);
+	h.respond([say("Late answer.")]);
+	assert.equal(await go(first), "superseded");
+	await sleep(200);
+	const list = await entries();
+	assert.equal(list.filter((entry) => entry.kind === ResumeNote.kind).length, 0, "the late go placed no note");
+	assert.equal(JSON.stringify(list).includes("Late answer."), false, "the late go ran nothing");
 });
 
 it("go refuses after a person's message, a Stop or a model change", async () => {
