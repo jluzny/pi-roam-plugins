@@ -72,7 +72,7 @@ export const FailureReport = obj({
 export type FailureReport = Static<typeof FailureReport>;
 
 /** How a call to resume a conversation's failed run went. */
-export const ResumeOutcome = oneOf("sent", "superseded", "model");
+export const ResumeOutcome = oneOf("sent", "superseded", "model", "notready");
 export type ResumeOutcome = Static<typeof ResumeOutcome>;
 
 /** What a worker's `go` is asked: whose failed task, which lane, and when the work stopped. */

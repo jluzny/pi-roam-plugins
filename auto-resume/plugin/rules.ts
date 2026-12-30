@@ -242,6 +242,14 @@ export function retriedRow(row: PausedRow, now: EpochMs, t: Timing): PausedRow {
 	return { ...row, throws, nextAt: epochPlus(now, retryDelayMs(throws, t)) };
 }
 
+/** The row after a go never reached the worker (unreachable or not ready): the attempt is given back, the next try
+ * is spaced like a throw, and after 24 hours of trying the row is marked blocked so a person sees it. */
+export function gaveBackRow(row: PausedRow, now: EpochMs, t: Timing): PausedRow {
+	const next = retriedRow(row, now, t);
+	if (now - row.failedAt >= keepMs(t)) return { ...next, state: "blocked", nextAt: epochOf(0) };
+	return next;
+}
+
 /** Oldest failure first in a lane; ties by session then conversation. */
 export function oldestFirst(a: PausedRow, b: PausedRow): number {
 	if (a.failedAt !== b.failedAt) return a.failedAt - b.failedAt;

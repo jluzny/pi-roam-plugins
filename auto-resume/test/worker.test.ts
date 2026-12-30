@@ -279,22 +279,22 @@ it("answers sent when its note starts a run from a queued message", async () => 
 	assert.equal(await go(row), "sent", "the note started a run with the queued message");
 });
 
-it("throws while the harness is closing instead of dropping the row", async () => {
+it("answers notready while the harness is closing instead of dropping the row", async () => {
 	h.respond([failure(GO_LIMIT)]);
 	await h.ask("Go limit.", context);
 	const row = await waitRow();
 	const open = await h.harness(context);
 	Object.defineProperty(open, "closing", { value: true, configurable: true });
-	await assert.rejects(go(row), "a closing harness is temporary, not superseded");
+	assert.equal(await go(row), "notready", "a closing harness is temporary, not superseded");
 });
 
-it("throws while the session's settings are not known yet instead of dropping the row", async () => {
+it("answers notready while the session's settings are not known yet instead of dropping the row", async () => {
 	h.respond([failure(GO_LIMIT)]);
 	await h.ask("Go limit.", context);
 	const row = await waitRow();
 	const reg = await h.host.registry(SessionSettings, context);
 	Object.defineProperty(reg.value, "known", { configurable: true, value: false });
-	await assert.rejects(go(row), /settings are not known yet/);
+	assert.equal(await go(row), "notready");
 });
 
 it("stops a late worker call once its context is aborted", async () => {

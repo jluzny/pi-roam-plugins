@@ -65,13 +65,12 @@ export default defineFacet((host) => {
 				go: async (args, context): Promise<ResumeOutcome> => {
 					context.abortSignal?.throwIfAborted();
 					const harness = await until(harnesses, (value) => value !== undefined, context);
-					if (harness === undefined) throw new Error("auto-resume: the session's worker is not open");
+					if (harness === undefined) return "notready";
 					await harness.ready(context);
 					context.abortSignal?.throwIfAborted();
-					if (harness.closing) throw new Error("auto-resume: the session's worker is closing");
+					if (harness.closing) return "notready";
 					const now0 = settings.value;
-					if (now0 === undefined || now0 === null || !now0.known)
-						throw new Error("auto-resume: the session's settings are not known yet");
+					if (now0 === undefined || now0 === null || !now0.known) return "notready";
 					if (now0.ended || now0.main !== args.conversation) return "superseded";
 					const durable = harness.durable;
 					const found = await durable.conversation(conversationId(args.conversation), context);
@@ -82,8 +81,9 @@ export default defineFacet((host) => {
 					const continueRequest = `${autoResumePlugin.id("continue")}:${args.task}`;
 					// Every commit first checks the failure is still the same, not stopped, still main, with the same model.
 					// A run under way that already has our note or continue request is this resume still going: answer sent.
-					const check = async (tx: Tx): Promise<"ok" | "sent" | "superseded" | "model"> => {
+					const check = async (tx: Tx): Promise<"ok" | "sent" | "superseded" | "model" | "notready"> => {
 						context.abortSignal?.throwIfAborted();
+						if (harness.closing) return "notready";
 						const live = await tx.doc(LiveDoc, id);
 						if (live.run !== undefined) {
 							const note = await tx.submissionByRequest(id, noteRequest);
@@ -101,8 +101,7 @@ export default defineFacet((host) => {
 						)
 							return "superseded";
 						const current = settings.value;
-						if (current === undefined || current === null || !current.known)
-							throw new Error("auto-resume: the session's settings are not known yet");
+						if (current === undefined || current === null || !current.known) return "notready";
 						if (current.ended || current.main !== args.conversation) return "superseded";
 						const agent = await tx.doc(AgentDoc, id);
 						const model = agent.model;

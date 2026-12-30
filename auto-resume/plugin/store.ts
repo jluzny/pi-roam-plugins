@@ -36,6 +36,7 @@ import { FailureReport, PausedRow, type PausedState, Resume, type ResumeOutcome 
 import { autoResumePlugin } from "./plugin.ts";
 import {
 	GO_TIMEOUT_MS,
+	gaveBackRow,
 	keepMs,
 	keptOut,
 	laneMs,
@@ -249,9 +250,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		/** The worker was never reached: no resume could have been sent, so give an automatic attempt back. */
 		const restoreUnreached = (claimed: Claimed, counted: boolean, ctx: Ctx<PiRoamPrincipal>) => {
 			const now = epochNow();
-			const next = counted
-				? retriedRow(claimed.previous, now, timings())
-				: { ...claimed.previous, state: claimed.previous.state };
+			const next = counted ? gaveBackRow(claimed.previous, now, timings()) : claimed.previous;
 			return replaceClaim(claimed, next, ctx);
 		};
 
@@ -483,6 +482,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					}
 					if (result.kind === "outcome") {
 						if (result.outcome === "sent") await keepClaim(claimed, ctx);
+						else if (result.outcome === "notready") await restoreUnreached(claimed, true, ctx);
 						else await dropRow(claimed.row, ctx);
 					} else if (result.kind === "unreached") {
 						await restoreUnreached(claimed, true, ctx);
@@ -622,6 +622,9 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						if (result.outcome === "sent") {
 							await keepClaim(claimed, root);
 							wake();
+						} else if (result.outcome === "notready") {
+							await restoreUnreached(claimed, false, root);
+							throw new Error("auto-resume: the worker is not ready");
 						} else {
 							await dropRow(claimed.row, root);
 							wake();
