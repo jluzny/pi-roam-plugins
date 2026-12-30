@@ -1,4 +1,5 @@
 // PLAN.md and OpenSpec reading helpers: pure, with no I/O and no React, so the page and its tests agree on one shape.
+// Markdown blocks (fences, HTML, sections, tables) come from marked through the PlanLexer the caller passes.
 //
 // A milestone's progress counts the OpenSpec change folders PLAN.md names, explicit dependency edges come only from
 // phrases PLAN.md states, and links resolve to paths relative to the project root.
@@ -15,16 +16,59 @@ function looksLikeTaskId(text: string): boolean {
 	return TASK_ID.test(text) && /[0-9-]/.test(text);
 }
 
-/** Lines with fenced code blocks blanked, keeping line numbers: plan content is outside fences. */
-function withoutFences(lines: readonly string[]): string[] {
-	let fenced = false;
-	return lines.map((line) => {
-		if (/^\s*(?:```|~~~)/.test(line)) {
-			fenced = !fenced;
-			return "";
-		}
-		return fenced ? "" : line;
-	});
+/** The marked token fields the plan reader uses; marked's other fields are left out. */
+export type PlanToken = {
+	readonly type: string;
+	readonly raw: string;
+	readonly depth?: number;
+	readonly text?: string;
+	readonly rows?: readonly (readonly { readonly text?: string }[])[];
+};
+
+/**
+ * The block lexer marked gives (page: "marked"; server: ../v1/server; plan-check: the copied marked.esm.js). Only
+ * block tokens are used: links stay the linear scan below, because marked's inline lexer is slow on hostile lines.
+ */
+export type PlanLexer = (source: string) => readonly PlanToken[];
+
+type BlockSpan = {
+	readonly token: PlanToken;
+	readonly startLine: number;
+	readonly endLine: number;
+};
+
+function newlineCount(text: string): number {
+	let count = 0;
+	for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) count += 1;
+	return count;
+}
+
+/** Marked's top-level block tokens with their 0-based source line ranges; marked's raw pieces cover the source. */
+function blockSpans(source: string, lex: PlanLexer): BlockSpan[] {
+	const spans: BlockSpan[] = [];
+	let line = 0;
+	for (const token of lex(source)) {
+		const raw = token.raw;
+		if (raw === "") continue;
+		const newlines = newlineCount(raw);
+		spans.push({ token, startLine: line, endLine: line + newlines - (raw.endsWith("\n") ? 1 : 0) });
+		line += newlines;
+	}
+	return spans;
+}
+
+/** Whether a marked code token is a closed fenced block; marked keeps an unclosed fence as a code token. */
+function closedFence(raw: string): boolean {
+	const lines = raw.split("\n");
+	if (lines.at(-1) === "") lines.pop();
+	const opener = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(lines[0] ?? "");
+	if (opener === null) return true;
+	const run = opener[2] ?? "";
+	if ((run[0] ?? "") === "`" && (opener[3] ?? "").includes("`")) return true;
+	if (lines.length < 2) return false;
+	const close = /^( {0,3})(`{3,}|~{3,})[ \t]*$/.exec(lines.at(-1) ?? "");
+	const closeRun = close?.[2] ?? "";
+	return close !== null && (closeRun[0] ?? "") === (run[0] ?? "") && closeRun.length >= run.length;
 }
 
 const ID_IN_TEXT = String.raw`[A-Z0-9][A-Za-z0-9.-]*`;
@@ -146,48 +190,105 @@ export function linksIn(text: string | null | undefined): Link[] {
 	return out;
 }
 
-/** The `## ` section names present in the document, in order. */
-function sectionNames(lines: readonly string[]): string[] {
-	const names: string[] = [];
-	for (const line of lines) {
-		const match = H2.exec(line);
-		if (match) names.push(match[1] ?? "");
+/** One `## ` section from marked's headings: its body lines and 0-based first/end line indexes. */
+type Section = { body: string[]; first: number; end: number };
+
+/** One marked `## ` heading: its name and source lines. */
+type SectionHeading = { name: string; startLine: number; endLine: number };
+
+/** The ATX `## ` headings marked found, in order; setext headings are not plan sections. */
+function sectionHeadings(spans: readonly BlockSpan[]): SectionHeading[] {
+	const out: SectionHeading[] = [];
+	for (const span of spans) {
+		const { token } = span;
+		if (token.type !== "heading" || token.depth !== 2 || !/^##\s+/.test(token.raw)) continue;
+		out.push({ name: token.text ?? "", startLine: span.startLine, endLine: span.endLine });
 	}
-	return names;
+	return out;
 }
 
-/** One `## ` section: its body lines and the 0-based document index of its first body line. */
-type Section = { body: string[]; first: number };
-
 /** One section by name, or null when it is absent. */
-function sectionAt(lines: readonly string[], name: string): Section | null {
-	let start = -1;
-	for (let i = 0; i < lines.length; i++) {
-		const match = H2.exec(lines[i] ?? "");
-		if (match && match[1] === name) {
-			start = i + 1;
-			break;
-		}
-	}
-	if (start < 0) return null;
-	const body: string[] = [];
-	for (let i = start; i < lines.length; i++) {
-		if (H2.test(lines[i] ?? "")) break;
-		body.push(lines[i] ?? "");
-	}
-	return { body, first: start };
+function sectionAt(lines: readonly string[], headings: readonly SectionHeading[], name: string): Section | null {
+	const at = headings.findIndex((heading) => heading.name === name);
+	if (at < 0) return null;
+	const heading = headings[at] ?? null;
+	if (heading === null) return null;
+	const first = heading.endLine + 1;
+	const next = headings[at + 1] ?? null;
+	const end = Math.max(first, Math.min(next?.startLine ?? lines.length, lines.length));
+	return { body: lines.slice(first, end), first, end };
 }
 
 /** One data row of a pipe table, with the 1-based line it sits on. */
 type TableRow = { cells: string[]; line: number };
 
+/** Splits a pipe-table row marked did not take as a table (or a padded/extra cell), keeping an escaped pipe in one cell. */
+function splitTableCells(trimmed: string): string[] {
+	let body = trimmed.replace(/^\|/, "");
+	if (body.endsWith("|")) {
+		let slashes = 0;
+		for (let at = body.length - 2; at >= 0 && body[at] === "\\"; at--) slashes += 1;
+		if (slashes % 2 === 0) body = body.slice(0, -1);
+	}
+	const cells: string[] = [];
+	let cell = "";
+	for (let at = 0; at < body.length; at++) {
+		const char = body[at] ?? "";
+		if (char === "\\") {
+			let next = at;
+			while (body[next] === "\\") next += 1;
+			const count = next - at;
+			if (body[next] === "|") {
+				if (count % 2 === 1) {
+					cell += "\\".repeat(count - 1) + "|";
+					at = next;
+				} else {
+					cell += "\\".repeat(count);
+					cells.push(cell.trim());
+					cell = "";
+					at = next;
+				}
+			} else {
+				cell += "\\".repeat(count);
+				at = next - 1;
+			}
+			continue;
+		}
+		if (char === "|") {
+			cells.push(cell.trim());
+			cell = "";
+			continue;
+		}
+		cell += char;
+	}
+	cells.push(cell.trim());
+	return cells;
+}
+
 /**
- * The data rows of the pipe tables in a section, each with its line: the header row (the one just above a `|---|`
- * rule) and the rule itself are left out, whatever the header's labels are. `missingRuleAt` is the first line of the
- * first table with rows but no `|---|` rule, or null. When a rule is missing its header row stays in `rows`.
+ * The data rows of the pipe tables in a section, each with its line. Marked's table tokens give valid tables' rows and
+ * cells (the header row above the rule is left out); a run of pipe lines marked did not take as a table is read for
+ * the missing-rule warning, with its header row kept as a row. `missingRuleAt` is the first such run's first line.
  */
-function tableRowsAt(section: Section): { rows: TableRow[]; missingRuleAt: number | null } {
+function tableRowsAt(
+	section: Section,
+	spans: readonly BlockSpan[],
+): { rows: TableRow[]; missingRuleAt: number | null } {
 	const rows: TableRow[] = [];
+	const covered = new Set<number>();
+	for (const span of spans) {
+		if (span.token.type !== "table" || span.startLine < section.first || span.startLine >= section.end) continue;
+		for (let line = span.startLine; line <= span.endLine; line++) covered.add(line);
+		const tableRows = span.token.rows ?? [];
+		const rawLines = span.token.raw.split("\n");
+		for (let at = 0; at < tableRows.length; at++) {
+			const row = tableRows[at] ?? [];
+			const rawCells = splitTableCells((rawLines[2 + at] ?? "").trim());
+			// Marked pads a short row and drops extra cells; keep the cells the line wrote, as PLAN.md read them before.
+			const cells = rawCells.length === row.length ? row.map((cell) => String(cell.text ?? "").trim()) : rawCells;
+			rows.push({ cells, line: span.startLine + 3 + at });
+		}
+	}
 	let missingRuleAt: number | null = null;
 	let block: TableRow[] = [];
 	let blockRules = 0;
@@ -201,19 +302,15 @@ function tableRowsAt(section: Section): { rows: TableRow[]; missingRuleAt: numbe
 		blockRules = 0;
 		blockStart = null;
 	};
-	for (let at = 0; at < section.body.length; at++) {
-		const trimmed = (section.body[at] ?? "").trim();
-		if (!trimmed.startsWith("|")) {
+	for (let at = section.first; at < section.end; at++) {
+		const trimmed = (section.body[at - section.first] ?? "").trim();
+		if (!trimmed.startsWith("|") || covered.has(at)) {
 			flush();
 			continue;
 		}
-		const line = section.first + at + 1;
+		const line = at + 1;
 		blockStart ??= line;
-		const cells = trimmed
-			.replace(/^\|/, "")
-			.replace(/\|$/, "")
-			.split("|")
-			.map((cell) => cell.trim());
+		const cells = splitTableCells(trimmed);
 		if (cells.every((cell) => /^:?-{2,}:?$/.test(cell))) {
 			blockRules += 1;
 			block.pop();
@@ -222,6 +319,7 @@ function tableRowsAt(section: Section): { rows: TableRow[]; missingRuleAt: numbe
 		block.push({ cells, line });
 	}
 	flush();
+	rows.sort((a, b) => a.line - b.line);
 	return { rows, missingRuleAt };
 }
 
@@ -580,19 +678,30 @@ function parseTaskLines(entries: readonly TaskLineText[]): {
 }
 
 /** PLAN.md as the Plan pages read it: milestones with their tasks, Status, Open work, and the section names present. */
-export function parsePlan(text: string | null | undefined): Plan {
-	const lines = withoutFences(
-		String(text ?? "")
-			.replace(/^\uFEFF/, "")
-			.split(/\r?\n/),
-	);
-	const sections = sectionNames(lines);
-	const milestones: Milestone[] = [];
-	const byId = new Map<string, Milestone>();
+export function parsePlan(text: string | null | undefined, lex: PlanLexer): Plan {
+	const source = String(text ?? "")
+		.replace(/^\uFEFF/, "")
+		.replace(/\r\n?/g, "\n");
+	const sourceLines = source.split("\n");
+	const spans = blockSpans(source, lex);
+	const lines = [...sourceLines];
 	const warnings: PlanWarning[] = [];
 	const warnedLines = new Set<number>();
+	for (const span of spans) {
+		if (span.token.type !== "code" && span.token.type !== "html") continue;
+		for (let at = span.startLine; at <= span.endLine && at < lines.length; at++) lines[at] = "";
+		if (span.token.type === "code" && !closedFence(span.token.raw)) {
+			const line = span.startLine + 1;
+			warnings.push({ line, reason: "code fence is never closed; lines below it are ignored" });
+			warnedLines.add(line);
+		}
+	}
+	const headings = sectionHeadings(spans);
+	const sections = headings.map((heading) => heading.name);
+	const milestones: Milestone[] = [];
+	const byId = new Map<string, Milestone>();
 
-	const milestoneSection = sectionAt(lines, "Milestones");
+	const milestoneSection = sectionAt(lines, headings, "Milestones");
 	const milestoneBody = milestoneSection?.body ?? null;
 	const milestoneFirst = milestoneSection?.first ?? 0;
 	if (milestoneBody) {
@@ -813,9 +922,9 @@ export function parsePlan(text: string | null | undefined): Plan {
 	// The Status cell as PLAN.md writes it (`Done 2026-11-20: the setup ran …`), for the milestone page; `states` stays
 	// the one normalized state word the pills and bars compare.
 	const statusText: Record<string, string> = {};
-	const statusSection = sectionAt(lines, "Status");
+	const statusSection = sectionAt(lines, headings, "Status");
 	if (statusSection) {
-		const { rows, missingRuleAt } = tableRowsAt(statusSection);
+		const { rows, missingRuleAt } = tableRowsAt(statusSection, spans);
 		if (missingRuleAt !== null) {
 			warnings.push({ line: missingRuleAt, reason: "Status table has no |---| rule under its header" });
 		}
@@ -836,9 +945,9 @@ export function parsePlan(text: string | null | undefined): Plan {
 	}
 
 	const openWork: OpenWorkRow[] = [];
-	const openSection = sectionAt(lines, "Open work");
+	const openSection = sectionAt(lines, headings, "Open work");
 	if (openSection) {
-		const { rows, missingRuleAt } = tableRowsAt(openSection);
+		const { rows, missingRuleAt } = tableRowsAt(openSection, spans);
 		if (missingRuleAt !== null) {
 			warnings.push({ line: missingRuleAt, reason: "Open work table has no |---| rule under its header" });
 		}

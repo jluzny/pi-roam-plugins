@@ -7,6 +7,22 @@
 			"formatter": {
 				"enabled": false
 			}
+		},
+		{
+			"includes": [
+				"openspec/plugin/marked.esm.js",
+				"openspec/plugin/marked.esm.d.ts",
+				"openspec/plugin/marked.LICENSE"
+			],
+			"formatter": {
+				"enabled": false
+			},
+			"linter": {
+				"enabled": false
+			},
+			"assist": {
+				"enabled": false
+			}
 		}
 	]
 }

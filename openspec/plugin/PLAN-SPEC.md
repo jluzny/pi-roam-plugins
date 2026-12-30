@@ -186,6 +186,6 @@ It exits 0 when clean, 1 when the plan has problems, and 2 on a wrong command li
 `plan-check --json PLAN.md` prints the same data as JSON (milestones, tasks, dependencies, warnings) for before and after
 comparison.
 
-It runs with plain Node 26.15.1 or newer from three files side by side, with no installed packages and no build step:
-`plan-check`, `plan-check.ts` and `plan.ts` in this plugin's folder. Copy them into one folder on `PATH` (for example
-`~/.local/bin`) with `plan-check` executable.
+It runs with plain Node 26.15.1 or newer from four files side by side, with no installed packages and no build step:
+`plan-check`, `plan-check.ts`, `plan.ts` and `marked.esm.js` in this plugin's folder. Copy them into one folder on `PATH`
+(for example `~/.local/bin`), with `plan-check` executable; keep `marked.LICENSE` beside them (marked 18.3.0, MIT).

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { Marked } from "../marked.esm.js";
 import {
 	archiveBase,
 	changeIndex,
@@ -18,7 +19,8 @@ import {
 	matchChangeIn,
 	openWorkBadges,
 	type Plan,
-	parsePlan,
+	type PlanLexer,
+	parsePlan as parsePlanMarked,
 	parseSpec,
 	planCitations,
 	planEdges,
@@ -28,6 +30,10 @@ import {
 	warningParts,
 } from "../plan.ts";
 import { type planCheckJson, runCli, summaryLine, USAGE } from "../plan-check.ts";
+
+/** The plan tests read with the vendored marked the plan-check command uses. */
+const lexPlan: PlanLexer = (source) => new new Marked().Lexer().blockTokens(source);
+const parsePlan = (text: string | null | undefined): Plan => parsePlanMarked(text, lexPlan);
 
 /** The 1-based line of `needle` in `text`, an independent check of parsePlan's line numbers. */
 function lineOf(text: string, needle: string): number {
@@ -274,6 +280,24 @@ describe("parsePlan", () => {
 		);
 		assert.equal(tasks[1]!.line, lineOf(text, "- **P3-A2**"));
 	});
+	it("ends a task at a blank line or an unindented line, as PLAN.md has always read it", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** First line.
+  Indented continuation.
+Unindented prose ends the task.
+
+  indented after a blank line
+- **P1-A2** Next task.
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(
+			plan.milestones[0]?.tasks.map((task) => task.text),
+			["First line. Indented continuation.", "Next task."],
+		);
+	});
 });
 
 describe("plan warnings: lines that look like plan content but cannot be read", () => {
@@ -302,6 +326,108 @@ describe("plan warnings: lines that look like plan content but cannot be read", 
 		);
 	});
 
+	it("follows CommonMark fence nesting and warns when a fence is never closed", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** Before the fences.
+
+~~~~
+\`\`\`
+- **P1-A2** In a code block inside a longer tilde fence.
+\`\`\`
+- **P1-A3** Still inside the tilde fence.
+~~~~
+- **P1-A4** After the tilde fence.
+
+\`\`\`\`md
+- **P1-A5** In a four-backtick fence.
+\`\`\`
+- **P1-A6** A shorter backtick fence does not close it.
+\`\`\`\`
+- **P1-A7** After the four-backtick fence.
+
+\`\`\`inline\`\`\` is inline code, not a fence.
+- **P1-A8** After the inline backticks.
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(
+			plan.milestones[0]?.tasks.map((task) => task.id),
+			["P1-A1", "P1-A4", "P1-A7", "P1-A8"],
+		);
+		assert.deepEqual(plan.warnings, []);
+
+		const unclosed = `## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** Visible.
+
+\`\`\`md
+- **P1-A2** Hidden after an unclosed fence.
+`;
+		const openPlan = parsePlan(unclosed);
+		assert.deepEqual(
+			openPlan.milestones[0]?.tasks.map((task) => task.id),
+			["P1-A1"],
+		);
+		assert.deepEqual(openPlan.warnings, [
+			{
+				line: lineOf(unclosed, "```md"),
+				reason: "code fence is never closed; lines below it are ignored",
+			},
+		]);
+	});
+	it("hides milestones and tasks inside HTML comments", () => {
+		const text = `## Milestones
+<!--
+- **P9 — Hidden milestone.**
+
+**P9 tasks**
+- **P9-A1** Hidden task.
+-->
+- **P1 — One.**
+
+<!-- - **P1-A2** One-line hidden task. -->
+**P1 tasks**
+- **P1-A1** Visible task.
+
+<!--
+- **P1-A3** Another hidden task.
+-->
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(
+			plan.milestones.map((milestone) => [milestone.id, milestone.tasks.map((task) => task.id)]),
+			[["P1", ["P1-A1"]]],
+		);
+		assert.deepEqual(plan.sections, ["Milestones"]);
+		assert.deepEqual(plan.warnings, []);
+	});
+
+	it("keeps an escaped pipe in one table cell", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+## Status
+| Milestone | State |
+|---|---|
+| P1 | Open: a \\| b |
+
+## Open work
+| Next step by | Work |
+|---|---|
+| Ada | P1-A1 works on a \\| b |
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(plan.statusText, { P1: "Open: a | b" });
+		assert.equal(plan.states.P1, "Open");
+		assert.equal(plan.openWork[0]?.who, "Ada");
+		assert.equal(plan.openWork[0]?.text, "P1-A1 works on a | b");
+		assert.deepEqual(plan.openWork[0]?.ids, ["P1-A1"]);
+		assert.deepEqual(plan.warnings, []);
+	});
 	it("keeps normal prose and a clean plan silent", () => {
 		const clean = `# Plan
 
@@ -1935,7 +2061,7 @@ describe("plan-check", () => {
 		writeFileSync(plan, CLEAN);
 		const plugin = fileURLToPath(new URL("../", import.meta.url));
 		try {
-			for (const name of ["plan.ts", "plan-check.ts", "plan-check"]) {
+			for (const name of ["plan.ts", "plan-check.ts", "plan-check", "marked.esm.js"]) {
 				copyFileSync(join(plugin, name), join(dir, name));
 			}
 			const result = spawnSync(process.execPath, [join(dir, "plan-check"), plan], {
@@ -1954,6 +2080,19 @@ describe("plan-check", () => {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
+});
+
+it("vendors the same marked version Pi Roam ships, with its MIT license", () => {
+	const vendor = readFileSync(new URL("../marked.esm.js", import.meta.url), "utf8");
+	const license = readFileSync(new URL("../marked.LICENSE", import.meta.url), "utf8");
+	const pi = JSON.parse(
+		readFileSync(new URL("../../../node_modules/@earendil-works/pi-roam/package.json", import.meta.url), "utf8"),
+	) as {
+		readonly dependencies?: Readonly<Record<string, string>>;
+	};
+	const version = /^\/\*\*\n \* marked v([^ ]+) - a markdown parser/.exec(vendor)?.[1];
+	assert.equal(version, pi.dependencies?.marked);
+	assert.match(license, /MIT license/i);
 });
 
 // A smoke check that the exported Plan type is usable from a typed caller.

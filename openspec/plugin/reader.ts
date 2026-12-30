@@ -8,13 +8,15 @@
 // files say what they can, and the project is read again only when asked (`live: false`).
 
 import type { Context } from "@earendil-works/pi-roam/v1";
-import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/server";
+import { type ExecutionEnv, Marked } from "@earendil-works/pi-roam/v1/server";
 import type { Archived, Artifact, ArtifactState, Change, PlanFile, Project, ProjectRead, Spec } from "./contract.ts";
 import { matches, nameOf } from "./paths.ts";
 import { type ArchivedCopy, archivedName, type Copy, changesOf, isFor, pickArchived, pickOpen } from "./pick.ts";
 import { parsePlan } from "./plan.ts";
 import { each, git, openspec, run } from "./run.ts";
 import { countTasks } from "./tasks.ts";
+
+const lexPlan = (source: string) => new new Marked().Lexer().blockTokens(source);
 
 /** What a read found, and what to watch for it to change. */
 export type Read = { readonly read: ProjectRead; readonly watch: Watch };
@@ -372,7 +374,7 @@ async function planIn(
 	if (!info.ok || info.value.kind !== "file") return undefined;
 	const text = await env.readTextFile(real.value, context);
 	const tasks = text.ok
-		? parsePlan(text.value).milestones.flatMap((milestone) => milestone.tasks.map((task) => task.id))
+		? parsePlan(text.value, lexPlan).milestones.flatMap((milestone) => milestone.tasks.map((task) => task.id))
 		: [];
 	return { path, stamp: stampOf([[info.value.size, info.value.mtimeMs]]), tasks };
 }

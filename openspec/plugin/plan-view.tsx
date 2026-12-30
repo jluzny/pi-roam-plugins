@@ -4,6 +4,7 @@
 
 import { Button } from "@earendil-works/elanor-react";
 import { ArrowBackIcon, DescriptionIcon, ErrorLine, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { Marked } from "marked";
 import { type ReactNode, useMemo } from "react";
 import type { Methods } from "./change-view.tsx";
 import type { Archived, Change, Checkout, Project } from "./contract.ts";
@@ -43,6 +44,8 @@ import { WorkBadge, WorkList, WorkNow } from "./working-view.tsx";
 
 /** Where a plan page went: the same trail navigation the rest of a project's view uses. */
 type Navigate = (spot: SpotValue) => void;
+
+const lexPlan = (source: string) => new new Marked().Lexer().blockTokens(source);
 
 /** What the Plan pages and the strips on other pages know of PLAN.md. */
 export type PlanState =
@@ -92,7 +95,7 @@ export function usePlan(project: Project, methods: Methods, enabled = true): Pla
 		if (loaded.kind === "failed") return { kind: "failed", error: loaded.error };
 		if (loaded.kind === "loading") return LOADING;
 		if (loaded.value.kind !== "text") return OTHER;
-		return { kind: "ready", text: loaded.value.text, plan: parsePlan(loaded.value.text) };
+		return { kind: "ready", text: loaded.value.text, plan: parsePlan(loaded.value.text, lexPlan) };
 	}, [enabled, file, loaded]);
 }
 

@@ -1,8 +1,13 @@
-// plan-check: the Plan view's one parser and its warnings, from a terminal. Read-only, no network, no dependencies.
+// plan-check: the Plan view's one parser and its warnings, from a terminal. Read-only, no network; marked.esm.js sits
+// beside it (marked 18.3.0, the same version Pi Roam ships), so plain Node runs it without installed packages.
 // Run as `plan-check [--json] <PLAN.md>`: exit 0 clean, 1 problems, 2 usage or an unreadable file.
 
 import { readFileSync } from "node:fs";
-import { type Plan, parsePlan, planEdges } from "./plan.ts";
+import { Marked } from "./marked.esm.js";
+import { type Plan, type PlanLexer, parsePlan, planEdges } from "./plan.ts";
+
+/** Marked's block tokens, from the marked.esm.js copied beside plan-check. */
+const lexPlan: PlanLexer = (source) => new new Marked().Lexer().blockTokens(source);
 
 /** Where the command writes: stdout and stderr, replaceable in tests. */
 export type PlanCheckIo = { out: (text: string) => void; err: (text: string) => void };
@@ -99,7 +104,7 @@ export function runCli(argv: readonly string[], io?: PlanCheckIo): number {
 		err(`plan-check: cannot read ${path}: ${reason}\n`);
 		return 2;
 	}
-	const plan = parsePlan(text);
+	const plan = parsePlan(text, lexPlan);
 	const warnings = plan.warnings;
 	if (json) {
 		out(`${JSON.stringify(planCheckJson(plan), null, 2)}\n`);
