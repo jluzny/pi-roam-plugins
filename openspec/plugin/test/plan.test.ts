@@ -276,6 +276,31 @@ describe("parsePlan", () => {
 });
 
 describe("plan warnings: lines that look like plan content but cannot be read", () => {
+	it("ignores fenced code and bold prose words", () => {
+		const text = `# Plan
+
+## Milestones
+- **P1 — One.** Fine.
+
+- **Dependencies** are words, not a task.
+
+\`\`\`markdown
+## Milestones
+- **P9 — Example.** In a fence.
+- **P9-A1** Also in a fence.
+\`\`\`
+
+**P1 tasks**
+- **P1-A1** Fine.
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(plan.warnings, []);
+		assert.deepEqual(
+			plan.milestones.map((milestone) => [milestone.id, milestone.tasks.map((task) => task.id)]),
+			[["P1", ["P1-A1"]]],
+		);
+	});
+
 	it("keeps normal prose and a clean plan silent", () => {
 		const clean = `# Plan
 
@@ -1580,6 +1605,11 @@ it("reads the example in PLAN-FORMAT.md as the doc says", () => {
 	);
 	// No loss: all three tasks, both rows, every section.
 	assert.equal(plan.milestones.flatMap((milestone) => milestone.tasks).length, 3);
+	// The doc carries the lines to paste into a project's AGENTS.md.
+	assert.match(
+		doc,
+		/Follow PLAN-FORMAT\.md when editing PLAN\.md\. After editing the plan, run `plan-check PLAN\.md`/,
+	);
 	assert.equal(plan.openWork.length, 2);
 	assert.deepEqual(plan.sections, ["Milestones", "Status", "Open work"]);
 	// That folder is what the open milestone's bar counts.

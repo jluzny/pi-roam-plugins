@@ -101,6 +101,14 @@ prose, not an ID.
   same letters as the left side (`P1-A1..A3` gives `P1-A1`, `P1-A2`, `P1-A3`). A right side with digits only is part of
   a literal ID such as `P7-KX-1..5`.
 
+## Lines for your AGENTS.md
+
+Add this to a project's `AGENTS.md` so plan edits are checked:
+
+```text
+Follow PLAN-FORMAT.md when editing PLAN.md. After editing the plan, run `plan-check PLAN.md` and fix what it reports.
+```
+
 ## Task state
 
 Each task gets a computed state, shown on its row and its page:
