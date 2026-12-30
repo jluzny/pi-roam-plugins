@@ -168,17 +168,18 @@ it("times out a worker hold that cannot start in time and gives the attempt back
 	assert.ok(after.throws >= 1, "and spaces the next try out");
 });
 
-it("marks a row blocked after 24 hours without reaching its worker", async () => {
+it("does not block an 18-day-old row after one unreached try", async () => {
 	setEnv("PI_AUTO_RESUME_GO_MS", "5");
 	setEnv("PI_AUTO_RESUME_SECOND_MS", "1000");
 	setUsage(async () => ({ kind: "open" }));
 	const { session } = await makeIdleSession();
-	await reportFailure(world, session, report({ failedAt: epochOf(epochNow() - 8_000) }));
+	await reportFailure(world, session, report({ failedAt: epochOf(epochNow() - 18 * 24 * 60 * 60 * 1000) }));
 	await sleep(500);
 	const after = await rowOf(world, session);
 	assert.ok(after !== null, "the row stays visible");
-	assert.equal(after.state, "blocked");
+	assert.equal(after.state, "waiting");
 	assert.equal(after.attempts, 0, "the unreachable attempt was given back");
+	assert.equal(after.throws, 1);
 });
 
 it("ignores a report for a task older than the row and does not restore a cancelled one", async () => {

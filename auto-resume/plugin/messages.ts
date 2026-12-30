@@ -31,6 +31,7 @@ export const messages = autoResumePlugin.messages({
 		pausedUntil: (at: number) => `Paused until ${formatTime(at, isToday(at) ? CLOCK : DAY)}`,
 		tryingAgain: (at: number) => `Trying again at ${formatTime(at, isToday(at) ? CLOCK : DAY)}`,
 		stoppedAfter: (tries: number) => `Stopped after ${tries} tries`,
+		couldntResume: "Couldn't resume",
 		resumeNow: "Resume now",
 		cancel: "Cancel",
 		resumedAfterLimit: (from: number, to: number) =>

@@ -33,6 +33,9 @@ export const RETRY_SECONDS = 30;
 /** The longest wait between repeated throws, in seconds. */
 export const RETRY_MAX_SECONDS = 600;
 
+/** Consecutive unreached or not-ready tries before a row stops: about a day at the 10-minute back-off. */
+export const UNREACHED_LIMIT = 150;
+
 /** The wait after `throws` consecutive throws: 30 s doubling to 10 minutes. */
 export function retryDelayMs(throws: number, t: Timing): number {
 	return Math.min(RETRY_SECONDS * 2 ** Math.min(Math.max(throws, 1) - 1, 6), RETRY_MAX_SECONDS) * t.secondMs;
@@ -233,10 +236,10 @@ export function retriedRow(row: PausedRow, now: EpochMs, t: Timing): PausedRow {
 }
 
 /** The row after a go never reached the worker (unreachable or not ready): the attempt is given back, the next try
- * is spaced like a throw, and after 24 hours of trying the row is marked blocked so a person sees it. */
+ * is spaced like a throw, and after enough consecutive tries the row is marked blocked so a person sees it. */
 export function gaveBackRow(row: PausedRow, now: EpochMs, t: Timing): PausedRow {
 	const next = retriedRow(row, now, t);
-	if (now - row.failedAt >= keepMs(t)) return { ...next, state: "blocked", nextAt: epochOf(0) };
+	if (next.throws >= UNREACHED_LIMIT) return { ...next, state: "blocked", nextAt: epochOf(0) };
 	return next;
 }
 

@@ -26,6 +26,7 @@ import styles from "./auto-resume.module.css";
 import { AutoResumeSettings, type NoteData, Pause, ResumeNote } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { autoResumePlugin } from "./plugin.ts";
+import { UNREACHED_LIMIT } from "./rules.ts";
 
 const READ = ["row"] as const;
 const ACTIVITY = ["activity"] as const;
@@ -72,7 +73,9 @@ function PauseChip({
 	if (workspace.kind !== "ready" || workspace.held.data.activity.attention !== "failed") return null;
 	const text =
 		row.state === "blocked"
-			? t("stoppedAfter", row.attempts)
+			? row.throws >= UNREACHED_LIMIT
+				? t("couldntResume")
+				: t("stoppedAfter", row.attempts)
 			: row.resetAt !== 0
 				? t("pausedUntil", row.resetAt)
 				: t("tryingAgain", row.sendAt);

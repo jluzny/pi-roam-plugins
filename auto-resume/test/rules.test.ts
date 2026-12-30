@@ -5,6 +5,7 @@ import { type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
 import type { PausedRow } from "../plugin/contract.ts";
 import {
 	fixedMs,
+	gaveBackRow,
 	MAX_ATTEMPTS,
 	movedInLane,
 	nextLook,
@@ -208,6 +209,61 @@ describe("a reading at nextAt", () => {
 });
 
 describe("sending, lanes and the timer", () => {
+	it("gives back a not-ready attempt and spaces it 30 s to 10 min", () => {
+		let row = base({ attempts: 2, throws: 0, failedAt: at(NOW - 1_000) });
+		const waits: number[] = [];
+		for (let i = 0; i < 7; i++) {
+			row = gaveBackRow(row, NOW, T);
+			waits.push((row.nextAt - NOW) / SEC);
+		}
+		assert.deepEqual(waits, [30, 60, 120, 240, 480, 600, 600]);
+		assert.equal(row.attempts, 2, "the attempt was given back");
+		assert.equal(row.state, "waiting");
+	});
+
+	it("keeps an 18-day-old row waiting and sendable after one unreached try", () => {
+		const old = base({
+			attempts: 0,
+			throws: 0,
+			failedAt: at(NOW - 18 * 24 * 60 * MIN),
+			sendAt: at(NOW - 1),
+			nextAt: NOW,
+		});
+		const after = gaveBackRow(old, NOW, T);
+		assert.deepEqual([after.state, after.attempts, after.throws], ["waiting", 0, 1]);
+		assert.equal(onReading(after, { kind: "open" }, after.nextAt, T).send, true);
+	});
+
+	it("blocks a worker never reachable after enough tries, and resets throws on a new failure", () => {
+		let row = base({ attempts: 2, throws: 0 });
+		let tries = 0;
+		while (row.state !== "blocked" && tries < 400) {
+			row = gaveBackRow(row, NOW, T);
+			tries++;
+		}
+		assert.equal(row.state, "blocked");
+		assert.ok(tries >= 140 && tries <= 160, `about 150 tries, got ${tries}`);
+		assert.equal(row.throws, tries);
+		assert.equal(row.attempts, 2);
+		assert.equal(row.nextAt, 0);
+		const fresh = onReport(
+			row,
+			{
+				conversation: "1" as never,
+				task: 11,
+				first: 3,
+				byPerson: false,
+				provider: "p" as never,
+				model: "m" as never,
+				failedAt: NOW,
+			} as never,
+			NOW,
+			"s1" as never,
+			T,
+		);
+		assert.equal(fresh.throws, 0, "a new failure resets throws");
+	});
+
 	it("tries again soon without counting after a failed go", () => {
 		const row = retriedRow(base({ attempts: 1, nextAt: at(NOW + 5 * MIN) }), NOW, T);
 		assert.equal(row.attempts, 1);

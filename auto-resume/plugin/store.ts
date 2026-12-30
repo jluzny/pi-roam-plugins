@@ -338,7 +338,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		const keepClaim = (claimed: Claimed, ctx: Ctx<PiRoamPrincipal>) =>
 			replaceClaim(
 				claimed,
-				{ ...claimed.row, state: "sent", nextAt: epochPlus(epochNow(), keepMs(timings())) },
+				{ ...claimed.row, state: "sent", throws: 0, nextAt: epochPlus(epochNow(), keepMs(timings())) },
 				ctx,
 			);
 

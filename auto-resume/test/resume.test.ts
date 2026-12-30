@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
 	BACKGROUND_CONTEXT as context,
 	epochNow,
+	epochOf,
 	type SessionId,
 	type WorkspaceId,
 	withAbortSignal,
@@ -23,6 +24,7 @@ import {
 	makeFakeProvider,
 	makeSession,
 	makeSessionWith,
+	reportFailure,
 	restartWorld,
 	rowOf,
 	sendAsPerson,
@@ -286,6 +288,61 @@ it("puts a row back to waiting when its resume call is aborted", async () => {
 	}
 	assert.equal(restored?.state, "waiting", "an aborted call puts the row back waiting");
 	assert.equal(restored?.attempts, 0, "a manual resume never counted an attempt");
+});
+
+it("does not block an 18-day-old row after one unreached try, and then resumes it", async () => {
+	setEnv("PI_AUTO_RESUME_SECOND_MS", "20");
+	setEnv("PI_AUTO_RESUME_GO_MS", "5");
+	setUsage(async () => ({ kind: "open" }));
+	const { session } = await makeSession(world, "Work", [failure(LIMIT_SECONDS(30)), say("Continuing.")]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	const row = await waitRow(world, session, (r) => r != null);
+	assert.ok(row !== null);
+	await as(world, world.owner, async (ctx) => {
+		const ref = await ctx.get(Pause, { session, conversation: row.conversation });
+		await withTicks(ref, "send")!.cancel(ctx);
+	});
+	await waitRow(world, session, (r) => r === null);
+	await restartWorld(world);
+	await reportFailure(world, session, {
+		conversation: row.conversation,
+		task: row.task,
+		first: row.first,
+		byPerson: true,
+		provider: row.provider,
+		model: row.model,
+		failedAt: epochOf(epochNow() - 18 * 24 * 60 * 60 * 1000),
+	});
+	const seenBy = Date.now() + 3_000;
+	let after = null;
+	while (Date.now() < seenBy) {
+		const current = await rowOf(world, session);
+		if (current !== null && (current.state === "blocked" || current.throws >= 1)) {
+			after = current;
+			break;
+		}
+		await sleep(20);
+	}
+	assert.ok(after !== null, "the first attempt came back unreached");
+	assert.equal(after.state, "waiting", "an old row is not blocked after one unreached try");
+	assert.equal(after.throws, 1);
+	assert.equal(after.attempts, 0);
+	setEnv("PI_AUTO_RESUME_GO_MS", "5000");
+	const deadline = Date.now() + 8_000;
+	let entries: readonly unknown[] = [];
+	for (;;) {
+		entries = await entriesOf(world, world.owner, session);
+		const sent = await rowOf(world, session);
+		if (sent?.state === "sent" && JSON.stringify(entries).includes("Continuing.")) break;
+		if (Date.now() >= deadline) break;
+		await sleep(50);
+	}
+	const finalRow = await rowOf(world, session);
+	assert.equal(finalRow?.state, "sent", "the row resumed by itself later");
+	assert.equal(finalRow?.throws, 0, "a worker answering resets throws");
+	assert.equal(finalRow?.attempts, 1);
+	assert.equal(entries.filter((entry) => (entry as { kind?: string }).kind === ResumeNote.kind).length, 1);
+	assert.equal(JSON.stringify(entries).includes("Continuing."), true);
 });
 
 it("starts its timer by itself after a restart with no pause held", async () => {
