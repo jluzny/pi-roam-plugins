@@ -269,6 +269,176 @@ describe("parsePlan", () => {
 	});
 });
 
+describe("plan warnings: lines that look like plan content but cannot be read", () => {
+	it("keeps normal prose and a clean plan silent", () => {
+		const clean = `# Plan
+
+## Goal
+A paragraph with an ID like P4-D1 and a phrase after the merge; not a task.
+
+- A bullet with **bold words** stays prose.
+
+## Milestones
+- **P1 — One.** Purpose.
+
+Intro prose before the tasks. It mentions P2-A1 and [a link](docs/notes.md).
+
+**P1 tasks**
+- **P1-A1** First task.
+  A continuation line with words.
+  Another continuation with [a spec](openspec/specs/a/spec.md).
+
+Notes between blocks end the task above.
+
+- **P2-A1** Second task.
+
+## Status
+
+| Milestone | State |
+|---|---|
+| P1 | Open. |
+
+## Open work
+
+Prose before the table.
+
+| Next step by | Items |
+|---|---|
+| Ada | P1-A1 work |
+`;
+		const plan = parsePlan(clean);
+		assert.deepEqual(plan.warnings, []);
+		assert.equal(plan.milestones[0]?.tasks.length, 2);
+	});
+
+	it("reports milestones and task bullets it cannot read, with lines", () => {
+		const text = `## Milestones
+- **P1 — One.** Fine.
+- **P2 — Two.** Fine.
+- **P3 - Three.** A hyphen is not an em dash.
+- **P4 — Four** The period is missing.
+- **p5 — Five.** The id is lower case.
+  - **P6 — Six.** Indented milestone.
+
+**P1 tasks**
+- **P1-A1** Fine.
+- **P1-A2** Fine.
+  - **P1-A3** Indented task.
+- **P1-BAD ID** Bold words are not an id.
+- **P2-A1** Belongs to P2.
+
+  indented after a blank line
+
+**P9 tasks**
+- **P9-A1** Under an unknown block.
+
+**P1 task**
+- **P7-A1** Under a heading with the wrong word.
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(
+			plan.warnings.map((warning) => [warning.line, warning.reason]),
+			[
+				[
+					lineOf(text, "- **P3 - Three.**"),
+					"milestone line needs an em dash (—) with one space on each side: - **ID — Title.**",
+				],
+				[lineOf(text, "- **P4 — Four**"), "milestone line's period goes inside the bold: - **ID — Title.**"],
+				[lineOf(text, "- **p5 — Five.**"), "milestone id must be capital letters and digits: - **ID — Title.**"],
+				[lineOf(text, "  - **P6 — Six.**"), "milestone bullet is indented; milestones start at the first column"],
+				[lineOf(text, "  - **P1-A3**"), "task bullet P1-A3 is indented; task bullets start at the first column"],
+				[
+					lineOf(text, "- **P1-BAD ID**"),
+					"task bullet has an invalid id (letters, digits, . and - only): P1-BAD ID",
+				],
+				[lineOf(text, "- **P2-A1**"), "task P2-A1 is in the P1 block, but its id starts with P2"],
+				[
+					lineOf(text, "  indented after a blank line"),
+					"indented line follows no task (a blank line or prose ends a task)",
+				],
+				[lineOf(text, "**P9 tasks**"), "task block **P9 tasks** names no milestone; its bullets are skipped"],
+				[lineOf(text, "**P1 task**"), "task block heading reads **ID tasks** or **ID slices**"],
+			],
+		);
+		// The bullets under the unknown block and the bad heading are not read, and the heading warning stands for them.
+		assert.deepEqual(
+			plan.milestones.flatMap((milestone) => milestone.tasks.map((task) => task.id)),
+			["P1-A1", "P1-A2", "P2-A1"],
+		);
+	});
+
+	it("reports a task bullet outside Milestones and task bullets before any block", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+- **P1-A1** Before any block.
+
+**P1 tasks**
+- **P1-A2** Fine.
+
+## Notes
+
+- **P1-A3** In another section.
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(
+			plan.warnings.map((warning) => [warning.line, warning.reason]),
+			[
+				[lineOf(text, "- **P1-A1**"), "task bullet P1-A1 is outside a **M tasks** block"],
+				[lineOf(text, "- **P1-A3**"), "task bullet P1-A3 is outside ## Milestones"],
+			],
+		);
+	});
+
+	it("reports table rows and missing rules it cannot read", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+## Status
+
+| Milestone | State |
+|---|---|
+| P1 | Open. |
+| P-9 | Not a milestone. |
+| only one cell |
+
+| P2 | Done. |
+
+## Open work
+
+| Next step by | Items |
+|---|---|
+| Ada | P1-A1 work |
+| lonely |
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(
+			plan.warnings.map((warning) => [warning.line, warning.reason]),
+			[
+				[lineOf(text, "| P-9 |"), "Status row's first cell isn't a milestone id: P-9"],
+				[lineOf(text, "| only one cell |"), "Status row needs a milestone id and a state"],
+				[lineOf(text, "| P2 | Done. |"), "Status table has no |---| rule under its header"],
+				[lineOf(text, "| lonely |"), "Open work row needs a next-step cell and an items cell"],
+			],
+		);
+		assert.deepEqual(plan.states, { P1: "Open", P2: "Done" });
+	});
+
+	it("reports a table without its rule", () => {
+		const text = `## Status
+
+| Milestone | State |
+| P1 | Open. |
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(
+			plan.warnings.map((warning) => warning.reason),
+			["Status table has no |---| rule under its header", "Status row's first cell isn't a milestone id: Milestone"],
+		);
+		assert.deepEqual(plan.states, { P1: "Open" });
+	});
+});
+
 describe("linksIn, idsIn and dropTrailingLinks", () => {
 	it("lists links in order, first href wins", () => {
 		assert.deepEqual(linksIn("See [one](docs/one.md) and [two](docs/two.md)."), [
@@ -574,12 +744,12 @@ describe("planEdges", () => {
 `;
 		const plan = parsePlan(text);
 		assert.deepEqual(plan.warnings, [
-			{ line: lineOf(text, "- **P1-A2**"), reason: "task P1-A2: Depends on names unknown task P9-Z9" },
-			{ line: lineOf(text, "- **P1-A3**"), reason: "task P1-A3: Depends on itself" },
 			{
 				line: lineOf(text, "- **P1-A1**"),
 				reason: "dependency cycle: P1-A1 → P1-A2 → P1-A1",
 			},
+			{ line: lineOf(text, "- **P1-A2**"), reason: "task P1-A2: Depends on names unknown task P9-Z9" },
+			{ line: lineOf(text, "- **P1-A3**"), reason: "task P1-A3: Depends on itself" },
 			{
 				line: lineOf(text, "- **P2-A1**"),
 				reason: "dependency cycle: P2-A1 → P2-A2 → P2-A3 → P2-A1",

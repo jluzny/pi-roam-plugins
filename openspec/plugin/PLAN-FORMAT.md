@@ -117,10 +117,18 @@ Write `Depends on:` in the task line before its spec link, or on an indented con
 - The old phrases above still work; a phrase naming an unknown id is ignored silently so ordinary prose never warns.
 - Warnings show at the top of the Plan view and in `plan-check`.
 
-## What goes wrong silently
+## Warnings: lines that look like plan content but can't be read
 
-A line that does not fit is left out without a warning. Check the Plan tab after editing:
+The Plan view lists these at the top, each with its line number and reason, and `plan-check` prints the same list.
+Normal prose never warns; only lines that look like plan content do:
 
-- a milestone is missing: a hyphen instead of `—`, a missing space or period, or a lower-case ID;
-- tasks are missing: the block line names another ID, the bullet is indented, or it sits outside `## Milestones`;
-- a table shows its header as a row: the `|---|` rule is missing.
+- **Milestones:** a bullet with a hyphen instead of `—`, a missing space or period, a lower-case id, an indented bullet,
+  or a missing bold.
+- **Tasks:** a bullet with an invalid id, an indented bullet, a bullet outside a `**M tasks**` block or outside
+  `## Milestones`, a block heading that names no milestone or reads `task` instead of `tasks`, and an indented line with
+  no task above it.
+- **Misplaced tasks:** a task whose id starts with another declared milestone's id (`P7-QW` in the `P8` block) is
+  listed; the line is read, but in the wrong milestone.
+- **Tables:** a row with too few cells, a Status row whose first cell isn't a milestone id, and a table with no `|---|`
+  rule under its header.
+- **Dependencies:** an unknown id or a cycle in `Depends on:` (see above).
