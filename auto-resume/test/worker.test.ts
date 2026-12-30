@@ -215,6 +215,31 @@ it("go places one note and one continue run, and repeating adds nothing", async 
 	assert.equal((await entries()).filter((entry) => entry.kind === ResumeNote.kind).length, 1);
 });
 
+it("answers sent for a repeated go while its resumed run is still going", async () => {
+	h.respond([failure(GO_LIMIT)]);
+	await h.ask("Go limit.", context);
+	const row = await waitRow();
+	h.respond([
+		fauxAssistantMessage(
+			[fauxToolCall("codemode", { code: "await tools.bash({ command: 'sleep 1.5' }); return 'waited';" })],
+			{ stopReason: "toolUse" },
+		),
+		say("Finished."),
+	]);
+	assert.equal(await go(row), "sent");
+	const open = await h.harness(context);
+	const deadline = Date.now() + 2_500;
+	for (;;) {
+		const live = await open.durable.snapshot(LiveDoc, 1 as ConversationId, context);
+		if (live?.run !== undefined) break;
+		if (Date.now() >= deadline) break;
+		await sleep(20);
+	}
+	assert.equal(await go(row), "sent", "a repeat while the resumed run is still going answers sent");
+	const entriesDeadline = Date.now() + 5_000;
+	while (!JSON.stringify(await entries()).includes("Finished.") && Date.now() < entriesDeadline) await sleep(50);
+});
+
 it("answers sent when its note starts a run from a queued message", async () => {
 	h.respond([
 		fauxAssistantMessage([fauxToolCall("codemode", { code: "return 'ok';" })], { stopReason: "toolUse" }),

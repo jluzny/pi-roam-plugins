@@ -81,19 +81,14 @@ export default defineFacet((host) => {
 					const noteRequest = `${ResumeNote.kind}:${args.task}`;
 					const continueRequest = `${autoResumePlugin.id("continue")}:${args.task}`;
 					// Every commit first checks the failure is still the same, not stopped, still main, with the same model.
-					// A continue after the note sees a run the note itself started from queued messages: answer sent then.
-					const check = async (
-						tx: Tx,
-						phase: "note" | "continue",
-					): Promise<"ok" | "sent" | "superseded" | "model"> => {
+					// A run under way that already has our note or continue request is this resume still going: answer sent.
+					const check = async (tx: Tx): Promise<"ok" | "sent" | "superseded" | "model"> => {
 						context.abortSignal?.throwIfAborted();
 						const live = await tx.doc(LiveDoc, id);
 						if (live.run !== undefined) {
-							if (phase === "continue") {
-								const note = await tx.submissionByRequest(id, noteRequest);
-								const continued = await tx.submissionByRequest(id, continueRequest);
-								if (note !== undefined || continued !== undefined) return "sent";
-							}
+							const note = await tx.submissionByRequest(id, noteRequest);
+							const continued = await tx.submissionByRequest(id, continueRequest);
+							if (note !== undefined || continued !== undefined) return "sent";
 							return "superseded";
 						}
 						const failure = live.runFailure;
@@ -120,7 +115,7 @@ export default defineFacet((host) => {
 					const text = messages("note", new Date(args.from).toISOString(), label, new Date(now).toISOString());
 					context.abortSignal?.throwIfAborted();
 					const noted = await conversation.commit(async (tx) => {
-						const state = await check(tx, "note");
+						const state = await check(tx);
 						if (state !== "ok") return state;
 						await conversation.admit(tx, {
 							type: "write",
@@ -137,7 +132,7 @@ export default defineFacet((host) => {
 					try {
 						context.abortSignal?.throwIfAborted();
 						return await conversation.commit(async (tx) => {
-							const state = await check(tx, "continue");
+							const state = await check(tx);
 							if (state !== "ok") return state;
 							await conversation.admit(tx, {
 								type: "continue",
