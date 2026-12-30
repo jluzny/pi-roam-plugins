@@ -14,7 +14,6 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import type { ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import {
 	BROWSER_SKIP,
 	DESKTOP,
@@ -29,7 +28,6 @@ import {
 import {
 	forgetClients,
 	makeSession,
-	reportFailure,
 	restoreEnv,
 	sendAsPerson,
 	setEnv,
@@ -79,7 +77,10 @@ for (const [name, viewport, colorScheme] of [
 			const made = await makeSession(world, "Work", [
 				"!error 429 GoUsageLimitError: You have reached your monthly usage limit. Limit: monthly, resets_in_seconds: 30. Use balance to continue.",
 				"!error 429 GoUsageLimitError: You have reached your monthly usage limit. Limit: monthly.",
+				"Fine.",
+				"!error 429 GoUsageLimitError: You have reached your monthly usage limit. Limit: monthly.",
 				"Continuing.",
+				"!error 429 GoUsageLimitError: You have reached your monthly usage limit. Limit: monthly.",
 			]);
 			const session: SessionId = made.session;
 			const workspace: WorkspaceId = made.workspace;
@@ -97,7 +98,8 @@ for (const [name, viewport, colorScheme] of [
 			await b.wait(`document.querySelector("[data-auto-resume-chip]") === null`);
 			await waitRow(world, session, (r) => r === null);
 
-			// 2. A reset no endpoint knows: "Trying again at ..."; Resume now continues at once.
+			// 2. A reset no endpoint knows: "Trying again at ...". A person's message hides the chip at once, though
+			// the row itself stays waiting until the next look.
 			setUsage(async () => ({ kind: "none" }));
 			await sendAsPerson(world, page.as, session, "Try again later.");
 			const waiting = await waitRow(world, session, (r) => r != null && r.resetAt === 0);
@@ -106,6 +108,17 @@ for (const [name, viewport, colorScheme] of [
 			const trying = await b.text("[data-auto-resume-chip]");
 			assert.match(trying, /Trying again at /);
 			await b.screenshot(join(SHOTS, `auto-resume-${name}-trying.png`));
+			await sendAsPerson(world, page.as, session, "Never mind.");
+			await b.wait(`document.body.innerText.includes("Fine.")`);
+			await b.wait(`document.querySelector("[data-auto-resume-chip]") === null`);
+			const still = await waitRow(world, session, (r) => r?.state === "waiting");
+			assert.ok(still !== null);
+
+			// A new failure brings the chip back; Resume now continues at once.
+			await sendAsPerson(world, page.as, session, "Try again.");
+			const back = await waitRow(world, session, (r) => r != null && r.task > waiting.task);
+			assert.ok(back !== null && back.resetAt === 0);
+			await b.wait(`document.querySelector("[data-auto-resume-chip]") !== null`);
 			await b.click("[data-auto-resume-now]");
 			await b.wait(`document.querySelector("[data-auto-resume-chip]") === null`);
 			await b.wait(`document.querySelector("[data-auto-resume-note]") !== null`);
@@ -114,17 +127,10 @@ for (const [name, viewport, colorScheme] of [
 			await b.screenshot(join(SHOTS, `auto-resume-${name}-resumed.png`));
 
 			// 3. Closed with no reset for 8 looks: "Stopped after 8 tries".
+			await new Promise((resolve) => setTimeout(resolve, 150));
 			setEnv("PI_AUTO_RESUME_MINUTE_MS", "1");
 			setUsage(async () => ({ kind: "closed" }));
-			await reportFailure(world, session, {
-				conversation: waiting.conversation,
-				task: waiting.task + 100,
-				first: waiting.first,
-				byPerson: true,
-				provider: "blocked-provider" as ProviderId,
-				model: "blocked-model" as never,
-				failedAt: epochNow(),
-			});
+			await sendAsPerson(world, page.as, session, "Another try.");
 			await waitRow(world, session, (r) => r?.state === "blocked");
 			await b.wait(`document.querySelector("[data-auto-resume-chip]")?.innerText.includes("Stopped after 8 tries")`);
 			await b.screenshot(join(SHOTS, `auto-resume-${name}-stopped.png`));

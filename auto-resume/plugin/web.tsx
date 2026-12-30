@@ -14,6 +14,7 @@ import {
 	useAction,
 	useHeld,
 	useMessages,
+	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
 import {
 	type ComposerButtonProps,
@@ -27,6 +28,7 @@ import { messages } from "./messages.ts";
 import { autoResumePlugin } from "./plugin.ts";
 
 const READ = ["row"] as const;
+const ACTIVITY = ["activity"] as const;
 const SETTINGS_READ = ["on"] as const;
 
 export default defineFacet((_host, self) => {
@@ -60,11 +62,14 @@ function PauseChip({
 	readonly conversation: ConversationKey;
 }) {
 	const { t } = useMessages(messages);
+	const workspace = useWorkspace(session, ACTIVITY);
 	const hold = useHeld(Pause, { session, conversation }, READ);
 	const action = useAction();
 	if (hold.kind !== "ready") return null;
 	const { row } = hold.held.data;
+	// Only while the session's conversation is failed: a person's new message or a successful run hides the chip at once.
 	if (row === null || row.state === "sent") return null;
+	if (workspace.kind !== "ready" || workspace.held.data.activity.attention !== "failed") return null;
 	const text =
 		row.state === "blocked"
 			? t("stoppedAfter", row.attempts)
