@@ -20,13 +20,16 @@ export default defineFacet((_host, self) => {
 					...faux.provider,
 					streamSimple: (model, context, options) => {
 						const script = JSON.parse(options?.env?.[SCRIPT_ENV] ?? '["ok"]') as string[];
-						// A run that ended in an error leaves no answer in the context; the note before a continue is a user message.
+						// A run that ended in an error leaves no answer in the context; a tool call adds no user message before
+						// its result; the note before a continue is a user message.
 						const turn = Math.max(
 							0,
 							context.messages.filter(({ role }) => role === "user").length +
 								context.messages.filter(
 									(message) =>
-										message.role === "assistant" && "stopReason" in message && message.stopReason !== "error",
+										message.role === "assistant" &&
+										"stopReason" in message &&
+										message.stopReason === "toolUse",
 								).length -
 								1,
 						);
