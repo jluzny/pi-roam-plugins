@@ -35,7 +35,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { AutoResumeSettings, type FailureReport, Pause, type PausedRow, Reports } from "../plugin/contract.ts";
 import type { Reading } from "../plugin/rules.ts";
-import type { ProviderUsage } from "../plugin/usage.ts";
+import type { ProviderUsage, UsageRead } from "../plugin/usage.ts";
 import { FAKE_MODEL, FakeModelProvider } from "./fake-model/contract.ts";
 
 const ROOT = fileURLToPath(new URL("../plugin/", import.meta.url));
@@ -131,6 +131,11 @@ export function setUsage(read: (provider: string, model: string, now: number) =>
 
 /** A test's provider windows or none directly, by provider. */
 export function setUsageRaw(read: (provider: string, now: number) => Promise<ProviderUsage>): void {
+	Reflect.set(globalThis, "autoResumeFakeUsage", read);
+}
+
+/** A test's provider readings with their failure reasons, as the Settings page's check sees them. */
+export function setUsageReport(read: (provider: string, now: number) => Promise<UsageRead>): void {
 	Reflect.set(globalThis, "autoResumeFakeUsage", read);
 }
 

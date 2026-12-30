@@ -14,6 +14,7 @@ import {
 	eq,
 	type FacetHost,
 	int,
+	type KindName,
 	method,
 	obj,
 	PI_WORKSPACE,
@@ -24,15 +25,25 @@ import {
 	SessionId,
 	str,
 	type ThingId,
+	ThingsList,
 	type Tx,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { type ModelId, ModelProvider, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
+import { builtInKindOf, type ModelId, ModelProvider, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { ServerRuntime, Things, thingAs } from "@earendil-works/pi-roam/v1/server";
 import { CheckSchedule } from "@earendil-works/pi-roam/v1/server/providers";
+import { parseTimeValue } from "./classify.ts";
 import { UsageSources } from "./contract.server.ts";
-import { FailureReport, PausedRow, type PausedState, Resume, type ResumeOutcome } from "./contract.ts";
+import {
+	FailureReport,
+	PausedRow,
+	type PausedState,
+	Resume,
+	type ResumeOutcome,
+	UsageReport,
+	type UsageWindowView,
+} from "./contract.ts";
 import { autoResumePlugin } from "./plugin.ts";
 import {
 	GO_TIMEOUT_MS,
@@ -55,7 +66,13 @@ import {
 	timingFromEnv,
 	usageMs,
 } from "./rules.ts";
-import { evaluateUsage, type LiveProviderRef, type ProviderUsage, readProviderUsage } from "./usage.ts";
+import {
+	evaluateUsage,
+	type LiveProviderRef,
+	type ProviderUsage,
+	readProviderUsageReport,
+	type UsageRead,
+} from "./usage.ts";
 
 /** The server's internal store: the switch, the rows, and what the remotes call. Trusted code only. */
 export const AutoResumeStore = autoResumePlugin.local("store", {
@@ -74,6 +91,8 @@ export const AutoResumeStore = autoResumePlugin.local("store", {
 		set: method(obj({ on: bool() })),
 		/** Drops every row of a removed session. */
 		forgetSession: method(obj({ session: SessionId })),
+		/** What each connected provider answered, through the same reader and cache a resume uses. */
+		usage: method(obj({}), UsageReport),
 	},
 });
 
@@ -124,7 +143,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		const asProvider = thingAs(self, ModelProvider);
 		const override = self.registry(UsageSources);
 		const schedule = new CheckSchedule();
-		const usageCache = new Map<string, { at: EpochMs; usage: ProviderUsage }>();
+		const usageCache = new Map<string, { at: EpochMs; read: UsageRead }>();
 		const laneAt = new Map<string, EpochMs>();
 		const inFlight = new Map<string, { readonly session: SessionId; readonly controller: AbortController }>();
 		const lastTasks = new Map<string, number>();
@@ -348,14 +367,17 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			provider: ProviderId,
 			now: EpochMs,
 			ctx: Ctx<PiRoamPrincipal>,
-		): Promise<ProviderUsage> => {
+		): Promise<UsageRead> => {
 			const timeout = AbortSignal.timeout(timeoutFromEnv("PI_AUTO_RESUME_READ_MS", READ_TIMEOUT_MS));
 			const signal = ctx.abortSignal === undefined ? timeout : AbortSignal.any([ctx.abortSignal, timeout]);
 			const calling = withAbortSignal(signal, ctx) as typeof ctx;
 			const source = override.value;
-			if (source !== undefined) return awaitWithContext(source(provider, now, ctx), withAbortSignal(signal, ctx));
+			if (source !== undefined) {
+				const answer = await awaitWithContext(source(provider, now, ctx), withAbortSignal(signal, ctx));
+				return isRead(answer) ? answer : { usage: answer };
+			}
 			return awaitWithContext(
-				readProviderUsage({
+				readProviderUsageReport({
 					provider,
 					now,
 					fetch: (url, init) => globalThis.fetch(url, init),
@@ -378,22 +400,22 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			const t = timings();
 			const cached = usageCache.get(row.provider);
 			if (cached !== undefined && now - cached.at < usageMs(t)) {
-				if (cached.usage.kind === "none" || row.failedAt < cached.at) {
-					return { kind: "read", reading: evaluateUsage(cached.usage, row.model, now) };
+				if (cached.read.usage.kind === "none" || row.failedAt < cached.at) {
+					return { kind: "read", reading: evaluateUsage(cached.read.usage, row.model, now) };
 				}
 				return { kind: "wait", at: epochOf(cached.at + usageMs(t)) };
 			}
-			let usage: ProviderUsage;
+			let read: UsageRead;
 			try {
-				usage = await readUsageLive(row.provider, now, ctx);
+				read = await readUsageLive(row.provider, now, ctx);
 			} catch (error) {
 				if (ctx.abortSignal?.aborted === true) throw error;
-				usage = { kind: "unknown" };
+				read = { usage: { kind: "unknown" } };
 			}
 			const at = epochNow();
-			usageCache.set(row.provider, { at, usage });
-			if (usage.kind === "none" || row.failedAt < at) {
-				return { kind: "read", reading: evaluateUsage(usage, row.model, now) };
+			usageCache.set(row.provider, { at, read });
+			if (read.usage.kind === "none" || row.failedAt < at) {
+				return { kind: "read", reading: evaluateUsage(read.usage, row.model, now) };
 			}
 			return { kind: "wait", at: epochOf(at + usageMs(t)) };
 		};
@@ -650,6 +672,74 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					wake();
 					return null;
 				}, ctx),
+			usage: (_args, ctx) =>
+				asServer(async (root) => {
+					const listed = await ctx.get(ThingsList, {
+						workspace: PI_WORKSPACE,
+						kind: "" as KindName,
+						from: "here",
+					});
+					const watch = await listed.list.watch(ctx);
+					let rows: readonly (typeof watch.value.rows)[number][];
+					try {
+						rows = watch.value.rows;
+					} finally {
+						await watch.stop();
+					}
+					const now = epochNow();
+					const t = timings();
+					const providers: UsageReport["providers"] = [];
+					const other: string[] = [];
+					for (const row of rows) {
+						if (row.implements !== ModelProvider.name || !row.letIn || row.hidden) continue;
+						const label = providerLabel(row.kind, row.name);
+						const provider = row.thing as unknown as ProviderId;
+						const cached = usageCache.get(provider);
+						let at: EpochMs;
+						let read: UsageRead;
+						if (cached !== undefined && now - cached.at < usageMs(t)) {
+							at = cached.at;
+							read = cached.read;
+						} else {
+							try {
+								read = await readUsageLive(provider, epochNow(), root);
+							} catch (error) {
+								if (root.abortSignal?.aborted === true) throw error;
+								read = { usage: { kind: "unknown" }, problem: { kind: "unexpected" } };
+							}
+							at = epochNow();
+							usageCache.set(provider, { at, read });
+						}
+						if (read.usage.kind === "none" && read.problem === undefined) {
+							if (!other.includes(row.name === "" ? label : row.name))
+								other.push(row.name === "" ? label : row.name);
+							continue;
+						}
+						if (read.problem !== undefined) {
+							providers.push({
+								provider,
+								label,
+								checkedAt: at,
+								state: { kind: "unreadable", problem: read.problem },
+							});
+							continue;
+						}
+						if (read.usage.kind === "windows") {
+							const windows = usageWindows(read.usage.windows);
+							if (windows !== undefined) {
+								providers.push({ provider, label, checkedAt: at, state: { kind: "read", windows } });
+								continue;
+							}
+						}
+						providers.push({
+							provider,
+							label,
+							checkedAt: at,
+							state: { kind: "unreadable", problem: { kind: "unexpected" } },
+						});
+					}
+					return { providers, other };
+				}, ctx),
 			set: ({ on }, ctx) =>
 				asServer(async (root) => {
 					await kept.change((draft) => {
@@ -675,4 +765,38 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 		};
 	});
+}
+
+/** Whether a test's usage source already answers a read with its failure's reason. */
+function isRead(answer: ProviderUsage | UsageRead): answer is UsageRead {
+	return typeof answer === "object" && answer !== null && "usage" in answer;
+}
+
+/** The label people read for a provider: the three the plugin reads, else its own name. */
+function providerLabel(kind: KindName, name: string): string {
+	if (kind === builtInKindOf("anthropic")?.name) return "Claude";
+	if (kind === builtInKindOf("opencode-go")?.name) return "OpenCode Go";
+	if (kind === builtInKindOf("openai-codex")?.name) return "Codex";
+	return name === "" ? "Provider" : name;
+}
+
+/** A provider's read windows as the Settings page shows them; `undefined` when one isn't a usable window. */
+function usageWindows(windows: readonly import("./usage.ts").UsageWindow[]): UsageWindowView[] | undefined {
+	if (windows.length === 0) return undefined;
+	const views: UsageWindowView[] = [];
+	for (const window of windows) {
+		const blocked = window.blocked === true;
+		let percent: number | undefined;
+		if (typeof window.percent === "number" && Number.isFinite(window.percent) && window.percent >= 0)
+			percent = Math.round(window.percent * 10) / 10;
+		else if (!blocked) return undefined;
+		const resetAt = parseTimeValue(window.reset);
+		views.push({
+			label: typeof window.label === "string" && window.label !== "" ? window.label : "limit",
+			...(percent === undefined ? {} : { percent }),
+			blocked,
+			...(resetAt === undefined ? {} : { resetAt }),
+		});
+	}
+	return views;
 }

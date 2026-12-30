@@ -11,7 +11,12 @@ work. One switch in Pi's Settings, **Resume after usage limits**, covers the who
   pause.
 - When it continues, the transcript shows a muted line, **Resumed after a limit, paused 22:52–02:00**, and the agent
   is told when work stopped and to check anything it read before pausing again.
-- Pi's Settings → **Auto-resume** has the one switch. Turning it off drops every waiting pause.
+- Pi's Settings → **Auto-resume** has the one switch. Turning it off drops every waiting pause. Under it, a person who
+  may edit the setting sees one line per connected provider the plugin reads, e.g. **Claude: 5-hour limit 43% used,
+  resets 02:00; weekly 61% used, resets 4 Jan**, or **Claude: can't be read (refused, 429)**, with when it was checked.
+  Other providers get one line saying they give no reset time, so interval retries apply. Opening the page checks once;
+  **Check again** checks again. Neither polls. A refused answer shows its HTTP status only, never a body, token or
+  account id; the reasons are refused, timed out, unexpected answer, not signed in and custom address.
 
 ## What it does
 
@@ -26,6 +31,9 @@ It knows these sign-in providers' usage endpoints:
 - **Claude** (Anthropic sign-in): 5-hour, weekly and per-model windows
 - **OpenCode Go**: rolling, weekly and monthly windows
 - **Codex** (OpenAI Codex sign-in): its two windows
+
+The Settings check goes through the same reader and the same per-provider 60 s cache as a real resume, so it proves
+that path; a failed check leaves waiting rows as they are and later reads go on.
 
 For other providers, and when an endpoint does not answer, a stated reset in the error text is used if there is one
 (OpenCode Go's "resets in 18d 12h", Codex's "Try again in ~N min", a `resets_at` or `resets_in_seconds` field, and

@@ -36,6 +36,22 @@ export const messages = autoResumePlugin.messages({
 		cancel: "Cancel",
 		resumedAfterLimit: (from: number, to: number) =>
 			`Resumed after a limit, paused ${formatTime(from, CLOCK)}–${formatTime(to, CLOCK)}`,
+		checkAgain: "Check again",
+		checking: "Checking…",
+		checkedAt: (at: number) => `Checked ${formatTime(at, isToday(at) ? CLOCK : DAY)}`,
+		usageRead: (label: string, windows: string) => `${label}: ${windows}`,
+		usageUnreadable: (label: string, reason: string) => `${label}: can't be read (${reason})`,
+		usageNoReset: (names: string) => `${names}: no reset time, so interval retries apply.`,
+		windowUsed: (label: string, percent: number, reset: string) =>
+			`${label} ${percent}% used${reset === "" ? "" : `, ${reset}`}`,
+		windowBlocked: (label: string, reset: string) => `${label}: limit reached${reset === "" ? "" : `, ${reset}`}`,
+		windowReset: (at: number) => `resets ${formatTime(at, isToday(at) ? CLOCK : DAY)}`,
+		reasonRefused: "refused",
+		reasonRefusedWith: (status: number) => `refused, ${status}`,
+		reasonTimedOut: "timed out",
+		reasonUnexpected: "unexpected answer",
+		reasonNotSignedIn: "not signed in",
+		reasonCustomAddress: "custom address",
 		note: (from: string, provider: string, now: string) =>
 			`Work stopped at ${from} because ${provider} reached a limit; it is now ${now}. Continue where you stopped. Anything you read before the pause may be out of date: check it again before acting on it. Subagents that failed with a rate or usage limit kept their context: message them to go on, don't start new ones.`,
 	},

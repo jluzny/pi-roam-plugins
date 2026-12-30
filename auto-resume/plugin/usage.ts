@@ -4,6 +4,7 @@
 import { awaitWithContext, type Context, type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
 import { builtInKindOf, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { parseTimeValue, RESET_AHEAD_MS } from "./classify.ts";
+import type { UsageProblem } from "./contract.ts";
 import type { Reading } from "./rules.ts";
 
 /** A fetch, as the server's or a test's. */
@@ -29,6 +30,8 @@ export type UsageWindow = {
 	readonly reset?: unknown;
 	readonly scope?: unknown;
 	readonly family?: string;
+	/** The window's name as people read it ("5-hour limit", "weekly", "rolling"). */
+	readonly label?: string;
 };
 
 /** What a provider's endpoint answered before any one model is considered. */
@@ -38,6 +41,9 @@ export type UsageSnapshot =
 
 /** A provider's cached answer, or no endpoint at all. */
 export type ProviderUsage = UsageSnapshot | { readonly kind: "none" };
+
+/** A usage reading and, when it failed, why; the reason never holds a body, a token or an account id. */
+export type UsageRead = { readonly usage: ProviderUsage; readonly problem?: UsageProblem };
 
 /** One model provider thing as the live reader needs it. */
 export type LiveProviderRef = {
@@ -56,6 +62,16 @@ export type LiveLookup = {
 	kindOf(provider: ProviderId): Promise<string | null>;
 	hold(provider: ProviderId): Promise<LiveProviderRef>;
 };
+
+/** A snapshot reader's answer: its windows, or why no usable answer came. */
+type SnapshotReport =
+	| { readonly kind: "windows"; readonly windows: readonly UsageWindow[] }
+	| { readonly kind: "failed"; readonly problem: UsageProblem };
+
+/** A JSON answer: its object, or why the GET did not give one. */
+type JsonAnswer =
+	| { readonly kind: "data"; readonly data: Record<string, unknown> }
+	| { readonly kind: "failed"; readonly problem: UsageProblem };
 
 /**
  * The answer of one set of windows at `now`: spent windows at 100% or more or marked rate-limited; a window whose
@@ -91,7 +107,7 @@ async function getJson(
 	headers: Readonly<Record<string, string>>,
 	fetch: FetchLike,
 	signal?: AbortSignal,
-): Promise<Record<string, unknown> | undefined> {
+): Promise<JsonAnswer> {
 	const timeout = AbortSignal.timeout(TIMEOUT_MS);
 	const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
 	let response: Response;
@@ -102,12 +118,17 @@ async function getJson(
 			redirect: "error",
 			signal: combined,
 		});
-	} catch {
-		return undefined;
+	} catch (error) {
+		if (timeout.aborted || isTimeoutError(error)) return { kind: "failed", problem: { kind: "timedOut" } };
+		if (signal?.aborted === true) throw error;
+		return { kind: "failed", problem: { kind: "refused" } };
 	}
-	if (response.status !== 200) return undefined;
+	if (response.status !== 200) {
+		void response.body?.cancel().catch(() => {});
+		return { kind: "failed", problem: { kind: "refused", status: response.status } };
+	}
 	const body = response.body;
-	if (body === null) return undefined;
+	if (body === null) return { kind: "failed", problem: { kind: "unexpected" } };
 	const reader = body.getReader();
 	const chunks: Uint8Array[] = [];
 	let size = 0;
@@ -118,12 +139,14 @@ async function getJson(
 			size += value.byteLength;
 			if (size > BODY_MAX) {
 				await reader.cancel();
-				return undefined;
+				return { kind: "failed", problem: { kind: "unexpected" } };
 			}
 			chunks.push(value);
 		}
-	} catch {
-		return undefined;
+	} catch (error) {
+		if (timeout.aborted || isTimeoutError(error)) return { kind: "failed", problem: { kind: "timedOut" } };
+		if (signal?.aborted === true) throw error;
+		return { kind: "failed", problem: { kind: "unexpected" } };
 	} finally {
 		try {
 			reader.releaseLock();
@@ -133,12 +156,24 @@ async function getJson(
 	}
 	try {
 		const data: unknown = JSON.parse(new TextDecoder().decode(join(chunks, size)));
-		return typeof data === "object" && data !== null && !Array.isArray(data)
-			? (data as Record<string, unknown>)
-			: undefined;
+		if (typeof data !== "object" || data === null || Array.isArray(data)) {
+			return { kind: "failed", problem: { kind: "unexpected" } };
+		}
+		return { kind: "data", data: data as Record<string, unknown> };
 	} catch {
-		return undefined;
+		return { kind: "failed", problem: { kind: "unexpected" } };
 	}
+}
+
+/** Whether a failure is the timeout's, wherever it came from. */
+function isTimeoutError(error: unknown): boolean {
+	return (
+		(typeof error === "object" &&
+			error !== null &&
+			"name" in error &&
+			(error as { readonly name?: unknown }).name === "TimeoutError") ||
+		false
+	);
 }
 
 function join(chunks: readonly Uint8Array[], size: number): Uint8Array<ArrayBuffer> {
@@ -159,13 +194,19 @@ function normalize(value: string): string {
 		.replace(/^-+|-+$/g, "");
 }
 
-/** Whether Claude's scoped window applies to `model`: `undefined` when its scope names no model. */
-function scopeApplies(scope: unknown, model: string): boolean | undefined {
+/** The model name of a Claude scoped window's scope, if it names one. */
+function scopeModelName(scope: unknown): string | undefined {
 	const name =
 		typeof scope === "object" && scope !== null
 			? (scope as { model?: { display_name?: unknown } }).model?.display_name
 			: undefined;
-	if (typeof name !== "string") return undefined;
+	return typeof name === "string" && name.trim() !== "" ? name : undefined;
+}
+
+/** Whether Claude's scoped window applies to `model`: `undefined` when its scope names no model. */
+function scopeApplies(scope: unknown, model: string): boolean | undefined {
+	const name = scopeModelName(scope);
+	if (name === undefined) return undefined;
 	const target = normalize(name);
 	return target !== "" && normalize(model).includes(target);
 }
@@ -194,18 +235,18 @@ export function evaluateUsage(usage: ProviderUsage, model: string, now: EpochMs)
  * The whole live path for provider `provider`: its kind, its sign-in method, `authorize`, then the provider's reader with
  * the stand-in fetch. The reference held from the lookup is released after the read.
  */
-export async function readProviderUsage(args: {
+export async function readProviderUsageReport(args: {
 	readonly provider: ProviderId;
 	readonly now: EpochMs;
 	readonly fetch: FetchLike;
 	readonly context: Context;
 	readonly lookup: LiveLookup;
-}): Promise<ProviderUsage> {
+}): Promise<UsageRead> {
 	const { provider, now, fetch, context, lookup } = args;
 	return awaitWithContext(
-		(async () => {
+		(async (): Promise<UsageRead> => {
 			const kind = await lookup.kindOf(provider);
-			if (kind === null) return { kind: "none" as const };
+			if (kind === null) return { usage: { kind: "none" } };
 			const type =
 				kind === builtInKindOf("anthropic")?.name
 					? "anthropic"
@@ -214,7 +255,7 @@ export async function readProviderUsage(args: {
 						: kind === builtInKindOf("openai-codex")?.name
 							? "openai-codex"
 							: undefined;
-			if (type === undefined) return { kind: "none" as const };
+			if (type === undefined) return { usage: { kind: "none" } };
 			const holding = lookup.hold(provider);
 			let ref: LiveProviderRef;
 			try {
@@ -228,18 +269,26 @@ export async function readProviderUsage(args: {
 			}
 			try {
 				const info = ref.info.value;
-				if (info.status !== "signedIn") return { kind: "unknown" as const };
+				if (info.status !== "signedIn") return { usage: { kind: "unknown" }, problem: { kind: "notSignedIn" } };
 				const rightMethod = type === "opencode-go" ? "api_key" : "oauth";
-				if (info.method !== rightMethod) return { kind: "none" as const };
-				if (ref.authorize === undefined) return { kind: "unknown" as const };
+				if (info.method !== rightMethod) return { usage: { kind: "none" } };
+				if (ref.authorize === undefined) return { usage: { kind: "unknown" }, problem: { kind: "unexpected" } };
 				const auth = await ref.authorize({}, context);
-				if (auth.auth.baseUrl !== undefined) return { kind: "none" as const };
+				if (auth.auth.baseUrl !== undefined) {
+					return { usage: { kind: "none" }, problem: { kind: "customAddress" } };
+				}
 				const key = auth.auth.apiKey;
-				if (key === undefined || key === "") return { kind: "unknown" as const };
+				if (key === undefined || key === "")
+					return { usage: { kind: "unknown" }, problem: { kind: "notSignedIn" } };
 				const signal = context.abortSignal;
-				if (type === "anthropic") return readClaudeUsageSnapshot({ access: key, now, fetch, signal });
-				if (type === "opencode-go") return readOpenCodeGoUsageSnapshot({ apiKey: key, now, fetch, signal });
-				return readCodexUsageSnapshot({ access: key, now, fetch, signal });
+				const report =
+					type === "anthropic"
+						? await readClaudeUsageReport({ access: key, now, fetch, signal })
+						: type === "opencode-go"
+							? await readOpenCodeGoUsageReport({ apiKey: key, now, fetch, signal })
+							: await readCodexUsageReport({ access: key, now, fetch, signal });
+				if (report.kind === "failed") return { usage: { kind: "unknown" }, problem: report.problem };
+				return { usage: { kind: "windows", windows: report.windows } };
 			} finally {
 				ref.release();
 			}
@@ -247,15 +296,55 @@ export async function readProviderUsage(args: {
 		context,
 	);
 }
+
+/** The live read as resumes use it: only the usage, without the failure's reason. */
+export async function readProviderUsage(args: {
+	readonly provider: ProviderId;
+	readonly now: EpochMs;
+	readonly fetch: FetchLike;
+	readonly context: Context;
+	readonly lookup: LiveLookup;
+}): Promise<ProviderUsage> {
+	return withoutLabels((await readProviderUsageReport(args)).usage);
+}
+
+/** Windows without their display labels, as the cache and resumes keep them. */
+function withoutLabels(usage: ProviderUsage): ProviderUsage {
+	if (usage.kind !== "windows") return usage;
+	return {
+		kind: "windows",
+		windows: usage.windows.map(({ label: _label, ...rest }) => rest),
+	};
+}
+
+/** Strips display labels and keeps the shape `UsageSnapshot` had before labels. */
+function snapshotOf(report: SnapshotReport): UsageSnapshot {
+	if (report.kind === "failed") return { kind: "unknown" };
+	return { kind: "windows", windows: report.windows.map(({ label: _label, ...rest }) => rest) };
+}
+
+/** The name of a Claude limit kind, with its scoped model when it names one. */
+function claudeLabel(kind: unknown, scope: unknown): string {
+	const text = typeof kind === "string" ? kind : "";
+	const base =
+		text === "five_hour" || text === "session"
+			? "5-hour limit"
+			: text.startsWith("seven_day") || text.startsWith("weekly")
+				? "weekly"
+				: "limit";
+	const model = scopeModelName(scope);
+	return model === undefined ? base : `${base} (${model})`;
+}
+
 /** Claude's sign-in windows before model scoping: `limits` when present, else the older per-window fields. */
-export async function readClaudeUsageSnapshot(args: {
+async function readClaudeUsageReport(args: {
 	readonly access: string;
 	readonly now: EpochMs;
 	readonly fetch: FetchLike;
 	readonly signal?: AbortSignal;
-}): Promise<UsageSnapshot> {
+}): Promise<SnapshotReport> {
 	const { access, fetch, signal } = args;
-	const data = await getJson(
+	const answer = await getJson(
 		URLS.claude,
 		{
 			authorization: `Bearer ${access}`,
@@ -265,17 +354,19 @@ export async function readClaudeUsageSnapshot(args: {
 		fetch,
 		signal,
 	);
-	if (data === undefined) return { kind: "unknown" };
+	if (answer.kind === "failed") return answer;
+	const data = answer.data;
 	const windows: UsageWindow[] = [];
 	if (Array.isArray(data.limits) && data.limits.length > 0) {
 		for (const row of data.limits) {
-			if (typeof row !== "object" || row === null) return { kind: "unknown" };
+			if (typeof row !== "object" || row === null) return { kind: "failed", problem: { kind: "unexpected" } };
 			const limit = row as { kind?: unknown; percent?: unknown; resets_at?: unknown; scope?: unknown };
 			if (limit.kind === "extra_usage" || limit.kind === "spending") continue;
 			windows.push({
 				percent: limit.percent,
 				reset: limit.resets_at,
 				...(limit.scope === undefined ? {} : { scope: limit.scope }),
+				label: claudeLabel(limit.kind, limit.scope),
 			});
 		}
 	} else {
@@ -288,16 +379,35 @@ export async function readClaudeUsageSnapshot(args: {
 		for (const [name, family] of legacy) {
 			const w = data[name];
 			if (w === undefined || w === null) continue;
-			if (typeof w !== "object") return { kind: "unknown" };
+			if (typeof w !== "object") return { kind: "failed", problem: { kind: "unexpected" } };
 			const window = w as { utilization?: unknown; resets_at?: unknown };
 			windows.push({
 				percent: window.utilization,
 				reset: window.resets_at,
 				...(family === undefined ? {} : { family }),
+				label:
+					name === "five_hour"
+						? "5-hour limit"
+						: name === "seven_day"
+							? "weekly"
+							: name === "seven_day_sonnet"
+								? "weekly (Sonnet)"
+								: "weekly (Opus)",
 			});
 		}
 	}
+	if (windows.length === 0) return { kind: "failed", problem: { kind: "unexpected" } };
 	return { kind: "windows", windows };
+}
+
+/** Claude's sign-in windows before model scoping: `limits` when present, else the older per-window fields. */
+export async function readClaudeUsageSnapshot(args: {
+	readonly access: string;
+	readonly now: EpochMs;
+	readonly fetch: FetchLike;
+	readonly signal?: AbortSignal;
+}): Promise<UsageSnapshot> {
+	return snapshotOf(await readClaudeUsageReport(args));
 }
 
 /** Claude's sign-in usage: `limits` when present, else the older per-window fields, for `model`. */
@@ -308,7 +418,38 @@ export async function readClaudeUsage(args: {
 	readonly fetch: FetchLike;
 	readonly signal?: AbortSignal;
 }): Promise<Reading> {
-	return evaluateUsage(await readClaudeUsageSnapshot(args), args.model, args.now);
+	const report = await readClaudeUsageReport(args);
+	if (report.kind === "failed") return { kind: "unknown" };
+	return evaluateUsage({ kind: "windows", windows: report.windows }, args.model, args.now);
+}
+
+/** OpenCode Go's windows before evaluation. */
+async function readOpenCodeGoUsageReport(args: {
+	readonly apiKey: string;
+	readonly now: EpochMs;
+	readonly fetch: FetchLike;
+	readonly signal?: AbortSignal;
+}): Promise<SnapshotReport> {
+	const { apiKey, fetch, signal } = args;
+	const answer = await getJson(URLS.opencodeGo, { authorization: `Bearer ${apiKey}` }, fetch, signal);
+	if (answer.kind === "failed") return answer;
+	const usage = answer.data.usage;
+	if (typeof usage !== "object" || usage === null) return { kind: "failed", problem: { kind: "unexpected" } };
+	const windows: UsageWindow[] = [];
+	for (const name of ["rolling", "weekly", "monthly"] as const) {
+		const w = (usage as Record<string, unknown>)[name];
+		if (w === undefined || w === null) continue;
+		if (typeof w !== "object") return { kind: "failed", problem: { kind: "unexpected" } };
+		const window = w as { percent?: unknown; status?: unknown; resetsAt?: unknown };
+		windows.push({
+			percent: window.percent,
+			blocked: window.status === "rate-limited",
+			reset: window.resetsAt,
+			label: name,
+		});
+	}
+	if (windows.length === 0) return { kind: "failed", problem: { kind: "unexpected" } };
+	return { kind: "windows", windows };
 }
 
 /** OpenCode Go's windows before evaluation. */
@@ -318,19 +459,7 @@ export async function readOpenCodeGoUsageSnapshot(args: {
 	readonly fetch: FetchLike;
 	readonly signal?: AbortSignal;
 }): Promise<UsageSnapshot> {
-	const { apiKey, fetch, signal } = args;
-	const data = await getJson(URLS.opencodeGo, { authorization: `Bearer ${apiKey}` }, fetch, signal);
-	const usage = data?.usage;
-	if (typeof usage !== "object" || usage === null) return { kind: "unknown" };
-	const windows: UsageWindow[] = [];
-	for (const name of ["rolling", "weekly", "monthly"] as const) {
-		const w = (usage as Record<string, unknown>)[name];
-		if (w === undefined || w === null) continue;
-		if (typeof w !== "object") return { kind: "unknown" };
-		const window = w as { percent?: unknown; status?: unknown; resetsAt?: unknown };
-		windows.push({ percent: window.percent, blocked: window.status === "rate-limited", reset: window.resetsAt });
-	}
-	return { kind: "windows", windows };
+	return snapshotOf(await readOpenCodeGoUsageReport(args));
 }
 
 /** OpenCode Go's usage: rolling, weekly and monthly windows. */
@@ -340,7 +469,9 @@ export async function readOpenCodeGoUsage(args: {
 	readonly fetch: FetchLike;
 	readonly signal?: AbortSignal;
 }): Promise<Reading> {
-	return evaluateUsage(await readOpenCodeGoUsageSnapshot(args), "", args.now);
+	const report = await readOpenCodeGoUsageReport(args);
+	if (report.kind === "failed") return { kind: "unknown" };
+	return evaluateUsage({ kind: "windows", windows: report.windows }, "", args.now);
 }
 
 /** The ChatGPT account id in a Codex access token's claim, if it has one. */
@@ -358,32 +489,48 @@ export function codexAccountId(access: string): string | undefined {
 }
 
 /** Codex's two rate-limit windows before evaluation. */
+async function readCodexUsageReport(args: {
+	readonly access: string;
+	readonly now: EpochMs;
+	readonly fetch: FetchLike;
+	readonly signal?: AbortSignal;
+}): Promise<SnapshotReport> {
+	const { access, fetch, signal } = args;
+	const accountId = codexAccountId(access);
+	if (accountId === undefined) return { kind: "failed", problem: { kind: "unexpected" } };
+	const answer = await getJson(
+		URLS.codex,
+		{ authorization: `Bearer ${access}`, "chatgpt-account-id": accountId },
+		fetch,
+		signal,
+	);
+	if (answer.kind === "failed") return answer;
+	const limit = answer.data.rate_limit;
+	if (typeof limit !== "object" || limit === null) return { kind: "failed", problem: { kind: "unexpected" } };
+	const windows: UsageWindow[] = [];
+	for (const name of ["primary_window", "secondary_window"] as const) {
+		const w = (limit as Record<string, unknown>)[name];
+		if (w === undefined || w === null) continue;
+		if (typeof w !== "object") return { kind: "failed", problem: { kind: "unexpected" } };
+		const window = w as { used_percent?: unknown; reset_at?: unknown };
+		windows.push({
+			percent: window.used_percent,
+			reset: window.reset_at,
+			label: name === "primary_window" ? "5-hour limit" : "weekly",
+		});
+	}
+	if (windows.length === 0) return { kind: "failed", problem: { kind: "unexpected" } };
+	return { kind: "windows", windows };
+}
+
+/** Codex's two rate-limit windows before evaluation. */
 export async function readCodexUsageSnapshot(args: {
 	readonly access: string;
 	readonly now: EpochMs;
 	readonly fetch: FetchLike;
 	readonly signal?: AbortSignal;
 }): Promise<UsageSnapshot> {
-	const { access, fetch, signal } = args;
-	const accountId = codexAccountId(access);
-	if (accountId === undefined) return { kind: "unknown" };
-	const data = await getJson(
-		URLS.codex,
-		{ authorization: `Bearer ${access}`, "chatgpt-account-id": accountId },
-		fetch,
-		signal,
-	);
-	const limit = data?.rate_limit;
-	if (typeof limit !== "object" || limit === null) return { kind: "unknown" };
-	const windows: UsageWindow[] = [];
-	for (const name of ["primary_window", "secondary_window"] as const) {
-		const w = (limit as Record<string, unknown>)[name];
-		if (w === undefined || w === null) continue;
-		if (typeof w !== "object") return { kind: "unknown" };
-		const window = w as { used_percent?: unknown; reset_at?: unknown };
-		windows.push({ percent: window.used_percent, reset: window.reset_at });
-	}
-	return { kind: "windows", windows };
+	return snapshotOf(await readCodexUsageReport(args));
 }
 
 /** Codex's usage: its two rate-limit windows. */
@@ -393,5 +540,7 @@ export async function readCodexUsage(args: {
 	readonly fetch: FetchLike;
 	readonly signal?: AbortSignal;
 }): Promise<Reading> {
-	return evaluateUsage(await readCodexUsageSnapshot(args), "", args.now);
+	const report = await readCodexUsageReport(args);
+	if (report.kind === "failed") return { kind: "unknown" };
+	return evaluateUsage({ kind: "windows", windows: report.windows }, "", args.now);
 }

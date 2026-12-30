@@ -1,6 +1,6 @@
 // The page side: the pause chip under a session's composer, the resumed note in the transcript and the one switch.
 
-import { Button, Stack } from "@earendil-works/elanor-react";
+import { Button, Stack, Text } from "@earendil-works/elanor-react";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
@@ -22,8 +22,16 @@ import {
 	type EntryRendererProps,
 	entryRenderer,
 } from "@earendil-works/pi-roam/v1/web/transcript";
+import { useCallback, useEffect, useRef, useState } from "react";
 import styles from "./auto-resume.module.css";
-import { AutoResumeSettings, type NoteData, Pause, ResumeNote } from "./contract.ts";
+import {
+	AutoResumeSettings,
+	type NoteData,
+	Pause,
+	ResumeNote,
+	type UsageProblem,
+	type UsageReport,
+} from "./contract.ts";
 import { messages } from "./messages.ts";
 import { autoResumePlugin } from "./plugin.ts";
 import { UNREACHED_LIMIT } from "./rules.ts";
@@ -121,7 +129,7 @@ function ResumeNoteRow({ entry }: EntryRendererProps<NoteData>) {
 	);
 }
 
-/** The one switch in Settings. */
+/** The one switch in Settings, and for an editor one line per connected provider under it. */
 function AutoResumeSettingsPart({
 	held,
 	readOnly,
@@ -129,6 +137,20 @@ function AutoResumeSettingsPart({
 	const { t } = useMessages(messages);
 	const edit = readOnly ? undefined : held.can.edit;
 	const action = useAction(held);
+	const checkAction = useAction();
+	const [report, setReport] = useState<UsageReport>();
+	const started = useRef(false);
+	const check = useCallback(async () => {
+		if (edit === undefined) return;
+		const result = await checkAction.run((ctx) => edit.check({}, ctx));
+		if (result.kind === "done") setReport(result.value);
+	}, [checkAction, edit]);
+	// Only a person who may edit reads the providers, once when the page opens; the button checks again.
+	useEffect(() => {
+		if (edit === undefined || started.current) return;
+		started.current = true;
+		void check();
+	}, [check, edit]);
 	return (
 		<Stack gap="small">
 			<RowNote>{t("switchNote")}</RowNote>
@@ -141,7 +163,70 @@ function AutoResumeSettingsPart({
 					onChange={edit === undefined ? undefined : (on) => void action.run((ctx) => edit.set({ on }, ctx))}
 				/>
 			</RowList>
+			{report === undefined ? null : <UsageLines report={report} />}
+			{edit === undefined ? null : (
+				<>
+					<Stack direction="row" align="center" gap="xSmall">
+						<Button
+							density="compact"
+							disabled={checkAction.pending}
+							hierarchy="secondary"
+							data-auto-resume-check=""
+							onClick={() => void check()}
+						>
+							{t("checkAgain")}
+						</Button>
+						{checkAction.pending ? <RowNote data-auto-resume-checking="">{t("checking")}</RowNote> : null}
+					</Stack>
+					<ErrorLine text={checkAction.error} />
+				</>
+			)}
 			<ErrorLine text={action.error} />
+		</Stack>
+	);
+}
+
+/** The lines under the switch: what each connected provider answered, when it was checked, and the others. */
+function UsageLines({ report }: { readonly report: UsageReport }) {
+	const { t } = useMessages(messages);
+	const reason = (problem: UsageProblem): string => {
+		switch (problem.kind) {
+			case "refused":
+				return problem.status === undefined ? t("reasonRefused") : t("reasonRefusedWith", problem.status);
+			case "timedOut":
+				return t("reasonTimedOut");
+			case "unexpected":
+				return t("reasonUnexpected");
+			case "notSignedIn":
+				return t("reasonNotSignedIn");
+			case "customAddress":
+				return t("reasonCustomAddress");
+		}
+	};
+	const line = (provider: UsageReport["providers"][number]): string => {
+		if (provider.state.kind === "unreadable")
+			return t("usageUnreadable", provider.label, reason(provider.state.problem));
+		const windows = provider.state.windows
+			.map((window) => {
+				const reset = window.resetAt === undefined ? "" : t("windowReset", window.resetAt);
+				return window.percent === undefined
+					? t("windowBlocked", window.label, reset)
+					: t("windowUsed", window.label, window.percent, reset);
+			})
+			.join("; ");
+		return t("usageRead", provider.label, windows);
+	};
+	return (
+		<Stack gap="xxSmall">
+			{report.providers.map((provider) => (
+				<Stack gap="xxSmall" key={provider.provider}>
+					<Text data-auto-resume-usage={provider.provider}>{line(provider)}</Text>
+					<RowNote data-auto-resume-checked={provider.provider}>{t("checkedAt", provider.checkedAt)}</RowNote>
+				</Stack>
+			))}
+			{report.other.length === 0 ? null : (
+				<RowNote data-auto-resume-other="">{t("usageNoReset", report.other.join(", "))}</RowNote>
+			)}
 		</Stack>
 	);
 }

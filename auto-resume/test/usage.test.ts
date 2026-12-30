@@ -13,6 +13,7 @@ import {
 	readCodexUsage,
 	readOpenCodeGoUsage,
 	readProviderUsage,
+	readProviderUsageReport,
 	USER_AGENT,
 	windowsReading,
 } from "../plugin/usage.ts";
@@ -427,5 +428,130 @@ describe("Codex", () => {
 		assert.equal(calls.length, 0);
 		const bad = fake(() => json({ rate_limit: { primary_window: "x" } }));
 		assert.deepEqual(await readCodexUsage({ access, now: NOW, fetch: bad.fetch }), { kind: "unknown" });
+	});
+});
+
+describe("reports for the settings page", () => {
+	const provider = "provider-report" as ProviderId;
+	const claudeKind = builtInKindOf("anthropic")!.name;
+	const reportLookup = (
+		info: { status: string; method: string },
+		auth: { apiKey?: string; baseUrl?: string } = { apiKey: "secret-token" },
+	): LiveLookup => ({
+		kindOf: async () => claudeKind,
+		hold: async () => ({
+			info: { value: info },
+			authorize: async () => ({ auth }),
+			release: () => {},
+		}),
+	});
+
+	it("reports a refusal with its HTTP status and never the body or token", async () => {
+		const mock = fake(() => new Response("private-error-body", { status: 429 }));
+		const out = await readProviderUsageReport({
+			provider,
+			now: NOW,
+			fetch: mock.fetch,
+			context,
+			lookup: reportLookup({ status: "signedIn", method: "oauth" }),
+		});
+		assert.deepEqual(out, { usage: { kind: "unknown" }, problem: { kind: "refused", status: 429 } });
+		const shown = JSON.stringify(out);
+		assert.doesNotMatch(shown, /private-error-body|secret-token/);
+	});
+
+	it("tells a timeout, an unexpected answer and a plain refusal apart", async () => {
+		const timeout = await readProviderUsageReport({
+			provider,
+			now: NOW,
+			fetch: async () => {
+				throw new DOMException("timed out", "TimeoutError");
+			},
+			context,
+			lookup: reportLookup({ status: "signedIn", method: "oauth" }),
+		});
+		assert.deepEqual(timeout, { usage: { kind: "unknown" }, problem: { kind: "timedOut" } });
+		for (const response of [
+			() => new Response("not json", { status: 200 }),
+			() => json(["array"]),
+			() => json({}),
+			() => new Response("x".repeat(65_537), { status: 200 }),
+		]) {
+			const out = await readProviderUsageReport({
+				provider,
+				now: NOW,
+				fetch: fake(response as () => Response).fetch,
+				context,
+				lookup: reportLookup({ status: "signedIn", method: "oauth" }),
+			});
+			assert.deepEqual(out, { usage: { kind: "unknown" }, problem: { kind: "unexpected" } });
+		}
+		const refused = await readProviderUsageReport({
+			provider,
+			now: NOW,
+			fetch: async () => {
+				throw new TypeError("fetch failed");
+			},
+			context,
+			lookup: reportLookup({ status: "signedIn", method: "oauth" }),
+		});
+		assert.deepEqual(refused, { usage: { kind: "unknown" }, problem: { kind: "refused" } });
+	});
+
+	it("reports a sign-in that is gone and a custom address, without fetching", async () => {
+		let calls = 0;
+		const fetch: FetchLike = async () => {
+			calls++;
+			return json({});
+		};
+		const signedOut = await readProviderUsageReport({
+			provider,
+			now: NOW,
+			fetch,
+			context,
+			lookup: reportLookup({ status: "signInAgain", method: "oauth" }),
+		});
+		assert.deepEqual(signedOut, { usage: { kind: "unknown" }, problem: { kind: "notSignedIn" } });
+		const custom = await readProviderUsageReport({
+			provider,
+			now: NOW,
+			fetch,
+			context,
+			lookup: reportLookup(
+				{ status: "signedIn", method: "oauth" },
+				{ apiKey: "key", baseUrl: "https://example.test" },
+			),
+		});
+		assert.deepEqual(custom, { usage: { kind: "none" }, problem: { kind: "customAddress" } });
+		assert.equal(calls, 0);
+	});
+
+	it("labels the windows it read for people", async () => {
+		const reset = new Date(plus(HOUR)).toISOString();
+		const mock = fake(() =>
+			json({
+				limits: [
+					{ kind: "five_hour", percent: 43, resets_at: reset },
+					{ kind: "seven_day", percent: 61, resets_at: reset },
+				],
+			}),
+		);
+		const out = await readProviderUsageReport({
+			provider,
+			now: NOW,
+			fetch: mock.fetch,
+			context,
+			lookup: reportLookup({ status: "signedIn", method: "oauth" }),
+		});
+		assert.equal(out.problem, undefined);
+		assert.equal(out.usage.kind, "windows");
+		const windows = out.usage.kind === "windows" ? out.usage.windows : [];
+		assert.deepEqual(
+			windows.map((window) => ({ label: window.label, percent: window.percent, reset: window.reset })),
+			[
+				{ label: "5-hour limit", percent: 43, reset },
+				{ label: "weekly", percent: 61, reset },
+			],
+		);
 	});
 });
