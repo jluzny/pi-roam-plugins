@@ -53,6 +53,7 @@ export const PausedRow = obj({
 	nextAt: EpochMs,
 	seenClosed: bool(),
 	attempts: int({ min: 0 }),
+	throws: int({ min: 0 }),
 	state: PausedState,
 });
 export type PausedRow = Static<typeof PausedRow>;

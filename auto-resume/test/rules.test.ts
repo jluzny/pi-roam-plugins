@@ -39,6 +39,7 @@ const base = (over: Record<string, unknown> = {}): PausedRow =>
 		nextAt: NOW,
 		seenClosed: false,
 		attempts: 0,
+		throws: 0,
 		state: "waiting",
 		...over,
 	}) as unknown as PausedRow;
@@ -203,6 +204,18 @@ describe("sending, lanes and the timer", () => {
 		assert.equal(row.attempts, 1);
 		assert.equal(row.state, "waiting");
 		assert.equal(row.nextAt, at(NOW + retryMs(T)));
+	});
+
+	it("spaces repeated throws out from 30 seconds to 10 minutes and keeps the row", () => {
+		let row = base({ attempts: 1, throws: 0 });
+		const waits: number[] = [];
+		for (let i = 0; i < 7; i++) {
+			row = retriedRow(row, NOW, T);
+			waits.push((row.nextAt - NOW) / SEC);
+		}
+		assert.deepEqual(waits, [30, 60, 120, 240, 480, 600, 600]);
+		assert.equal(row.attempts, 1);
+		assert.equal(row.state, "waiting");
 	});
 
 	it("moves waiting rows of a lane to at least a new failure's sendAt", () => {

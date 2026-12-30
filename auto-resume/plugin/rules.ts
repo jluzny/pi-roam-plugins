@@ -30,6 +30,14 @@ export const LANE_SECONDS = 60;
 /** How long to wait after a failed go, without counting an attempt. */
 export const RETRY_SECONDS = 30;
 
+/** The longest wait between repeated throws, in seconds. */
+export const RETRY_MAX_SECONDS = 600;
+
+/** The wait after `throws` consecutive throws: 30 s doubling to 10 minutes. */
+export function retryDelayMs(throws: number, t: Timing): number {
+	return Math.min(RETRY_SECONDS * 2 ** Math.min(Math.max(throws, 1) - 1, 6), RETRY_MAX_SECONDS) * t.secondMs;
+}
+
 /** Recheck a closed window whose reset is unknown after this long, counting an attempt. */
 export const RECHECK_MINUTES = 60;
 
@@ -120,6 +128,7 @@ export function onReport(
 		nextAt: now,
 		seenClosed: false,
 		attempts,
+		throws: 0,
 		state: attempts >= MAX_ATTEMPTS ? "blocked" : "waiting",
 	};
 }
@@ -198,9 +207,10 @@ export function sentRow(row: PausedRow, now: EpochMs, counted: boolean, t: Timin
 	};
 }
 
-/** The row after `go` threw: tried again soon, without counting. */
+/** The row after `go` threw: tried again, spaced out by consecutive throws, without counting another attempt. */
 export function retriedRow(row: PausedRow, now: EpochMs, t: Timing): PausedRow {
-	return { ...row, nextAt: epochPlus(now, retryMs(t)) };
+	const throws = row.throws + 1;
+	return { ...row, throws, nextAt: epochPlus(now, retryDelayMs(throws, t)) };
 }
 
 /** Oldest failure first in a lane; ties by session then conversation. */

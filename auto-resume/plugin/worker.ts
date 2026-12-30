@@ -64,12 +64,13 @@ export default defineFacet((host) => {
 			return {
 				go: async (args, context): Promise<ResumeOutcome> => {
 					const harness = await until(harnesses, (value) => value !== undefined, context);
-					if (harness === undefined) return "superseded";
+					if (harness === undefined) throw new Error("auto-resume: the session's worker is not open");
 					await harness.ready(context);
-					if (harness.closing) return "superseded";
+					if (harness.closing) throw new Error("auto-resume: the session's worker is closing");
 					const now0 = settings.value;
-					if (now0 === undefined || now0 === null || !now0.known || now0.ended || now0.main !== args.conversation)
-						return "superseded";
+					if (now0 === undefined || now0 === null || !now0.known)
+						throw new Error("auto-resume: the session's settings are not known yet");
+					if (now0.ended || now0.main !== args.conversation) return "superseded";
 					const durable = harness.durable;
 					const found = await durable.conversation(conversationId(args.conversation), context);
 					if (found === undefined) return "superseded";
@@ -89,14 +90,9 @@ export default defineFacet((host) => {
 						)
 							return "superseded";
 						const current = settings.value;
-						if (
-							current === undefined ||
-							current === null ||
-							!current.known ||
-							current.ended ||
-							current.main !== args.conversation
-						)
-							return "superseded";
+						if (current === undefined || current === null || !current.known)
+							throw new Error("auto-resume: the session's settings are not known yet");
+						if (current.ended || current.main !== args.conversation) return "superseded";
 						const agent = await tx.doc(AgentDoc, id);
 						const model = agent.model;
 						if (model === undefined || model.provider !== args.provider || model.modelId !== args.model)

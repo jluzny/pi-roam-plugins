@@ -213,6 +213,15 @@ it("go places one note and one continue run, and repeating adds nothing", async 
 	assert.equal((await entries()).filter((entry) => entry.kind === ResumeNote.kind).length, 1);
 });
 
+it("throws while the harness is closing instead of dropping the row", async () => {
+	h.respond([failure(GO_LIMIT)]);
+	await h.ask("Go limit.", context);
+	const row = await waitRow();
+	const open = await h.harness(context);
+	Object.defineProperty(open, "closing", { value: true, configurable: true });
+	await assert.rejects(go(row), "a closing harness is temporary, not superseded");
+});
+
 it("go refuses after a person's message, a Stop or a model change", async () => {
 	h.respond([failure(GO_LIMIT)]);
 	await h.ask("Go limit.", context);
