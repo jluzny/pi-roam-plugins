@@ -190,7 +190,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			also?: string,
 		): Promise<boolean> => {
 			if (!alertsHere()) return false;
-			const timed = withAbortSignal(AbortSignal.timeout(ALERT_CALL_MS), ctx) as typeof ctx;
+			const timed = withAbortSignal(AbortSignal.timeout(ALERT_CALL_MS), ctx);
 			try {
 				const notice = await ctx.get(Notice, {}, { readyTimeout: ALERT_READY_MS });
 				await awaitWithContext(
@@ -208,7 +208,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		/** Keeps one event key from alerting later, when a retry fails at the limit again. */
 		const silenceAlert = async (session: SessionId, event: string, ctx: Ctx<PiRoamPrincipal>): Promise<boolean> => {
 			if (!alertsHere()) return false;
-			const timed = withAbortSignal(AbortSignal.timeout(ALERT_CALL_MS), ctx) as typeof ctx;
+			const timed = withAbortSignal(AbortSignal.timeout(ALERT_CALL_MS), ctx);
 			try {
 				const notice = await ctx.get(Notice, {}, { readyTimeout: ALERT_READY_MS });
 				await awaitWithContext(notice.silence({ session, event }, timed), timed);
@@ -546,7 +546,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					? AbortSignal.any([controller.signal, timeoutSignal])
 					: AbortSignal.any([controller.signal, timeoutSignal, ctx.abortSignal]);
 			const waiting = withAbortSignal(signal, ctx);
-			const calling = withAbortSignal(signal, ctx) as typeof ctx;
+			const calling = waiting;
 			const aborted = (error: unknown): Attempt => ({
 				kind: "aborted",
 				error: error ?? ctx.abortSignal?.reason ?? new Error("auto-resume: the resume call was aborted"),
@@ -607,7 +607,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		): Promise<UsageRead> => {
 			const timeout = AbortSignal.timeout(timeoutFromEnv("PI_AUTO_RESUME_READ_MS", READ_TIMEOUT_MS));
 			const signal = ctx.abortSignal === undefined ? timeout : AbortSignal.any([ctx.abortSignal, timeout]);
-			const calling = withAbortSignal(signal, ctx) as typeof ctx;
+			const calling = withAbortSignal(signal, ctx);
 			const source = override.value;
 			if (source !== undefined) {
 				const answer = await awaitWithContext(source(provider, now, ctx), withAbortSignal(signal, ctx));

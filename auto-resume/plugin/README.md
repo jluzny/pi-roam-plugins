@@ -25,7 +25,11 @@ work. One switch in Pi's Settings, **Resume after usage limits**, covers the who
   configuration in Pi (a `models.json` entry, even one holding only its `apiKey`, or a header, override or address made
   in Settings) answers Pi's `authorize` only for a model's definition revision, which Pi's public API does not give
   another plugin; it reports **Pi refused the sign-in (pi.providers.needs-model)**, and resumes keep their interval
-  retries. A provider without a configuration reads normally.
+  retries. A provider without a configuration reads normally. To have **OpenCode Go** read, sign in to it under
+  **Model providers** (Settings, + New → Model provider, OpenCode Go with its API key) rather than keeping it as an
+  `apiKey` entry in `models.json`: Pi then stores only the sign-in credential, with no configuration, so
+  `authorize({})` answers. Adding any configuration in Settings (a header, override or address) later makes it
+  report `pi.providers.needs-model`.
 
 ## What it does
 
@@ -87,9 +91,10 @@ resume** with **Resume now** available.
   subagents that failed with a rate or usage limit.
 - It does not switch models or providers, and has no agent tools.
 - It cannot read the usage of a provider with a configuration in Pi (see above): Pi's `authorize` needs the model's
-  definition revision for one, and Pi's public API does not expose it to other plugins. Such a provider reports
-  **Pi refused the sign-in (pi.providers.needs-model)**; its resumes fall back to interval retries and any reset time
-  stated in the error text.
+  definition revision for one, and Pi's public API does not expose it to other plugins. Such a provider (an OpenCode
+  Go kept from `models.json`, Claude with a header or override) reports **Pi refused the sign-in
+  (pi.providers.needs-model)**; its resumes fall back to interval retries and any reset time stated in the error
+  text. Signing OpenCode Go in under Model providers, with no configuration, reads normally.
 - It does not resume billing, credit or spend-limit errors, or a Radius membership credit unless the text states a
   reset.
 - A failure is missed if the worker or server stops between the run ending and its report.

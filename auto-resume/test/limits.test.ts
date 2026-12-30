@@ -74,6 +74,9 @@ async function startBoth(): Promise<void> {
 	repo = await makePluginRepo(["auto-resume", "alerts"]);
 	world = await startWorld([join(repo, "alerts/test/fake-push")], { root: repo, usage: false });
 	setEnv("PI_AUTO_RESUME_MINUTE_MS", "20");
+	// Auto-resume's worker report timeout (60 × SECOND_MS) must outlast Alerts' own report (150 ms), as on a Pi
+	// (60 s against 1.5 s); at SECOND_MS = 1 the test's 60 ms timeout cancelled the report under load.
+	setEnv("PI_AUTO_RESUME_SECOND_MS", "10");
 	setEnv("PI_ALERTS_SETTLE_MS", "150");
 	setEnv("PI_ALERTS_FINISHED_AFTER_MS", "1");
 	phone = testBrowser(service, "/phone", "Chrome · Android");
@@ -93,12 +96,13 @@ async function startBoth(): Promise<void> {
 	}
 }
 
-async function poll(done: () => boolean | Promise<boolean>, tries = 500): Promise<void> {
-	for (let i = 0; i < tries; i++) {
+async function poll(done: () => boolean | Promise<boolean>, ms = 30_000): Promise<void> {
+	const deadline = Date.now() + ms;
+	for (;;) {
 		if (await done()) return;
+		if (Date.now() >= deadline) assert.fail("nothing came");
 		await sleep(20);
 	}
-	assert.fail("nothing came");
 }
 
 async function quiet(): Promise<void> {
@@ -174,7 +178,7 @@ it("alerts once when auto-resume gives up after 8 automatic tries", async () => 
 	await sendAsPerson(world, world.owner, session, "Do the work.");
 	await poll(() => phone.alerts().length >= 1);
 	assert.match(phone.alerts()[0]!.body!, /^Failed: the model didn't answer\. Paused until /);
-	const deadline = Date.now() + 12_000;
+	const deadline = Date.now() + 30_000;
 	let row = await rowOf(world, session);
 	while (row?.state !== "blocked" && Date.now() < deadline) {
 		await sleep(50);
@@ -277,10 +281,12 @@ it("sends one stopped alert when an overload gives up, not a failed and a stoppe
 		"Never reached in this test.",
 	]);
 	setEnv("PI_AUTO_RESUME_MINUTE_MS", "1");
+	// The short minute timing keeps reset-age above the timer cap only with the second timing at 1.
+	setEnv("PI_AUTO_RESUME_SECOND_MS", "1");
 	await sendAsPerson(world, world.owner, session, "Do the work.");
 	await poll(() => phone.alerts().length >= 1);
 	assert.equal(phone.alerts()[0]!.body, "Failed: the model didn't answer");
-	const deadline = Date.now() + 12_000;
+	const deadline = Date.now() + 30_000;
 	let row = await rowOf(world, session);
 	while (row?.state !== "blocked" && Date.now() < deadline) {
 		await sleep(50);
@@ -303,7 +309,7 @@ it("sends the stopped alert, never Paused until, when a run fails on an already 
 	]);
 	await sendAsPerson(world, world.owner, session, "Do the work.");
 	await poll(() => phone.alerts().length >= 2);
-	const deadline = Date.now() + 12_000;
+	const deadline = Date.now() + 30_000;
 	let row = await rowOf(world, session);
 	while (row?.state !== "blocked" && Date.now() < deadline) {
 		await sleep(50);

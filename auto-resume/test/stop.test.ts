@@ -157,7 +157,8 @@ it("retries an owed stop later when Alerts becomes ready late, without a restart
 	setEnv("PI_AUTO_RESUME_SECOND_MS", "20");
 	Reflect.set(globalThis, "autoResumeFakeAlertsCalls", []);
 	Reflect.set(globalThis, "autoResumeFakeAlertsRecorded", []);
-	Reflect.set(globalThis, "autoResumeFakeAlertsReadyAt", Date.now() + 1_500);
+	// Not ready until this test says so: no wall-clock window that a slow machine can overrun before the row blocks.
+	Reflect.set(globalThis, "autoResumeFakeAlertsReadyAt", Date.now() + 60_000);
 	setUsage(async () => ({ kind: "closed" }));
 	const { session } = await makeSession(world, "Work", [failure(LIMIT)]);
 	await sendAsPerson(world, world.owner, session, "Do the work.");
@@ -173,6 +174,8 @@ it("retries an owed stop later when Alerts becomes ready late, without a restart
 		false,
 		"Alerts is not ready yet",
 	);
+	// Now Alerts answers: the next retry delivers the stop.
+	Reflect.set(globalThis, "autoResumeFakeAlertsReadyAt", 0);
 	await poll(() =>
 		calls().some((call) => call.kind === "send" && call.failed !== true && call.event === `stop:${blocked.task}`),
 	);
