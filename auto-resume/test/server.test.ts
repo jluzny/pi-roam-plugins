@@ -79,6 +79,7 @@ it("takes a new reset while closed without counting an attempt", async () => {
 
 it("stops after 8 looks while closed with no reset known", async () => {
 	setEnv("PI_AUTO_RESUME_MINUTE_MS", "1");
+	setEnv("PI_AUTO_RESUME_SECOND_MS", "0.5");
 	const { session } = await makeIdleSession();
 	let reads = 0;
 	setUsage(async () => {
