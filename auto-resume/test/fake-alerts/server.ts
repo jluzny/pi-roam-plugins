@@ -35,8 +35,10 @@ export default defineFacet((host) => {
 			const readyAt = Reflect.get(globalThis, "autoResumeFakeAlertsReadyAt") as number | undefined;
 			const notReady = typeof readyAt === "number" && Date.now() < readyAt;
 			const failStopSession = Reflect.get(globalThis, "autoResumeFakeAlertsFailStopSession") as string | undefined;
+			const failLookup = Reflect.get(globalThis, "autoResumeFakeAlertsFailLookup") === true;
 			const failed =
 				notReady ||
+				failLookup ||
 				fail === "all" ||
 				(fail === "stop" && event.event.startsWith("stop:")) ||
 				(failStopSession !== undefined && session === failStopSession && event.event.startsWith("stop:"));
@@ -50,6 +52,10 @@ export default defineFacet((host) => {
 			});
 			const delayMs = Reflect.get(globalThis, "autoResumeFakeAlertsDelayMs") as number | undefined;
 			if (typeof delayMs === "number" && delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+			if (failLookup) {
+				recorded().push(`${session}/${event.event}`);
+				throw invalid("args", "fake alerts: lookup refused");
+			}
 			if (failed && !after) throw invalid("args", "fake alerts: send refused");
 			recorded().push(`${session}/${event.event}`);
 			if (also !== undefined) recorded().push(`${session}/${also}`);

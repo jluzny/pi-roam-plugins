@@ -51,11 +51,11 @@ auto-resume switched off, alerts are unchanged. Auto-resume imports Alerts' cont
 its own copy; the contract binds by name and version), so it needs no npm dependency and Alerts stays optional at
 runtime.
 
-Alerts records each event key just before pushing and never retries a push that failed; auto-resume follows that. If a
-push fails after Alerts recorded the key, that alert is not sent again: a stop retry finds the key already recorded,
+Alerts records an event key before its lookups and the run key only just before pushing, and never retries a push
+that failed; auto-resume follows that. If a lookup fails, the run key stays open and the worker's own alert arrives. If
+a push fails after both keys were recorded, that alert is not sent again: a stop retry finds its key already recorded,
 counts it as accepted and clears the debt. A failure before Alerts records the key leaves the worker's own alert open,
-and the retry sends again (a stop is sent before its run's own event is silenced, by recording both keys with the
-stop).
+and the retry sends again.
 
 For other providers, and when an endpoint does not answer, a stated reset in the error text is used if there is one
 (OpenCode Go's "resets in 18d 12h", Codex's "Try again in ~N min", a `resets_at` or `resets_in_seconds` field, and

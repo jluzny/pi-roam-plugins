@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import { epochNow, withTicks } from "@earendil-works/pi-roam/v1";
 import { Pause } from "../plugin/contract.ts";
 import {
@@ -47,6 +48,7 @@ const resetFake = (): void => {
 	Reflect.deleteProperty(globalThis, "autoResumeFakeAlertsFail");
 	Reflect.deleteProperty(globalThis, "autoResumeFakeAlertsFailAfterRecord");
 	Reflect.deleteProperty(globalThis, "autoResumeFakeAlertsFailStopSession");
+	Reflect.deleteProperty(globalThis, "autoResumeFakeAlertsFailLookup");
 	Reflect.deleteProperty(globalThis, "autoResumeFakeAlertsDelayMs");
 	Reflect.deleteProperty(globalThis, "autoResumeFakeAlertsReadyAt");
 };
@@ -407,6 +409,7 @@ it("sends another owed stop even when one row's stop fails", async () => {
 		"A's stop is still owed",
 	);
 	Reflect.deleteProperty(globalThis, "autoResumeFakeAlertsFailStopSession");
+	Reflect.deleteProperty(globalThis, "autoResumeFakeAlertsFailLookup");
 	Reflect.deleteProperty(globalThis, "autoResumeFakeAlertsDelayMs");
 	await poll(
 		() =>
@@ -509,4 +512,96 @@ it("does not set a stop retry timer after teardown while a drain is still runnin
 		Reflect.deleteProperty(globalThis, "autoResumeFakeAlertsFail");
 		world = await startWorld([join(repo, "auto-resume/test/fake-alerts")], { root: repo, usage: true });
 	}
+});
+
+it("leaves the run key open when a lookup fails after the stop key is recorded", async () => {
+	served = true;
+	await stopWorld(world);
+	await rm(repo, { recursive: true, force: true });
+	repo = await makePluginRepo(["auto-resume"]);
+	world = await startWorld([join(repo, "auto-resume/test/fake-alerts")], { root: repo, usage: true });
+	setEnv("PI_AUTO_RESUME_MINUTE_MS", "1");
+	setEnv("PI_AUTO_RESUME_SECOND_MS", "1");
+	Reflect.set(globalThis, "autoResumeFakeAlertsCalls", []);
+	Reflect.set(globalThis, "autoResumeFakeAlertsRecorded", []);
+	Reflect.set(globalThis, "autoResumeFakeAlertsFailLookup", true);
+	setUsage(async () => ({ kind: "closed" }));
+	const { session } = await makeSession(world, "Work", [failure(LIMIT)]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	const blocked = await waitRow(world, session, (row) => row?.state === "blocked");
+	assert.ok(blocked !== null);
+	await poll(() =>
+		calls().some(
+			(call) =>
+				call.kind === "send" &&
+				call.failed === true &&
+				call.session === session &&
+				call.event === `stop:${blocked.task}`,
+		),
+	);
+	assert.ok(wasRecorded(session, `stop:${blocked.task}`), "the stop key was recorded before the lookup");
+	assert.equal(
+		wasRecorded(session, `run:${blocked.task}`),
+		false,
+		"the run key is still open, so the worker's own alert can arrive",
+	);
+	await sleep(200);
+	assert.equal(
+		calls().filter(
+			(call) => call.kind === "send" && call.session === session && call.event === `stop:${blocked.task}`,
+		).length,
+		1,
+		"the recorded stop key is accepted on the retry",
+	);
+});
+
+it("gives an owed stop back when Resume now cannot reach the worker and the row stays blocked", async () => {
+	const slow = fileURLToPath(new URL("./slow-worker/", import.meta.url));
+	served = true;
+	await stopWorld(world);
+	await rm(repo, { recursive: true, force: true });
+	repo = await makePluginRepo(["auto-resume"]);
+	world = await startWorld([join(repo, "auto-resume/test/fake-alerts"), slow], { root: repo, usage: true });
+	setEnv("PI_AUTO_RESUME_MINUTE_MS", "1");
+	setEnv("PI_AUTO_RESUME_SECOND_MS", "1");
+	Reflect.set(globalThis, "autoResumeFakeAlertsCalls", []);
+	Reflect.set(globalThis, "autoResumeFakeAlertsRecorded", []);
+	Reflect.set(globalThis, "autoResumeFakeAlertsFail", "stop");
+	setUsage(async () => ({ kind: "closed" }));
+	const { session } = await makeSession(world, "Work", [failure(LIMIT)]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	const blocked = await waitRow(world, session, (row) => row?.state === "blocked");
+	assert.ok(blocked !== null);
+	await poll(() =>
+		calls().some(
+			(call) =>
+				call.kind === "send" &&
+				call.failed === true &&
+				call.session === session &&
+				call.event === `stop:${blocked.task}`,
+		),
+	);
+	setEnv("PI_AUTO_RESUME_SLOW_WORKER_MS", "1500");
+	setEnv("PI_AUTO_RESUME_GO_MS", "100");
+	await restartWorld(world);
+	await as(world, world.owner, async (ctx) => {
+		const ref = await ctx.get(Pause, { session, conversation: blocked.conversation });
+		const send = withTicks(ref, "send");
+		assert.ok(send !== undefined);
+		await assert.rejects(send.resumeNow(ctx));
+	});
+	const after = await waitRow(world, session, (row) => row?.state === "blocked" && row.task === blocked.task);
+	assert.ok(after !== null, "the row is still blocked after the unreached Resume now");
+	Reflect.deleteProperty(globalThis, "autoResumeFakeAlertsFail");
+	await poll(
+		() =>
+			calls().some(
+				(call) =>
+					call.kind === "send" &&
+					call.failed !== true &&
+					call.session === session &&
+					call.event === `stop:${blocked.task}`,
+			),
+		6_000,
+	);
 });

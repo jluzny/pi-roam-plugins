@@ -446,8 +446,10 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		const dropRow = (row: PausedRow, ctx: Context) =>
 			self.tx(async (tx) => {
 				const current = await tx.get(table, keyOf(row));
-				if (current !== undefined && current.task === row.task) tx.delete(table, keyOf(row));
-				tx.delete(owed, keyOf(row));
+				if (current !== undefined && current.task === row.task) {
+					tx.delete(table, keyOf(row));
+					tx.delete(owed, keyOf(row));
+				}
 				return null;
 			}, ctx);
 
@@ -492,12 +494,8 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				const current = await tx.get(table, keyOf(claimed.row));
 				if (current === undefined || current.task !== claimed.row.task || current.state !== "sending") return false;
 				tx.put(table, next);
-				if (
-					next.state === "blocked" &&
-					(claimed.previous.state !== "blocked" || claimed.previous.task !== next.task)
-				)
-					oweStop(tx, next);
-				else if (next.state !== "blocked") tx.delete(owed, keyOf(claimed.row));
+				if (next.state === "blocked") oweStop(tx, next);
+				else tx.delete(owed, keyOf(claimed.row));
 				return true;
 			}, ctx);
 			if (changed && next.state === "blocked") dispatchStops();

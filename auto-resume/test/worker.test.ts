@@ -454,3 +454,28 @@ it("Resume now places its own note even when an automatic note was left", async 
 		"Resume now wrote its own, non-automatic note",
 	);
 });
+
+it("classifies the previous failure at its own time when the reset has passed", async () => {
+	const failedAt = Date.now() - 120_000;
+	const reset = new Date(failedAt + 60_000).toISOString();
+	const text = `402 {"error":{"code":"insufficient_credits_for_paid_model","message":"Your balance is too low."}} resets at ${reset}`;
+	const prior = {
+		id: 10,
+		model: [
+			{
+				role: "assistant",
+				stopReason: "error",
+				errorMessage: text,
+				timestamp: failedAt,
+			},
+		],
+	};
+	const note = { id: 20, kind: ResumeNote.kind, data: { from: failedAt, now: failedAt, automatic: true } };
+	const api = {
+		entries: async (query: { readonly maxEntryId?: number }) => ({
+			items: query.maxEntryId === 19 ? [prior] : [note],
+		}),
+	} as never;
+	const end = { kind: "unanswered", taskId: 1, first: 10, last: 30 } as never;
+	assert.equal(await quietRepeat(end, api, "limit", "radius", context), true);
+});

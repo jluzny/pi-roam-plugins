@@ -172,12 +172,13 @@ export function serveSender(host: FacetHost<PiRoamPrincipal>): void {
 				if (epochNow() - event.at > NEWS_MS) return null;
 				// Told before it is sent: a crash in between loses one alert, never repeats one.
 				if (!(await store.first({ key: `${session}/${event.event}` }, ctx))) return null;
-				if (also !== undefined) await store.first({ key: `${session}/${also}` }, ctx);
 				const byPerson = await everyone(ctx);
 				if (byPerson.size === 0) return null;
 				if (event.request !== undefined && !(await isOpen(event.request.id, ctx))) return null;
 				const name = await nameOf(session, ctx);
 				if (name === undefined) return null;
+				// The other key is used up only once this alert is about to be pushed; a failed lookup leaves it open.
+				if (also !== undefined) await store.first({ key: `${session}/${also}` }, ctx);
 				await Promise.all(
 					[...byPerson].map(async ([person, devices]) => {
 						try {

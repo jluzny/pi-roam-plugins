@@ -329,7 +329,7 @@ async function previousFailureVerdict(
 				const messageText =
 					"errorMessage" in message && typeof message.errorMessage === "string" ? message.errorMessage : "";
 				const text = [messageText, ...(seen?.texts ?? [])].filter((part) => part !== "").join("\n");
-				const verdict = classify(text, seen?.provider ?? providerType, epochNow()).verdict;
+				const verdict = classify(text, seen?.provider ?? providerType, epochOf(message.timestamp)).verdict;
 				return verdict === "never" ? undefined : verdict;
 			}
 		}
