@@ -111,6 +111,8 @@ export const FailureReport = obj({
 	model: ModelId,
 	failedAt: EpochMs,
 	resetAt: opt(EpochMs),
+	/** What the error text was: a usage limit or an overload; absent in older test reports means limit. */
+	verdict: opt(oneOf("limit", "overload")),
 });
 export type FailureReport = Static<typeof FailureReport>;
 

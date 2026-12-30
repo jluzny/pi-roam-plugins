@@ -65,11 +65,21 @@ export function restoreEnv(): void {
 	saved.clear();
 }
 
-/** Starts a server with a home project, made by the machine's owner, and any extra plugins. */
-export async function startWorld(extraPlugins: readonly string[] = []): Promise<World> {
+/**
+ * Starts a server with a home project, made by the machine's owner, and any extra plugins. A test that loads another
+ * plugin folder named `plugin` passes its own copy of auto-resume as `options.root`; `options.usage: false` leaves out
+ * the usage stand-in.
+ */
+export async function startWorld(
+	extraPlugins: readonly string[] = [],
+	options: { readonly root?: string; readonly usage?: boolean } = {},
+): Promise<World> {
 	setEnv("PI_AUTO_RESUME_MINUTE_MS", "5");
 	setEnv("PI_AUTO_RESUME_SECOND_MS", "1");
-	const t = await testServer({ plugins: [ROOT, FAKE, FAKE_MODEL_DIR, ...extraPlugins, TEST_MODEL_PROVIDER] }, context);
+	const plugins = [options.root ?? ROOT];
+	if (options.usage !== false) plugins.push(FAKE);
+	plugins.push(FAKE_MODEL_DIR, ...extraPlugins, TEST_MODEL_PROVIDER);
+	const t = await testServer({ plugins }, context);
 	const owner = await machineOwner(t, context);
 	const store = await thingsStore(t.host, context);
 	const folder = await mkdtemp(join(tmpdir(), "pi-auto-resume-"));

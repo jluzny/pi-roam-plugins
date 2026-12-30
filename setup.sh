@@ -15,3 +15,6 @@ work=$(mktemp -d)
 (cd "$work" && npm pack --silent "@esbuild/linux-x64@$version" >/dev/null && tar xzf ./*.tgz)
 mv "$work/package" node_modules/@esbuild/linux-x64
 rm -rf "$work"
+
+# Auto-resume's local dependency on Alerts' contract package (installed as a copy, without the host peer).
+(cd auto-resume/plugin && npm install --ignore-scripts --no-audit --no-fund)

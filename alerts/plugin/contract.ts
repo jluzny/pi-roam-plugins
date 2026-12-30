@@ -111,6 +111,8 @@ export const SessionEvent = obj({
 	text: opt(str({ max: 200 })),
 	/** Why it failed: Durable's code. */
 	reason: opt(str({ max: 100 })),
+	/** When auto-resume expects work to go on, for a failure at a usage limit. */
+	pausedUntil: opt(EpochMs),
 	/** The request waiting, its type, and whom it is for (left out: everyone who may answer). */
 	request: opt(obj({ id: str<RequestId>({ min: 1, max: 128 }), type: str({ max: 200 }), to: opt(arr(PersonId)) })),
 });

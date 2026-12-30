@@ -215,6 +215,7 @@ export default defineFacet((host) => {
 					provider: model.provider as ProviderId,
 					model: model.modelId as ModelId,
 					failedAt: now,
+					verdict: classified.verdict,
 					...(classified.resetAt === undefined ? {} : { resetAt: classified.resetAt }),
 				},
 				context,

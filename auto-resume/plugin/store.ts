@@ -33,6 +33,7 @@ import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { builtInKindOf, type ModelId, ModelProvider, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { ServerRuntime, Things, thingAs } from "@earendil-works/pi-roam/v1/server";
 import { CheckSchedule } from "@earendil-works/pi-roam/v1/server/providers";
+import { ALERTS_PLUGIN_NAME, Notice } from "pi-alerts/contract.server";
 import { parseTimeValue } from "./classify.ts";
 import { UsageSources } from "./contract.server.ts";
 import {
@@ -148,6 +149,94 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		const inFlight = new Map<string, { readonly session: SessionId; readonly controller: AbortController }>();
 		const lastTasks = new Map<string, number>();
 		let wakeRequested = false;
+		const ALERT_CALL_MS = 30_000;
+
+		/** Whether alerts is installed and switched on here; checked at each notice, never kept. */
+		const alertsHere = (): boolean => {
+			const view = runtime.value;
+			const found = view.plugins
+				.rows()
+				.all.some((row) => row.manifest?.name === ALERTS_PLUGIN_NAME && row.verdict.kind === "chosen");
+			if (!found) return false;
+			return !view.excluded().some((name) => (name as string) === ALERTS_PLUGIN_NAME);
+		};
+
+		type AlertEvent = {
+			readonly kind: "failed";
+			readonly event: string;
+			readonly at: EpochMs;
+			readonly reason: string;
+			readonly pausedUntil?: EpochMs;
+		};
+
+		/** Sends one event through alerts; a failure here never disturbs the row and the worker's report can still alert. */
+		const sendAlert = async (session: SessionId, event: AlertEvent, ctx: Ctx<PiRoamPrincipal>): Promise<void> => {
+			if (!alertsHere()) return;
+			const timed = withAbortSignal(AbortSignal.timeout(ALERT_CALL_MS), ctx) as typeof ctx;
+			try {
+				const notice = await ctx.get(Notice, {});
+				await awaitWithContext(notice.send({ session, event }, timed), timed);
+			} catch (error) {
+				if (ctx.abortSignal?.aborted === true) throw error;
+				reportError("auto-resume: could not tell alerts", error, ctx);
+			}
+		};
+
+		/** Keeps one event key from alerting later, when a retry fails at the limit again. */
+		const silenceAlert = async (session: SessionId, event: string, ctx: Ctx<PiRoamPrincipal>): Promise<void> => {
+			if (!alertsHere()) return;
+			const timed = withAbortSignal(AbortSignal.timeout(ALERT_CALL_MS), ctx) as typeof ctx;
+			try {
+				const notice = await ctx.get(Notice, {});
+				await awaitWithContext(notice.silence({ session, event }, timed), timed);
+			} catch (error) {
+				if (ctx.abortSignal?.aborted === true) throw error;
+				reportError("auto-resume: could not tell alerts", error, ctx);
+			}
+		};
+
+		/** One alert that this row gave up and needs a person; the same row alerts at most once. */
+		const announceStopped = (row: PausedRow, ctx: Ctx<PiRoamPrincipal>): Promise<void> =>
+			sendAlert(
+				row.session,
+				{ kind: "failed", event: `stop:${row.task}`, at: epochNow(), reason: "resume_stopped" },
+				ctx,
+			);
+
+		/** What alerts should hear about one failure report: a first limit, a retry's silence, or giving up. */
+		const notifyFailure = async (
+			row: PausedRow,
+			prev: PausedRow | undefined,
+			session: SessionId,
+			report: FailureReport,
+			ctx: Ctx<PiRoamPrincipal>,
+		): Promise<void> => {
+			const verdict = report.verdict ?? "limit";
+			const newlyBlocked = row.state === "blocked" && prev?.state !== "blocked";
+			const automaticRetry = prev !== undefined && prev.state === "sent" && row.attempts > 0;
+			if (verdict === "limit") {
+				if (newlyBlocked) {
+					await silenceAlert(session, `run:${row.task}`, ctx);
+					await announceStopped(row, ctx);
+				} else if (automaticRetry) {
+					await silenceAlert(session, `run:${row.task}`, ctx);
+				} else {
+					await sendAlert(
+						session,
+						{
+							kind: "failed",
+							event: `run:${row.task}`,
+							at: row.failedAt,
+							reason: "model_error",
+							...(row.resetAt === 0 ? {} : { pausedUntil: row.resetAt }),
+						},
+						ctx,
+					);
+				}
+			} else if (newlyBlocked) {
+				await announceStopped(row, ctx);
+			}
+		};
 
 		const flightKey = (session: SessionId, conversation: ConversationKey) => `${session}\u0000${conversation}`;
 		const abortFlight = (session: SessionId, conversation: ConversationKey) => {
@@ -228,12 +317,13 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			}, ctx);
 
 		type Claimed = { readonly row: PausedRow; readonly previous: PausedRow };
+		type Claim = (Claimed & { readonly kind: "claimed" }) | { readonly kind: "blocked"; readonly row: PausedRow };
 
 		/**
 		 * Claims `expected` in one transaction just before a call to the worker: the switch is on, the row exists, has the
 		 * same task and may be claimed. An automatic claim counts its attempt here; Resuming now never counts one.
 		 */
-		const claimRow = (expected: PausedRow, manual: boolean, ctx: Ctx<PiRoamPrincipal>): Promise<Claimed | null> =>
+		const claimRow = (expected: PausedRow, manual: boolean, ctx: Ctx<PiRoamPrincipal>): Promise<Claim | null> =>
 			self.tx(async (tx) => {
 				const setting = await tx.draft(kept);
 				if (!setting.on) return null;
@@ -244,8 +334,9 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				} else {
 					if (current.state !== "waiting") return null;
 					if (current.attempts >= MAX_ATTEMPTS) {
-						tx.put(table, { ...current, state: "blocked", nextAt: epochOf(0) });
-						return null;
+						const blocked: PausedRow = { ...current, state: "blocked", nextAt: epochOf(0) };
+						tx.put(table, blocked);
+						return { kind: "blocked", row: blocked };
 					}
 				}
 				const claimed: PausedRow = {
@@ -255,17 +346,21 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					nextAt: epochPlus(epochNow(), keepMs(timings())),
 				};
 				tx.put(table, claimed);
-				return { row: claimed, previous: current };
+				return { kind: "claimed", row: claimed, previous: current };
 			}, ctx);
 
 		/** Puts `next` back if the row is still this claim (same task, marked sending). */
-		const replaceClaim = (claimed: Claimed, next: PausedRow, ctx: Ctx<PiRoamPrincipal>) =>
-			self.tx(async (tx) => {
+		const replaceClaim = async (claimed: Claimed, next: PausedRow, ctx: Ctx<PiRoamPrincipal>) => {
+			const changed = await self.tx(async (tx) => {
 				const current = await tx.get(table, keyOf(claimed.row));
 				if (current === undefined || current.task !== claimed.row.task || current.state !== "sending") return false;
 				tx.put(table, next);
 				return true;
 			}, ctx);
+			if (changed && next.state === "blocked" && claimed.previous.state !== "blocked")
+				await announceStopped(next, ctx);
+			return changed;
+		};
 
 		/** The worker was never reached: no resume could have been sent, so give an automatic attempt back. */
 		const restoreUnreached = (claimed: Claimed, counted: boolean, ctx: Ctx<PiRoamPrincipal>) => {
@@ -481,7 +576,9 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				}
 				const answer = onReading(first, found.reading, now, t);
 				if (!answer.send) {
-					await replaceRow(first, answer.row, ctx);
+					const changed = await replaceRow(first, answer.row, ctx);
+					if (changed && answer.row.state === "blocked" && first.state !== "blocked")
+						await announceStopped(answer.row, ctx);
 					continue;
 				}
 				// Archive may have landed while the look was waiting: do not claim a row of an archived session.
@@ -495,6 +592,10 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				try {
 					const claimed = await claimRow(first, false, ctx);
 					if (claimed === null) continue;
+					if (claimed.kind === "blocked") {
+						await announceStopped(claimed.row, ctx);
+						continue;
+					}
 					const attempted = epochNow();
 					laneAt.set(laneKey, attempted);
 					const laneUntil = epochOf(attempted + interval);
@@ -595,7 +696,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						const rows = await allRows(tx);
 						const prev = rows.find((r) => r.session === session && r.conversation === report.conversation);
 						const newest = prev?.task ?? lastTasks.get(taskKey);
-						if (newest !== undefined && report.task <= newest) return false;
+						if (newest !== undefined && report.task <= newest) return null;
 						lastTasks.set(taskKey, report.task);
 						abortFlight(session, report.conversation);
 						const row = onReport(
@@ -621,10 +722,11 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							const moved = movedInLane(other, row.sendAt, now, t);
 							if (moved !== undefined) tx.put(table, moved);
 						}
-						return true;
+						return { row, prev };
 					}, root);
-					if (!accepted) return null;
+					if (accepted === null) return null;
 					wake();
+					await notifyFailure(accepted.row, accepted.prev, session, report, root);
 					return null;
 				}, ctx),
 			resumeNow: ({ session, conversation }, ctx) =>
@@ -636,6 +738,10 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						if (row === undefined || row.state === "sent" || row.state === "sending") return null;
 						const claimed = await claimRow(row, true, root);
 						if (claimed === null) return null;
+						if (claimed.kind === "blocked") {
+							await announceStopped(claimed.row, root);
+							return null;
+						}
 						if (flight.controller.signal.aborted) return null;
 						const result = await attemptGo(claimed.row, flight.controller, root);
 						if (result.kind === "aborted") {

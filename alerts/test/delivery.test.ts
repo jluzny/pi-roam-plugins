@@ -52,6 +52,20 @@ it("alerts for a failure, not for a subagent's", async () => {
 	assert.equal(phone.alerts()[0]!.body, "Failed: the model didn't answer");
 });
 
+it("alerts for a usage limit as today when auto-resume is not loaded", async () => {
+	const limit = fauxAssistantMessage([], {
+		stopReason: "error",
+		errorMessage:
+			"429 GoUsageLimitError: You have reached your monthly usage limit. Limit: monthly. Use balance to continue.",
+	});
+	h.respond([limit]);
+	await h.ask("Fail at the limit.", context);
+	await came(1);
+	assert.equal(phone.alerts()[0]!.body, "Failed: the model didn't answer");
+	await quiet();
+	assert.equal(service.got.length, 1);
+});
+
 it("keeps to what a person chose, and to who may read", async () => {
 	const eve = await person(t, { name: "Eve" }, context);
 	const hers = testBrowser(service, "/eve", "Firefox");

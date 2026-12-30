@@ -4,6 +4,9 @@
 	"private": true,
 	"type": "module",
 	"license": "MIT",
+	"exports": {
+		"./contract.server": "./contract.server.ts"
+	},
 	"peerDependencies": {
 		"@earendil-works/pi-roam": "^1.10.0"
 	}

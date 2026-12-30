@@ -24,7 +24,7 @@ import {
 import { OneThing, RequestOutcomeOf, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { Secrets, valueUnavailable, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
-import { TestEndpoints } from "./contract.server.ts";
+import { Notice, TestEndpoints } from "./contract.server.ts";
 import {
 	AlertsKind,
 	type Choices,
@@ -64,6 +64,7 @@ export const Sender = alertsPlugin.local("sender", {
 		event: method(obj({ session: SessionId, event: SessionEvent })),
 		message: method(obj({ session: SessionId, message: Message }), Delivery),
 		test: method(obj({ person: PersonId, device: str() }), PushResult),
+		silence: method(obj({ session: SessionId, event: str() })),
 	},
 });
 
@@ -240,6 +241,17 @@ export function serveSender(host: FacetHost<PiRoamPrincipal>): void {
 				if (found === undefined) throw invalid("args", "alerts: no such device");
 				return send(found, { ...TEST_ALERT, path: `/?modal=pi.chrome.me/${SECTION}` }, ctx);
 			},
+			silence: async ({ session, event }, ctx) => {
+				await store.first({ key: `${session}/${event}` }, ctx);
+				return null;
+			},
+		};
+	});
+	host.serve(Notice, (_params, self) => {
+		const sender = self.get(Sender, {});
+		return {
+			send: ({ session, event }, ctx) => sender.event({ session, event }, ctx),
+			silence: ({ session, event }, ctx) => sender.silence({ session, event }, ctx),
 		};
 	});
 }
