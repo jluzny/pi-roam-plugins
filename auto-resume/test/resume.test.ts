@@ -350,7 +350,8 @@ it("wakes the timer when Resume now fails while holding the only row", async () 
 	world = await startWorld([SLOW_WORKER]);
 	setEnv("PI_AUTO_RESUME_SLOW_WORKER_MS", "1500");
 	setEnv("PI_AUTO_RESUME_GO_MS", "200");
-	const reset = epochOf(epochNow() + 3_000);
+	// The reset is far enough ahead that the timer cannot resume the row before Resume now under parallel load.
+	const reset = epochOf(epochNow() + 8_000);
 	setUsage(async () => ({ kind: "closed", resetAt: reset }));
 	const { session } = await makeSession(world, "Work", [failure(LIMIT_SECONDS(30)), say("Continuing.")]);
 	await sendAsPerson(world, world.owner, session, "Do the work.");
@@ -362,7 +363,7 @@ it("wakes the timer when Resume now fails while holding the only row", async () 
 		await assert.rejects(withTicks(ref, "send")!.resumeNow!(ctx));
 	});
 	setEnv("PI_AUTO_RESUME_GO_MS", "5000");
-	const deadline = Date.now() + 9_000;
+	const deadline = Date.now() + 15_000;
 	let entries: readonly unknown[] = [];
 	for (;;) {
 		entries = await entriesOf(world, world.owner, session);
