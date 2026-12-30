@@ -9,7 +9,7 @@ and see your project's plan beside the chat.
 
 | Plugin | What it does for you | You need |
 | --- | --- | --- |
-| **[Alerts](alerts/plugin/README.md)** | Tells your phone and computer when an agent needs you, fails or finishes, also with Pi closed | Pi over https |
+| **[Alerts](alerts/plugin/README.md)** | Tells your phone and computer when an agent needs you, fails or finishes, also when Pi isn't open | Pi over https |
 | **[Auto-resume](auto-resume/plugin/README.md)** | Continues a session by itself once your plan's usage limit resets | |
 | **[OpenSpec](openspec/plugin/README.md)** | Shows a project's plan, its progress and who is working on it | the `openspec` command |
 | **[Agent switcher](switcher/plugin/README.md)** | Ctrl+Tab between sessions and subagents | |
