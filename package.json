@@ -10,6 +10,7 @@
 	"chord": {
 		"plugins": [
 			"alerts/plugin",
+			"auto-resume/plugin",
 			"compaction/plugin",
 			"maki-memory/plugin",
 			"openspec/plugin",

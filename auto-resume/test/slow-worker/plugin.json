@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "local.auto-resume-slow-worker",
+	"version": "0.1.0",
+	"title": "Slow worker (tests)",
+	"description": "A worker plugin that loads slowly, so a test can restart the server while a resume waits for its worker."
+}

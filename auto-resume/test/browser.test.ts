@@ -1,0 +1,153 @@
+// In a real page: the pause chip's three texts, the muted note once work continues, and the one switch in Settings.
+
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { it } from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+	BACKGROUND_CONTEXT as context,
+	epochNow,
+	epochOf,
+	type SessionId,
+	type WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
+import {
+	BROWSER_SKIP,
+	DESKTOP,
+	ids,
+	openPage,
+	owner,
+	PHONE,
+	SHOTS,
+	TEST_MODEL_PROVIDER,
+	thingsStore,
+} from "@earendil-works/pi-roam/v1/testing";
+import {
+	forgetClients,
+	makeSession,
+	restoreEnv,
+	sendAsPerson,
+	setEnv,
+	settingThing,
+	setUsage,
+	type World,
+	waitRow,
+} from "./fixture.ts";
+
+const ROOT = fileURLToPath(new URL("../plugin/", import.meta.url));
+const FAKE = fileURLToPath(new URL("./fake-usage/", import.meta.url));
+const FAKE_MODEL_DIR = fileURLToPath(new URL("./fake-model/", import.meta.url));
+
+for (const [name, viewport, colorScheme] of [
+	["desktop", DESKTOP, "light"],
+	["phone", PHONE, "dark"],
+] as const) {
+	it(`shows the pause chip, the resumed note and the switch (${name})`, { skip: BROWSER_SKIP }, async () => {
+		setEnv("PI_AUTO_RESUME_MINUTE_MS", "60000");
+		setEnv("PI_AUTO_RESUME_SECOND_MS", "1");
+		const page = await openPage(
+			{
+				plugins: [ROOT, FAKE, FAKE_MODEL_DIR, TEST_MODEL_PROVIDER],
+				as: owner,
+				viewport,
+				colorScheme,
+				allowWarnings: "the test model",
+			},
+			context,
+		);
+		const folder = await mkdtemp(join(tmpdir(), "pi-auto-resume-page-"));
+		try {
+			const { browser: b, server: t } = page;
+			forgetClients();
+			const store = await thingsStore(t.host, context);
+			const home = await store.makeWorkspace(
+				{
+					kind: Project.name,
+					workspace: store.pi,
+					name: "Home",
+					input: { folder: ids.folder(folder) },
+					by: { kind: "person", person: page.as.person },
+				},
+				context,
+			);
+			const world: World = { t, owner: page.as, home, folder };
+			const made = await makeSession(world, "Work", [
+				"!error 429 GoUsageLimitError: You have reached your monthly usage limit. Limit: monthly, resets_in_seconds: 30. Use balance to continue.",
+				"!error 429 GoUsageLimitError: You have reached your monthly usage limit. Limit: monthly.",
+				"Fine.",
+				"!error 429 GoUsageLimitError: You have reached your monthly usage limit. Limit: monthly.",
+				"Continuing.",
+				"!error 429 GoUsageLimitError: You have reached your monthly usage limit. Limit: monthly.",
+			]);
+			const session: SessionId = made.session;
+			const workspace: WorkspaceId = made.workspace;
+			await page.open(`/w/${store.pi}/${home}/${workspace}`);
+
+			// 1. A closed window with a reset ahead: "Paused until ...".
+			setUsage(async () => ({ kind: "closed", resetAt: epochOf(epochNow() + 30_000) }));
+			await sendAsPerson(world, page.as, session, "Do the work.");
+			await waitRow(world, session, (r) => r?.seenClosed === true);
+			await b.wait(`document.querySelector("[data-auto-resume-chip]") !== null`);
+			const paused = await b.text("[data-auto-resume-chip]");
+			assert.match(paused, /Paused until /);
+			await b.screenshot(join(SHOTS, `auto-resume-${name}-paused.png`));
+			await b.click("[data-auto-resume-cancel]");
+			await b.wait(`document.querySelector("[data-auto-resume-chip]") === null`);
+			await waitRow(world, session, (r) => r === null);
+
+			// 2. A reset no endpoint knows: "Trying again at ...". A person's message hides the chip at once, though
+			// the row itself stays waiting until the next look.
+			setUsage(async () => ({ kind: "none" }));
+			await sendAsPerson(world, page.as, session, "Try again later.");
+			const waiting = await waitRow(world, session, (r) => r != null && r.resetAt === 0);
+			assert.ok(waiting !== null);
+			await b.wait(`document.querySelector("[data-auto-resume-chip]") !== null`);
+			const trying = await b.text("[data-auto-resume-chip]");
+			assert.match(trying, /Trying again at /);
+			await b.screenshot(join(SHOTS, `auto-resume-${name}-trying.png`));
+			await sendAsPerson(world, page.as, session, "Never mind.");
+			await b.wait(`document.body.innerText.includes("Fine.")`);
+			await b.wait(`document.querySelector("[data-auto-resume-chip]") === null`);
+			const still = await waitRow(world, session, (r) => r?.state === "waiting");
+			assert.ok(still !== null);
+
+			// A new failure brings the chip back; Resume now continues at once.
+			await sendAsPerson(world, page.as, session, "Try again.");
+			const back = await waitRow(world, session, (r) => r != null && r.task > waiting.task);
+			assert.ok(back !== null && back.resetAt === 0);
+			await b.wait(`document.querySelector("[data-auto-resume-chip]") !== null`);
+			await b.click("[data-auto-resume-now]");
+			await b.wait(`document.querySelector("[data-auto-resume-chip]") === null`);
+			await b.wait(`document.querySelector("[data-auto-resume-note]") !== null`);
+			const note = await b.text("[data-auto-resume-note]");
+			assert.match(note, /Resumed after a limit, paused /);
+			await b.screenshot(join(SHOTS, `auto-resume-${name}-resumed.png`));
+
+			// 3. Closed with no reset for 8 looks: "Stopped after 8 tries".
+			await new Promise((resolve) => setTimeout(resolve, 150));
+			setEnv("PI_AUTO_RESUME_MINUTE_MS", "1");
+			setUsage(async () => ({ kind: "closed" }));
+			await sendAsPerson(world, page.as, session, "Another try.");
+			await waitRow(world, session, (r) => r?.state === "blocked");
+			await b.wait(`document.querySelector("[data-auto-resume-chip]")?.innerText.includes("Stopped after 8 tries")`);
+			await b.screenshot(join(SHOTS, `auto-resume-${name}-stopped.png`));
+
+			// 4. The one switch in Settings.
+			const { thing, pi } = await settingThing(world);
+			await page.open(`/w/${pi}/t/${thing}/settings`);
+			await b.wait(`document.body.innerText.includes("Resume after usage limits")`);
+			await b.screenshot(join(SHOTS, `auto-resume-${name}-settings.png`));
+			assert.deepEqual(t.errors, []);
+			assert.deepEqual(b.errors, []);
+		} finally {
+			forgetClients();
+			Reflect.set(globalThis, "autoResumeFakeUsage", undefined);
+			await page.close(context);
+			await rm(folder, { recursive: true, force: true });
+			restoreEnv();
+		}
+	});
+}
