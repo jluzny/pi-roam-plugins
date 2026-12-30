@@ -1,13 +1,17 @@
 // Pure: the three usage readers and what their answers mean, with a stand-in fetch and time.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
+import { builtInKindOf, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import {
 	codexAccountId,
+	evaluateUsage,
 	type FetchLike,
+	type LiveLookup,
 	readClaudeUsage,
 	readCodexUsage,
 	readOpenCodeGoUsage,
+	readProviderUsage,
 	USER_AGENT,
 	windowsReading,
 } from "../plugin/usage.ts";
@@ -32,6 +36,123 @@ const json = (body: unknown, status = 200): Response =>
 
 const headersOf = (init: RequestInit): Record<string, string> =>
 	Object.fromEntries(new Headers(init.headers).entries());
+
+describe("the live provider path", () => {
+	const provider = "provider-1" as ProviderId;
+	const claudeKind = builtInKindOf("anthropic")!.name;
+	const goKind = builtInKindOf("opencode-go")!.name;
+
+	it("goes kind -> authorize -> Claude reader with the stand-in fetch", async () => {
+		const reset = new Date(plus(HOUR)).toISOString();
+		const mock = fake(() => json({ limits: [{ kind: "weekly_all", percent: 100, resets_at: reset, scope: null }] }));
+		let held = 0;
+		let released = 0;
+		let authorized = 0;
+		const lookup: LiveLookup = {
+			kindOf: async (asked) => {
+				assert.equal(asked, provider);
+				return claudeKind;
+			},
+			hold: async (asked) => {
+				assert.equal(asked, provider);
+				held++;
+				return {
+					info: { value: { status: "signedIn", method: "oauth" } },
+					authorize: async (args, ctx) => {
+						authorized++;
+						assert.deepEqual(args, {});
+						assert.equal(ctx, context);
+						return { auth: { apiKey: "claude-access" } };
+					},
+					release: () => {
+						released++;
+					},
+				};
+			},
+		};
+		const usage = await readProviderUsage({
+			provider,
+			now: NOW,
+			fetch: mock.fetch,
+			context,
+			lookup,
+		});
+		assert.deepEqual(usage, { kind: "windows", windows: [{ percent: 100, reset, scope: null }] });
+		assert.deepEqual(evaluateUsage(usage, "claude-sonnet-5-5", NOW), { kind: "closed", resetAt: plus(HOUR) });
+		assert.deepEqual([held, authorized, released], [1, 1, 1]);
+		assert.equal(mock.calls[0]?.url, "https://api.anthropic.com/api/oauth/usage");
+		assert.equal(headersOf(mock.calls[0]!.init).authorization, "Bearer claude-access");
+	});
+
+	it("uses the right sign-in and refuses a custom base URL before any fetch", async () => {
+		const mock = fake(() =>
+			json({ usage: { rolling: { percent: 100, resetsAt: new Date(plus(HOUR)).toISOString() } } }),
+		);
+		let released = 0;
+		const usage = await readProviderUsage({
+			provider,
+			now: NOW,
+			fetch: mock.fetch,
+			context,
+			lookup: {
+				kindOf: async () => goKind,
+				hold: async () => ({
+					info: { value: { status: "signedIn", method: "api_key" } },
+					authorize: async () => ({ auth: { apiKey: "go-key" } }),
+					release: () => {
+						released++;
+					},
+				}),
+			},
+		});
+		assert.deepEqual(usage, {
+			kind: "windows",
+			windows: [{ percent: 100, blocked: false, reset: new Date(plus(HOUR)).toISOString() }],
+		});
+		assert.equal(mock.calls[0]?.url, "https://opencode.ai/zen/go/v1/usage");
+		assert.equal(headersOf(mock.calls[0]!.init).authorization, "Bearer go-key");
+		assert.equal(released, 1);
+
+		let authorizes = 0;
+		const wrongMethod = await readProviderUsage({
+			provider,
+			now: NOW,
+			fetch: mock.fetch,
+			context,
+			lookup: {
+				kindOf: async () => claudeKind,
+				hold: async () => ({
+					info: { value: { status: "signedIn", method: "api_key" } },
+					authorize: async () => {
+						authorizes++;
+						return { auth: { apiKey: "wrong" } };
+					},
+					release: () => {},
+				}),
+			},
+		});
+		assert.deepEqual(wrongMethod, { kind: "none" });
+		assert.equal(authorizes, 0);
+
+		const calls = mock.calls.length;
+		const custom = await readProviderUsage({
+			provider,
+			now: NOW,
+			fetch: mock.fetch,
+			context,
+			lookup: {
+				kindOf: async () => claudeKind,
+				hold: async () => ({
+					info: { value: { status: "signedIn", method: "oauth" } },
+					authorize: async () => ({ auth: { apiKey: "token", baseUrl: "https://example.test" } }),
+					release: () => {},
+				}),
+			},
+		});
+		assert.deepEqual(custom, { kind: "none" });
+		assert.equal(mock.calls.length, calls, "no reader fetch for a custom base URL");
+	});
+});
 
 describe("windows", () => {
 	it("takes the latest reset of several spent windows", () => {

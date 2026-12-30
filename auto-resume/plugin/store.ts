@@ -27,7 +27,7 @@ import {
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { builtInKindOf, type ModelId, ModelProvider, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
+import { type ModelId, ModelProvider, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { ServerRuntime, Things, thingAs } from "@earendil-works/pi-roam/v1/server";
 import { CheckSchedule } from "@earendil-works/pi-roam/v1/server/providers";
 import { UsageSources } from "./contract.server.ts";
@@ -53,14 +53,7 @@ import {
 	timingFromEnv,
 	usageMs,
 } from "./rules.ts";
-import {
-	evaluateUsage,
-	type FetchLike,
-	type ProviderUsage,
-	readClaudeUsageSnapshot,
-	readCodexUsageSnapshot,
-	readOpenCodeGoUsageSnapshot,
-} from "./usage.ts";
+import { evaluateUsage, type LiveProviderRef, type ProviderUsage, readProviderUsage } from "./usage.ts";
 
 /** The server's internal store: the switch, the rows, and what the remotes call. Trusted code only. */
 export const AutoResumeStore = autoResumePlugin.local("store", {
@@ -337,35 +330,17 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			const calling = withAbortSignal(signal, ctx) as typeof ctx;
 			const source = override.value;
 			if (source !== undefined) return awaitWithContext(source(provider, now, ctx), withAbortSignal(signal, ctx));
-			const kind = await things.kindOf({ thing: provider as unknown as ThingId }, ctx);
-			if (kind === null) return { kind: "none" };
-			const type =
-				kind === builtInKindOf("anthropic")?.name
-					? "anthropic"
-					: kind === builtInKindOf("opencode-go")?.name
-						? "opencode-go"
-						: kind === builtInKindOf("openai-codex")?.name
-							? "openai-codex"
-							: undefined;
-			if (type === undefined) return { kind: "none" };
-			const ref = await asProvider({ workspace: PI_WORKSPACE, thing: provider }, ctx);
-			try {
-				const info = ref.info.value;
-				if (info.status !== "signedIn") return { kind: "unknown" };
-				const rightMethod = type === "opencode-go" ? "api_key" : "oauth";
-				if (info.method !== rightMethod) return { kind: "none" };
-				if (ref.authorize === undefined) return { kind: "unknown" };
-				const auth = await ref.authorize({}, calling);
-				if (auth.auth.baseUrl !== undefined) return { kind: "none" };
-				const key = auth.auth.apiKey;
-				if (key === undefined || key === "") return { kind: "unknown" };
-				const fetch: FetchLike = (url, init) => globalThis.fetch(url, init);
-				if (type === "anthropic") return readClaudeUsageSnapshot({ access: key, now, fetch, signal });
-				if (type === "opencode-go") return readOpenCodeGoUsageSnapshot({ apiKey: key, now, fetch, signal });
-				return readCodexUsageSnapshot({ access: key, now, fetch, signal });
-			} finally {
-				ref.release();
-			}
+			return readProviderUsage({
+				provider,
+				now,
+				fetch: (url, init) => globalThis.fetch(url, init),
+				context: calling,
+				lookup: {
+					kindOf: (p) => things.kindOf({ thing: p as unknown as ThingId }, ctx),
+					hold: async (p) =>
+						(await asProvider({ workspace: PI_WORKSPACE, thing: p }, ctx)) as unknown as LiveProviderRef,
+				},
+			});
 		};
 
 		type Found =

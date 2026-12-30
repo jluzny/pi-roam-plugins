@@ -1,7 +1,8 @@
 // The three usage readers: Claude's sign-in, OpenCode Go and OpenAI Codex, ported from MIT-licensed adapters
 // (see LICENSE-THIRD-PARTY). The fetch and clock are passed in.
 
-import { type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
+import { type Context, type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
+import { builtInKindOf, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { parseTimeValue, RESET_AHEAD_MS } from "./classify.ts";
 import type { Reading } from "./rules.ts";
 
@@ -37,6 +38,24 @@ export type UsageSnapshot =
 
 /** A provider's cached answer, or no endpoint at all. */
 export type ProviderUsage = UsageSnapshot | { readonly kind: "none" };
+
+/** One model provider thing as the live reader needs it. */
+export type LiveProviderRef = {
+	readonly info: {
+		readonly value: { readonly status: string; readonly method: string };
+	};
+	readonly authorize?: (
+		args: Record<string, never>,
+		context: Context,
+	) => Promise<{ readonly auth: { readonly apiKey?: string; readonly baseUrl?: string } }>;
+	release(): void;
+};
+
+/** How the live reader finds and holds a model provider. */
+export type LiveLookup = {
+	kindOf(provider: ProviderId): Promise<string | null>;
+	hold(provider: ProviderId): Promise<LiveProviderRef>;
+};
 
 /**
  * The answer of one set of windows at `now`: spent windows at 100% or more or marked rate-limited; a window whose
@@ -169,6 +188,49 @@ export function evaluateUsage(usage: ProviderUsage, model: string, now: EpochMs)
 		windows.push(window);
 	}
 	return windowsReading(windows, now);
+}
+
+/**
+ * The whole live path for provider `provider`: its kind, its sign-in method, `authorize`, then the provider's reader with
+ * the stand-in fetch. The reference held from the lookup is released after the read.
+ */
+export async function readProviderUsage(args: {
+	readonly provider: ProviderId;
+	readonly now: EpochMs;
+	readonly fetch: FetchLike;
+	readonly context: Context;
+	readonly lookup: LiveLookup;
+}): Promise<ProviderUsage> {
+	const { provider, now, fetch, context, lookup } = args;
+	const kind = await lookup.kindOf(provider);
+	if (kind === null) return { kind: "none" };
+	const type =
+		kind === builtInKindOf("anthropic")?.name
+			? "anthropic"
+			: kind === builtInKindOf("opencode-go")?.name
+				? "opencode-go"
+				: kind === builtInKindOf("openai-codex")?.name
+					? "openai-codex"
+					: undefined;
+	if (type === undefined) return { kind: "none" };
+	const ref = await lookup.hold(provider);
+	try {
+		const info = ref.info.value;
+		if (info.status !== "signedIn") return { kind: "unknown" };
+		const rightMethod = type === "opencode-go" ? "api_key" : "oauth";
+		if (info.method !== rightMethod) return { kind: "none" };
+		if (ref.authorize === undefined) return { kind: "unknown" };
+		const auth = await ref.authorize({}, context);
+		if (auth.auth.baseUrl !== undefined) return { kind: "none" };
+		const key = auth.auth.apiKey;
+		if (key === undefined || key === "") return { kind: "unknown" };
+		const signal = context.abortSignal;
+		if (type === "anthropic") return readClaudeUsageSnapshot({ access: key, now, fetch, signal });
+		if (type === "opencode-go") return readOpenCodeGoUsageSnapshot({ apiKey: key, now, fetch, signal });
+		return readCodexUsageSnapshot({ access: key, now, fetch, signal });
+	} finally {
+		ref.release();
+	}
 }
 
 /** Claude's sign-in windows before model scoping: `limits` when present, else the older per-window fields. */
