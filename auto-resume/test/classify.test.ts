@@ -65,6 +65,19 @@ describe("limits, overloads and never", () => {
 		}
 	});
 
+	it("does not take a billing link in a rate-limit text as a billing problem", () => {
+		assert.equal(
+			classify(
+				"Rate limit reached for gpt-4. Please visit https://platform.openai.com/account/billing to manage your plan.",
+				"openai",
+				NOW,
+			).verdict,
+			"limit",
+		);
+		assert.equal(classify("429 rate_limit_error: see /settings/billing", "openai", NOW).verdict, "limit");
+		assert.equal(classify("billing is disabled", "openai", NOW).verdict, "never");
+	});
+
 	it("takes the Codex text and its rounded wait", () => {
 		const codex = classify("You have hit your ChatGPT usage limit. Try again in ~145 min.", "openai-codex", NOW);
 		assert.deepEqual(codex, { verdict: "limit", resetAt: plus(146 * 60 * 1000) });
@@ -86,8 +99,10 @@ describe("limits, overloads and never", () => {
 		assert.equal(classify("Please try again later (rate_limit)", "openai", NOW).verdict, "limit");
 		assert.equal(classify("quota exhausted", "openai", NOW).verdict, "limit");
 		assert.equal(classify("HTTP 429", "openai", NOW).verdict, "limit");
-		// A status inside a longer number is no status.
+		// A status inside a longer number or identifier is no status.
 		assert.equal(classify("request 4290 bytes", "openai", NOW).verdict, "never");
+		assert.equal(classify("req_429 failed", "openai", NOW).verdict, "never");
+		assert.equal(classify("about 1,429 items", "openai", NOW).verdict, "never");
 		assert.equal(classify("free tier FreeUsageLimitError", "opencode-go", NOW).verdict, "limit");
 		assert.equal(classify("usage_limit_reached", "openai", NOW).verdict, "limit");
 		assert.equal(classify("subscription_sharing_usage_limit_exceeded", "openai", NOW).verdict, "limit");

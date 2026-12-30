@@ -149,6 +149,23 @@ describe("a reading at nextAt", () => {
 		assert.equal(row.nextAt, at(NOW + 60 * MIN));
 	});
 
+	it("keeps a stated reset still ahead while closed unknown, looking hourly without an attempt", () => {
+		const reset = at(NOW + 2 * 60 * MIN);
+		const row = base({
+			resetAt: reset,
+			sendAt: at(reset + 30 * SEC),
+			seenClosed: false,
+			attempts: 2,
+			nextAt: NOW,
+		});
+		const { row: next, send } = read(row, { kind: "closed" });
+		assert.equal(send, false);
+		assert.equal(next.resetAt, reset);
+		assert.equal(next.attempts, 2);
+		assert.equal(next.seenClosed, true);
+		assert.equal(next.nextAt, at(NOW + 60 * MIN));
+	});
+
 	it("looks again in an hour and counts an attempt when closed with no reset", () => {
 		const { row, send } = read(base(), { kind: "closed" });
 		assert.equal(send, false);

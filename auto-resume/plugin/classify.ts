@@ -34,7 +34,6 @@ const NEVER = [
 	"status 401",
 	"insufficient_quota",
 	"insufficient credits",
-	"billing",
 	"model not found",
 	"model unavailable",
 	"insufficient_credits",
@@ -50,9 +49,18 @@ const NEVER = [
 /** Texts that mean the request was throttled or a quota is spent. */
 const LIMITS = [/usage limit/i, /rate[ _-]limit/i, /too many requests/i, /quota (?:exceeded|exhausted)/i];
 
-/** A status code as a number of its own: not inside a word or a longer number. */
+/** A status code as a number of its own: not inside a word, identifier or comma-grouped number. */
 function status(text: string, code: number): boolean {
-	return new RegExp(`(?<![a-z0-9])${code}(?![a-z0-9])`, "i").test(text);
+	return new RegExp(`(?<![a-z0-9_,])${code}(?![a-z0-9_])`, "i").test(text);
+}
+
+/** A billing problem, not a mere link or path to a billing page in another error's text. */
+function billingProblem(text: string): boolean {
+	const withoutLinks = text
+		.replace(/\[[^\]]*\]\([^)]*\)/g, " ")
+		.replace(/https?:\/\/[^\s)\]>"']+/gi, " ")
+		.replace(/\/[^\s)\]>"']*billing[^\s)\]>"']*/gi, " ");
+	return /(?<![a-z0-9_])billing(?![a-z0-9_])/i.test(withoutLinks);
 }
 
 /** Whether `text` has one of `phrases`. */
@@ -163,7 +171,8 @@ export function classify(text: string, provider: string, now: EpochMs): Classifi
 	const limit = (): Classification => (resetAt === undefined ? { verdict: "limit" } : { verdict: "limit", resetAt });
 	if (hasAny(text, LIMITS_FIRST)) return limit();
 	if (provider === "radius" && resetAt !== undefined) return { verdict: "limit", resetAt };
-	if (hasAny(text, NEVER) || status(text, 401) || status(text, 402) || status(text, 403)) return { verdict: "never" };
+	if (hasAny(text, NEVER) || billingProblem(text) || status(text, 401) || status(text, 402) || status(text, 403))
+		return { verdict: "never" };
 	if (text.toLowerCase().includes("at capacity") || text.toLowerCase().includes("overloaded") || status(text, 529))
 		return { verdict: "overload" };
 	if (LIMITS.some((pattern) => pattern.test(text)) || status(text, 429)) return limit();

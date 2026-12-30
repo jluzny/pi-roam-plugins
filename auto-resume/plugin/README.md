@@ -28,8 +28,10 @@ It knows these sign-in providers' usage endpoints:
 
 For other providers, and when an endpoint does not answer, a stated reset in the error text is used if there is one
 (OpenCode Go's "resets in 18d 12h", Codex's "Try again in ~N min", a `resets_at` or `resets_in_seconds` field, and
-Radius's text). Otherwise it waits 5, 15, 30, then 60 minutes. Billing, credit and authentication errors are never
-resumed; nor is a provider with a custom base URL contacted for usage.
+Radius's text). Otherwise it waits 5, 15, 30, then 60 minutes. While an endpoint reports a window still closed without its own reset, a
+reset stated in the error text that is still ahead is kept, looked at hourly, and counts no attempt (a change from the
+first design, which would have spent the attempts and blocked after about six hours). Billing, credit and
+authentication errors are never resumed; nor is a provider with a custom base URL contacted for usage.
 
 Each row keeps only identifiers, times and a count: no error text, prompt, key or token. It survives a server restart.
 A session archived or removed drops its rows. After 8 automatic tries the row stops and says so.
@@ -46,4 +48,5 @@ A session archived or removed drops its rows. After 8 automatic tries the row st
 
 ## Environment
 
-Tests shorten the timings with `PI_AUTO_RESUME_MINUTE_MS` and `PI_AUTO_RESUME_SECOND_MS` (positive numbers).
+Tests shorten the timings with `PI_AUTO_RESUME_MINUTE_MS` and `PI_AUTO_RESUME_SECOND_MS`, and the worker and usage
+deadlines with `PI_AUTO_RESUME_GO_MS` and `PI_AUTO_RESUME_READ_MS` (positive numbers).

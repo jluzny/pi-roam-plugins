@@ -166,6 +166,26 @@ it("times out a worker hold that cannot start in time and gives the attempt back
 	assert.ok(after.throws >= 1, "and spaces the next try out");
 });
 
+it("ignores a report for a task older than the row and does not restore a cancelled one", async () => {
+	const { session } = await makeIdleSession();
+	const closed = epochOf(epochNow() + 60_000);
+	setUsage(async () => ({ kind: "closed", resetAt: closed }));
+	await reportFailure(world, session, report({ task: 5, failedAt: epochOf(epochNow() - 1000) }));
+	await waitRow(world, session, (r) => r?.task === 5);
+	await reportFailure(world, session, report({ task: 3, failedAt: epochOf(epochNow() - 1000) }));
+	await sleep(100);
+	assert.equal((await rowOf(world, session))?.task, 5, "a stale task leaves the newer row alone");
+
+	await as(world, world.owner, async (ctx) => {
+		const ref = await ctx.get(Pause, { session, conversation: "1" as ConversationKey });
+		await withTicks(ref, "send")!.cancel(ctx);
+	});
+	await waitRow(world, session, (r) => r === null);
+	await reportFailure(world, session, report({ task: 5, failedAt: epochOf(epochNow() - 1000) }));
+	await sleep(100);
+	assert.equal(await rowOf(world, session), null, "a retried report does not bring back a cancelled row");
+});
+
 it("deletes a row on Cancel, on switching off, archive and removal", async () => {
 	const { session, workspace } = await makeIdleSession();
 	const closed = epochOf(epochNow() + 60_000);

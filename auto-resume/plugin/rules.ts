@@ -197,6 +197,17 @@ export function onReading(
 				send: false,
 			};
 		}
+		// The error text stated a reset still ahead: keep it, look hourly and count no attempt.
+		if (row.resetAt !== 0 && row.resetAt > now) {
+			return {
+				row: {
+					...row,
+					seenClosed: true,
+					nextAt: epochOf(Math.min(row.sendAt, now + lookMs(t))),
+				},
+				send: false,
+			};
+		}
 		const attempts = row.attempts + 1;
 		if (attempts >= MAX_ATTEMPTS)
 			return {

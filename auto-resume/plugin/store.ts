@@ -132,6 +132,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		const usageCache = new Map<string, { at: EpochMs; usage: ProviderUsage }>();
 		const laneAt = new Map<string, EpochMs>();
 		const inFlight = new Map<string, { readonly session: SessionId; readonly controller: AbortController }>();
+		const lastTasks = new Map<string, number>();
 		let wakeRequested = false;
 
 		const flightKey = (session: SessionId, conversation: ConversationKey) => `${session}\u0000${conversation}`;
@@ -169,11 +170,23 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				for (const row of rows) tx.delete(table, keyOf(row));
 				return null;
 			}, ctx);
-		/** Replaces a waiting row, unless it was cancelled, sent or replaced by a newer failure meanwhile. */
+		/** Replaces a waiting row, unless it was cancelled, sent or changed concurrently meanwhile. */
 		const replaceRow = (row: PausedRow, next: PausedRow | null, ctx: Context) =>
 			self.tx(async (tx) => {
 				const current = await tx.get(table, keyOf(row));
 				if (current === undefined || current.task !== row.task || current.state !== "waiting") return false;
+				if (
+					current.sendAt !== row.sendAt ||
+					current.nextAt !== row.nextAt ||
+					current.attempts !== row.attempts ||
+					current.throws !== row.throws ||
+					current.seenClosed !== row.seenClosed ||
+					current.resetAt !== row.resetAt ||
+					current.failedAt !== row.failedAt ||
+					current.provider !== row.provider ||
+					current.model !== row.model
+				)
+					return false;
 				if (next === null) tx.delete(table, keyOf(row));
 				else tx.put(table, next);
 				return true;
@@ -521,12 +534,16 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			failed: ({ session, report }, ctx) =>
 				asServer(async (root) => {
 					if (!kept.value.on) return null;
-					abortFlight(session, report.conversation);
+					const taskKey = flightKey(session, report.conversation);
 					const now = epochNow();
 					const t = timings();
-					await self.tx(async (tx) => {
+					const accepted = await self.tx(async (tx) => {
 						const rows = await allRows(tx);
 						const prev = rows.find((r) => r.session === session && r.conversation === report.conversation);
+						const newest = prev?.task ?? lastTasks.get(taskKey);
+						if (newest !== undefined && report.task <= newest) return false;
+						lastTasks.set(taskKey, report.task);
+						abortFlight(session, report.conversation);
 						const row = onReport(
 							prev,
 							{
@@ -550,7 +567,9 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							const moved = movedInLane(other, row.sendAt, now, t);
 							if (moved !== undefined) tx.put(table, moved);
 						}
+						return true;
 					}, root);
+					if (!accepted) return null;
 					wake();
 					return null;
 				}, ctx),
@@ -599,6 +618,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			forgetSession: ({ session }, ctx) =>
 				asServer(async (root) => {
 					abortFlights((s) => s === session);
+					for (const key of lastTasks.keys()) if (key.startsWith(`${session}\u0000`)) lastTasks.delete(key);
 					await self.tx(async (tx) => {
 						for await (const row of tx.rows(table, query(Paused))) {
 							if (row.session === session) tx.delete(table, keyOf(row));
