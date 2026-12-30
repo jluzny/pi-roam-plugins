@@ -145,8 +145,11 @@ const CONNECTION_TEXT = [
 	"ended without a finish reason",
 	"websocket closed",
 	"websocket error",
+	"websocket idle timeout",
 	"connection error",
 	"response has no body",
+	"response with no body",
+	"no response body",
 	"connection reset",
 	"connection refused",
 	"connection closed",
@@ -204,7 +207,7 @@ function serverTrouble(text: string): boolean {
 /** Whether `text` describes a dropped connection or failed request transport. */
 function connectionTrouble(text: string): boolean {
 	const trimmed = text.trim();
-	if (/^terminated(?::|$)/i.test(trimmed)) return true;
+	if (/^terminated(?::|$)/i.test(trimmed) || /:\s*terminated$/i.test(trimmed)) return true;
 	if (/^(?:request\s+|connection\s+|operation\s+)?timeout$/i.test(trimmed)) return true;
 	return hasAny(text, CONNECTION_TEXT);
 }

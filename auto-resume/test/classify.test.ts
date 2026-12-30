@@ -245,9 +245,13 @@ describe("provider stream endings and drop errors", () => {
 		["WebSocket stream closed before response.completed", "connection"],
 		["terminated", "connection"],
 		["terminated: Stream closed with error code NGHTTP2_INTERNAL_ERROR (ERR_HTTP2_STREAM_ERROR)", "connection"],
+		["Compaction failed: Summarization failed: terminated", "connection"],
 		["Connection error.", "connection"],
 		["WebSocket closed", "connection"],
 		["WebSocket error", "connection"],
+		["WebSocket idle timeout after 300000ms", "connection"],
+		["Attempted to iterate over an Anthropic response with no body", "connection"],
+		["No response body", "connection"],
 		["ENETUNREACH", "connection"],
 		["EHOSTUNREACH", "connection"],
 		["ECONNABORTED", "connection"],
@@ -266,6 +270,7 @@ describe("provider stream endings and drop errors", () => {
 	it("does not take non-network text as trouble", () => {
 		for (const text of [
 			"Your account has been terminated: policy",
+			"Your account has been terminated",
 			"session_timeout: your sign-in expired",
 			"Invalid value for 'timeout'",
 			"maximum of 500 tools allowed",

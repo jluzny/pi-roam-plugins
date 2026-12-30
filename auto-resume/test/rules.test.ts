@@ -395,11 +395,6 @@ describe("a trouble report", () => {
 		}
 		const blocked = onReport(base({ attempts: MAX_ATTEMPTS }), report() as never, NOW, "s1" as never, T);
 		assert.equal(blocked.state, "blocked");
-		// The waits of 8 automatic tries cover 1 + 5 + 15 + 30 + 60 + 60 + 60 + 60 minutes.
-		assert.equal(
-			[1, 5, 15, 30, 60, 60, 60, 60].reduce((a, b) => a + b, 0),
-			291,
-		);
 	});
 
 	it("ignores a reset time and keeps no usage window", () => {

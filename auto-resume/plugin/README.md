@@ -100,8 +100,9 @@ resumed as a dropped connection.
 
 Each row keeps only identifiers, times and a count: no error text, prompt, key or token. Its failure's kind (limit,
 overload, or which kind of trouble) is kept in a second table beside it, so the paused table's stored rows from the
-previous version still load and rolling back leaves new rows readable (old rows without a kind count as a limit). It
-survives a server restart. A session archived or removed drops its rows. After 8 automatic tries the row stops and says
+previous version still load and rolling back leaves new rows readable (old rows without a kind count as a limit).
+Before rolling back to a version without this, turn the switch off: it drops all pauses; the older version treats
+connection pauses as limits. It survives a server restart. A session archived or removed drops its rows. After 8 automatic tries the row stops and says
 so: a limit's or overload's 8 tries cover 5 h 50 min of waits, and trouble's cover 4 h 51 min. A worker that can't be
 reached for about a day (150 consecutive unreachable or not-ready tries) also stops, and the chip says **Couldn't
 resume** with **Resume now** available.
