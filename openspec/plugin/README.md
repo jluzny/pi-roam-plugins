@@ -47,6 +47,8 @@ To see an agent on its change or task, name its session or subagent after it: `h
 - It never changes your files and never sends a message for you.
 - You can't tick tasks here.
 - It shows only what you may read on that machine, and calls no outside service.
+- A `PLAN.md` can be checked from a terminal too: `plan-check PLAN.md`, or `plan-check --json PLAN.md` to compare before
+  and after. It reads the same way as the Plan view and changes nothing.
 
 ## More
 

@@ -1,0 +1,5 @@
+#!/usr/bin/env node
+// The launcher beside plan.ts and plan-check.ts; Node runs TypeScript by stripping its types.
+import { runCli } from "./plan-check.ts";
+
+process.exitCode = runCli(process.argv.slice(2));

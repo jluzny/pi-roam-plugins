@@ -10,6 +10,24 @@ const LINK = /\[([^\]\n]+)\]\(([^()\s]+)\)/g;
 // dots and dashes are left out.
 const PLAN_ID = String.raw`[A-Za-z0-9][A-Za-z0-9.-]*`;
 const TASK_ID = new RegExp(`^${PLAN_ID}$`);
+
+/** Whether bold text reads as a task id rather than a bold word in prose: an id with a digit or a dash. */
+function looksLikeTaskId(text: string): boolean {
+	return TASK_ID.test(text) && /[0-9-]/.test(text);
+}
+
+/** Lines with fenced code blocks blanked, keeping line numbers: plan content is outside fences. */
+function withoutFences(lines: readonly string[]): string[] {
+	let fenced = false;
+	return lines.map((line) => {
+		if (/^\s*(?:```|~~~)/.test(line)) {
+			fenced = !fenced;
+			return "";
+		}
+		return fenced ? "" : line;
+	});
+}
+
 const ID_IN_TEXT = String.raw`[A-Z0-9][A-Za-z0-9.-]*`;
 const ID_AT_START = new RegExp(String.raw`^${ID_IN_TEXT}`);
 const ARCHIVE_DATE = /^\d{4}-\d{2}-\d{2}-/;
@@ -314,7 +332,7 @@ function takeDepends(text: string): { ids: string[]; rest: string } {
 
 /** PLAN.md as the Plan pages read it: milestones with their tasks, Status, Open work, and the section names present. */
 export function parsePlan(text: string | null | undefined): Plan {
-	const lines = String(text ?? "").split(/\r?\n/);
+	const lines = withoutFences(String(text ?? "").split(/\r?\n/));
 	const sections = sectionNames(lines);
 	const milestones: Milestone[] = [];
 	const byId = new Map<string, Milestone>();
@@ -415,7 +433,7 @@ export function parsePlan(text: string | null | undefined): Plan {
 				if (!warnedLines.has(lineNo)) {
 					const trimmed = line.trim();
 					const bold = /^- \*\*([^*\n]+)\*\*/.exec(trimmed)?.[1]?.trim() ?? "";
-					if (TASK_ID.test(bold)) {
+					if (looksLikeTaskId(bold)) {
 						warnings.push({
 							line: lineNo,
 							reason: `task bullet ${bold} is indented; task bullets start at the first column`,
@@ -431,16 +449,18 @@ export function parsePlan(text: string | null | undefined): Plan {
 				const bold = (bullet[1] ?? "").trim();
 				if (!warnedLines.has(lineNo)) {
 					if (!TASK_ID.test(bold)) {
-						warnings.push({
-							line: lineNo,
-							reason: `task bullet has an invalid id (letters, digits, . and - only): ${bold}`,
-						});
+						if (/[0-9-]/.test(bold)) {
+							warnings.push({
+								line: lineNo,
+								reason: `task bullet has an invalid id (letters, digits, . and - only): ${bold}`,
+							});
+						}
 						warnedLines.add(lineNo);
 						current = null;
 						continue;
 					}
 					if (block === null) {
-						if (!blockGone) {
+						if (!blockGone && looksLikeTaskId(bold)) {
 							warnings.push({
 								line: lineNo,
 								reason: `task bullet ${bold} is outside a **M tasks** block`,
@@ -498,7 +518,7 @@ export function parsePlan(text: string | null | undefined): Plan {
 			const lineNo = i + 1;
 			if (inSection.has(lineNo) || warnedLines.has(lineNo)) continue;
 			const bold = /^- \*\*([^*\n]+)\*\*(?:\s|$)/.exec(lines[i] ?? "")?.[1]?.trim() ?? "";
-			if (TASK_ID.test(bold)) {
+			if (looksLikeTaskId(bold)) {
 				warnings.push({ line: lineNo, reason: `task bullet ${bold} is outside ## Milestones` });
 				warnedLines.add(lineNo);
 			}

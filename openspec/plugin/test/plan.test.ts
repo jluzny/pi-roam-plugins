@@ -1,8 +1,12 @@
 // PLAN.md and OpenSpec reading rules: milestones and tasks, Status and Open work tables, explicit edges and citations,
 // progress modes, link classification and spec parsing, and the example in PLAN-FORMAT.md read as documented.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
 	archiveBase,
 	changeIndex,
@@ -22,6 +26,7 @@ import {
 	planTaskStates,
 	resolveLinkPath,
 } from "../plan.ts";
+import { type planCheckJson, runCli, summaryLine, USAGE } from "../plan-check.ts";
 
 /** The 1-based line of `needle` in `text`, an independent check of parsePlan's line numbers. */
 function lineOf(text: string, needle: string): number {
@@ -1350,6 +1355,152 @@ It works.
 			owns: "",
 			requirements: [],
 		});
+	});
+});
+
+describe("plan-check", () => {
+	const CLEAN = `## Milestones
+- **P1 — One.** First.\n
+**P1 tasks**
+- **P1-A1** Task one.
+- **P1-A2** Task two. Depends on: P1-A1.
+- **P1-A3** Task three.
+`;
+	const BAD = `## Milestones
+- **P1 — One.**
+- **P2 - Two.**
+
+**P1 tasks**
+- **P1-A1** Task one. Depends on: P1-A2.
+- **P1-A2** Task two. Depends on: P1-A1 and P9-Z9.
+`;
+
+	function tempPlan(content: string): { dir: string; path: string } {
+		const dir = mkdtempSync(join(tmpdir(), "plan-check-test-"));
+		const path = join(dir, "PLAN.md");
+		writeFileSync(path, content);
+		return { dir, path };
+	}
+
+	function cli(argv: readonly string[]): { code: number; out: string; err: string } {
+		let out = "";
+		let err = "";
+		const code = runCli(argv, {
+			out: (text) => {
+				out += text;
+			},
+			err: (text) => {
+				err += text;
+			},
+		});
+		return { code, out, err };
+	}
+
+	it("exits 0 on a clean plan and prints milestones, tasks and dependencies", () => {
+		const { dir, path } = tempPlan(CLEAN);
+		try {
+			const result = cli([path]);
+			assert.equal(result.code, 0);
+			assert.equal(result.err, "");
+			assert.equal(result.out, "1 milestone, 3 tasks, 1 dependency\n");
+			assert.equal(summaryLine(parsePlan(CLEAN)), "1 milestone, 3 tasks, 1 dependency");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("exits 1 on problems and prints each line and reason", () => {
+		const { dir, path } = tempPlan(BAD);
+		try {
+			const result = cli([path]);
+			assert.equal(result.code, 1);
+			assert.equal(result.err, "");
+			const lines = result.out.trimEnd().split("\n");
+			assert.match(
+				lines[0] ?? "",
+				new RegExp(`^${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:3: milestone line needs an em dash`),
+			);
+			assert.match(lines[1] ?? "", /:6: dependency cycle: P1-A1 → P1-A2 → P1-A1$/);
+			assert.match(lines[2] ?? "", /:7: task P1-A2: Depends on names unknown task P9-Z9$/);
+			assert.equal(lines[3], "1 milestone, 2 tasks, 2 dependencies");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("exits 2 for usage and unreadable files", () => {
+		const missing = cli([]);
+		assert.equal(missing.code, 2);
+		assert.ok(missing.err.includes(USAGE));
+		const two = cli(["one.md", "two.md"]);
+		assert.equal(two.code, 2);
+		assert.ok(two.err.includes(USAGE));
+		const option = cli(["--nope", "PLAN.md"]);
+		assert.equal(option.code, 2);
+		assert.match(option.err, /unknown option --nope/);
+		const cannot = cli([join(tmpdir(), "plan-check-no-such-file-912345.md")]);
+		assert.equal(cannot.code, 2);
+		assert.match(cannot.err, /plan-check: cannot read/);
+		const help = cli(["--help"]);
+		assert.equal(help.code, 0);
+		assert.ok(help.out.includes(USAGE));
+	});
+
+	it("prints the same data as JSON for before and after comparison", () => {
+		const { dir, path } = tempPlan(BAD);
+		try {
+			const result = cli(["--json", path]);
+			assert.equal(result.code, 1);
+			const json = JSON.parse(result.out) as ReturnType<typeof planCheckJson>;
+			assert.deepEqual(
+				json.milestones.map((milestone) => [milestone.id, milestone.title, milestone.tasks]),
+				[["P1", "One", ["P1-A1", "P1-A2"]]],
+			);
+			assert.deepEqual(
+				json.tasks.map((task) => [task.id, task.milestone, task.dependsOn]),
+				[
+					["P1-A1", "P1", ["P1-A2"]],
+					["P1-A2", "P1", ["P1-A1", "P9-Z9"]],
+				],
+			);
+			assert.deepEqual(
+				json.dependencies.waits.map((edge) => [edge.from, edge.to, edge.evidence]),
+				[
+					["P1-A1", "P1-A2", "Depends on: P1-A2"],
+					["P1-A2", "P1-A1", "Depends on: P1-A1"],
+				],
+			);
+			assert.equal(json.warnings.length, 3);
+			assert.ok(json.tasks.every((task) => typeof task.line === "number"));
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("runs with plain Node from copied files alone", () => {
+		const dir = mkdtempSync(join(tmpdir(), "plan-check-copy-"));
+		const plan = join(dir, "PLAN.md");
+		writeFileSync(plan, CLEAN);
+		const plugin = fileURLToPath(new URL("../", import.meta.url));
+		try {
+			for (const name of ["plan.ts", "plan-check.ts", "plan-check"]) {
+				copyFileSync(join(plugin, name), join(dir, name));
+			}
+			const result = spawnSync(process.execPath, [join(dir, "plan-check"), plan], {
+				cwd: dir,
+				encoding: "utf8",
+			});
+			assert.equal(result.status, 0, result.stderr);
+			assert.equal(result.stdout, "1 milestone, 3 tasks, 1 dependency\n");
+			const json = spawnSync(process.execPath, [join(dir, "plan-check"), "--json", plan], {
+				cwd: dir,
+				encoding: "utf8",
+			});
+			assert.equal(json.status, 0, json.stderr);
+			assert.equal((JSON.parse(json.stdout) as ReturnType<typeof planCheckJson>).tasks.length, 3);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });
 

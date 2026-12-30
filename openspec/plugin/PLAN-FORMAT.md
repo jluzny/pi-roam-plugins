@@ -149,3 +149,20 @@ Normal prose never warns; only lines that look like plan content do:
 - **Tables:** a row with too few cells, a Status row whose first cell isn't a milestone id, and a table with no `|---|`
   rule under its header.
 - **Dependencies:** an unknown id or a cycle in `Depends on:` (see above).
+
+## `plan-check` in a terminal
+
+`plan-check PLAN.md` reads the plan with the same parser and warnings as the Plan view. It is read-only and calls no
+network. It prints each problem as `PLAN.md:<line>: <reason>`, then one summary line:
+
+```text
+11 milestones, 256 tasks, 22 dependencies
+```
+
+It exits 0 when clean, 1 when the plan has problems, and 2 on a wrong command line or an unreadable file.
+`plan-check --json PLAN.md` prints the same data as JSON (milestones, tasks, dependencies, warnings) for before and after
+comparison.
+
+It runs with plain Node 26.15.1 or newer from three files side by side, with no installed packages and no build step:
+`plan-check`, `plan-check.ts` and `plan.ts` in this plugin's folder. Copy them into one folder on `PATH` (for example
+`~/.local/bin`) with `plan-check` executable.

@@ -18,6 +18,7 @@ The files, how to test, and what to know before changing the code.
 | `working.ts`, `working-here.tsx`, `working-view.tsx` | Which change each agent is on, the page's reading of it, and the Now strip, marks and Agents lists. |
 | `web.tsx`, `session.tsx`, `app.tsx` | The page parts: pane, message box area, OpenSpec page. |
 | `project-view.tsx`, `change-view.tsx`, `parts.tsx` | The lists and a change's page. |
+| `plan.ts`, `plan-check.ts`, `plan-check` | PLAN.md parsing, states and warnings; the `plan-check` command and its launcher. |
 
 ## Tests
 
