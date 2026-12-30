@@ -124,6 +124,35 @@ it("a failure in one provider and model leaves another lane's send time alone", 
 	assert.equal(after.sendAt, before.sendAt, "another provider and model must not delay this row");
 });
 
+it("caches a provider's windows once and evaluates them for each model", async () => {
+	const a = await makeIdleSession();
+	const b = await makeIdleSession();
+	const provider = "provider-shared" as ProviderId;
+	const reset = epochOf(epochNow() + 10 * 24 * 60 * 60 * 1000);
+	let reads = 0;
+	Reflect.set(globalThis, "autoResumeFakeUsage", async () => {
+		reads++;
+		return {
+			kind: "windows",
+			windows: [
+				{ percent: 100, reset, scope: { model: { display_name: "Opus" } } },
+				{ percent: 10, scope: null },
+			],
+		};
+	});
+	const old = epochOf(epochNow() - 10_000);
+	await reportFailure(world, a.session, report({ provider, model: "sonnet-model" as ModelId, failedAt: old }));
+	const open = await waitRow(world, a.session, (r) => r != null);
+	assert.ok(open !== null);
+	assert.equal(open.resetAt, 0, "Sonnet's open session window leaves it unsent");
+	await reportFailure(world, b.session, report({ provider, model: "opus-model" as ModelId, failedAt: old }));
+	const closed = await waitRow(world, b.session, (r) => r != null);
+	assert.ok(closed !== null);
+	assert.equal(closed.seenClosed, true, "Opus's spent scoped window is seen for Opus");
+	assert.equal(closed.resetAt, reset, "Opus's reset is kept");
+	assert.equal(reads, 1, "the provider's windows were read once");
+});
+
 it("deletes a row on Cancel, on switching off, archive and removal", async () => {
 	const { session, workspace } = await makeIdleSession();
 	const closed = epochOf(epochNow() + 60_000);

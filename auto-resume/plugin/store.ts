@@ -48,7 +48,14 @@ import {
 	timingFromEnv,
 	usageMs,
 } from "./rules.ts";
-import { type FetchLike, readClaudeUsage, readCodexUsage, readOpenCodeGoUsage } from "./usage.ts";
+import {
+	evaluateUsage,
+	type FetchLike,
+	type ProviderUsage,
+	readClaudeUsageSnapshot,
+	readCodexUsageSnapshot,
+	readOpenCodeGoUsageSnapshot,
+} from "./usage.ts";
 
 /** The server's internal store: the switch, the rows, and what the remotes call. Trusted code only. */
 export const AutoResumeStore = autoResumePlugin.local("store", {
@@ -116,7 +123,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		const asProvider = thingAs(self, ModelProvider);
 		const override = self.registry(UsageSources);
 		const schedule = new CheckSchedule();
-		const usageCache = new Map<string, { at: EpochMs; reading: Reading }>();
+		const usageCache = new Map<string, { at: EpochMs; usage: ProviderUsage }>();
 		const laneAt = new Map<string, EpochMs>();
 		let wakeRequested = false;
 
@@ -259,15 +266,14 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		const keepClaim = (claimed: Claimed, ctx: Ctx<PiRoamPrincipal>) =>
 			replaceClaim(claimed, { ...claimed.row, nextAt: epochPlus(epochNow(), keepMs(timings())) }, ctx);
 
-		/** Reads a provider's usage for `model`, from a test's source or the live endpoints. */
+		/** Reads a provider's usage windows, from a test's source or the live endpoints. */
 		const readUsageLive = async (
 			provider: ProviderId,
-			model: ModelId,
 			now: EpochMs,
 			ctx: Ctx<PiRoamPrincipal>,
-		): Promise<Reading> => {
+		): Promise<ProviderUsage> => {
 			const source = override.value;
-			if (source !== undefined) return source(provider, model, now, ctx);
+			if (source !== undefined) return source(provider, now, ctx);
 			const kind = await things.kindOf({ thing: provider as unknown as ThingId }, ctx);
 			if (kind === null) return { kind: "none" };
 			const type =
@@ -292,9 +298,9 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				if (key === undefined || key === "") return { kind: "unknown" };
 				const fetch: FetchLike = (url, init) => globalThis.fetch(url, init);
 				const signal = ctx.abortSignal;
-				if (type === "anthropic") return readClaudeUsage({ access: key, model, now, fetch, signal });
-				if (type === "opencode-go") return readOpenCodeGoUsage({ apiKey: key, now, fetch, signal });
-				return readCodexUsage({ access: key, now, fetch, signal });
+				if (type === "anthropic") return readClaudeUsageSnapshot({ access: key, now, fetch, signal });
+				if (type === "opencode-go") return readOpenCodeGoUsageSnapshot({ apiKey: key, now, fetch, signal });
+				return readCodexUsageSnapshot({ access: key, now, fetch, signal });
 			} finally {
 				ref.release();
 			}
@@ -303,26 +309,28 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		type Found =
 			| { readonly kind: "read"; readonly reading: Reading }
 			| { readonly kind: "wait"; readonly at: EpochMs };
-		/** A row's reading: one read is shared by failures older than it; a newer failure waits for the next read. */
+		/** A row's reading: one read's windows are shared by failures older than it and evaluated for each model. */
 		const lookup = async (row: PausedRow, now: EpochMs, ctx: Ctx<PiRoamPrincipal>): Promise<Found> => {
 			const t = timings();
 			const cached = usageCache.get(row.provider);
 			if (cached !== undefined && now - cached.at < usageMs(t)) {
-				if (cached.reading.kind === "none" || row.failedAt < cached.at) {
-					return { kind: "read", reading: cached.reading };
+				if (cached.usage.kind === "none" || row.failedAt < cached.at) {
+					return { kind: "read", reading: evaluateUsage(cached.usage, row.model, now) };
 				}
 				return { kind: "wait", at: epochOf(cached.at + usageMs(t)) };
 			}
-			let reading: Reading;
+			let usage: ProviderUsage;
 			try {
-				reading = await readUsageLive(row.provider, row.model, now, ctx);
+				usage = await readUsageLive(row.provider, now, ctx);
 			} catch (error) {
 				if (ctx.abortSignal?.aborted === true) throw error;
-				reading = { kind: "unknown" };
+				usage = { kind: "unknown" };
 			}
 			const at = epochNow();
-			usageCache.set(row.provider, { at, reading });
-			if (reading.kind === "none" || row.failedAt < at) return { kind: "read", reading };
+			usageCache.set(row.provider, { at, usage });
+			if (usage.kind === "none" || row.failedAt < at) {
+				return { kind: "read", reading: evaluateUsage(usage, row.model, now) };
+			}
 			return { kind: "wait", at: epochOf(at + usageMs(t)) };
 		};
 

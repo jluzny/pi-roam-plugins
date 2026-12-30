@@ -20,15 +20,29 @@ const URLS = {
 	opencodeGo: "https://opencode.ai/zen/go/v1/usage",
 } as const;
 
-/** A window as the readers see it. */
-type Window = { readonly percent?: unknown; readonly blocked?: boolean; readonly reset?: unknown };
+/** A window as the readers see it: Claude's scoped limits and legacy model-family fields included. */
+export type UsageWindow = {
+	readonly percent?: unknown;
+	readonly blocked?: boolean;
+	readonly reset?: unknown;
+	readonly scope?: unknown;
+	readonly family?: string;
+};
+
+/** What a provider's endpoint answered before any one model is considered. */
+export type UsageSnapshot =
+	| { readonly kind: "unknown" }
+	| { readonly kind: "windows"; readonly windows: readonly UsageWindow[] };
+
+/** A provider's cached answer, or no endpoint at all. */
+export type ProviderUsage = UsageSnapshot | { readonly kind: "none" };
 
 /**
  * The answer of one set of windows at `now`: spent windows at 100% or more or marked rate-limited; a window whose
  * reset has passed counts as open. Several spent windows take the latest reset; one spent window without a usable reset
  * makes the answer closed with no reset. No windows is unknown.
  */
-export function windowsReading(windows: readonly Window[], now: EpochMs): Reading {
+export function windowsReading(windows: readonly UsageWindow[], now: EpochMs): Reading {
 	if (windows.length === 0) return { kind: "unknown" };
 	let blocked = false;
 	let missing = false;
@@ -136,15 +150,34 @@ function scopeApplies(scope: unknown, model: string): boolean | undefined {
 	return target !== "" && normalize(model).includes(target);
 }
 
-/** Claude's sign-in usage: `limits` when present, else the older per-window fields. */
-export async function readClaudeUsage(args: {
+/** A cached provider snapshot evaluated for one model at `now`. */
+export function evaluateUsage(usage: ProviderUsage, model: string, now: EpochMs): Reading {
+	if (usage.kind === "none") return { kind: "none" };
+	if (usage.kind === "unknown") return { kind: "unknown" };
+	const windows: UsageWindow[] = [];
+	for (const window of usage.windows) {
+		if (window.family !== undefined && !model.toLowerCase().includes(window.family)) continue;
+		if (window.scope !== undefined && window.scope !== null) {
+			const applies = scopeApplies(window.scope, model);
+			if (applies === false) continue;
+			if (applies === undefined) {
+				if (typeof window.percent === "number" && window.percent >= 100) return { kind: "unknown" };
+				continue;
+			}
+		}
+		windows.push(window);
+	}
+	return windowsReading(windows, now);
+}
+
+/** Claude's sign-in windows before model scoping: `limits` when present, else the older per-window fields. */
+export async function readClaudeUsageSnapshot(args: {
 	readonly access: string;
-	readonly model: string;
 	readonly now: EpochMs;
 	readonly fetch: FetchLike;
 	readonly signal?: AbortSignal;
-}): Promise<Reading> {
-	const { access, model, now, fetch, signal } = args;
+}): Promise<UsageSnapshot> {
+	const { access, fetch, signal } = args;
 	const data = await getJson(
 		URLS.claude,
 		{
@@ -156,21 +189,17 @@ export async function readClaudeUsage(args: {
 		signal,
 	);
 	if (data === undefined) return { kind: "unknown" };
-	const windows: Window[] = [];
+	const windows: UsageWindow[] = [];
 	if (Array.isArray(data.limits) && data.limits.length > 0) {
 		for (const row of data.limits) {
 			if (typeof row !== "object" || row === null) return { kind: "unknown" };
 			const limit = row as { kind?: unknown; percent?: unknown; resets_at?: unknown; scope?: unknown };
 			if (limit.kind === "extra_usage" || limit.kind === "spending") continue;
-			if (limit.scope !== undefined && limit.scope !== null) {
-				const applies = scopeApplies(limit.scope, model);
-				if (applies === false) continue;
-				if (applies === undefined) {
-					if (typeof limit.percent === "number" && limit.percent >= 100) return { kind: "unknown" };
-					continue;
-				}
-			}
-			windows.push({ percent: limit.percent, reset: limit.resets_at });
+			windows.push({
+				percent: limit.percent,
+				reset: limit.resets_at,
+				...(limit.scope === undefined ? {} : { scope: limit.scope }),
+			});
 		}
 	} else {
 		const legacy: readonly (readonly [string, string | undefined])[] = [
@@ -182,13 +211,49 @@ export async function readClaudeUsage(args: {
 		for (const [name, family] of legacy) {
 			const w = data[name];
 			if (w === undefined || w === null) continue;
-			if (family !== undefined && !model.toLowerCase().includes(family)) continue;
-			if (typeof w !== "object" || w === null) return { kind: "unknown" };
+			if (typeof w !== "object") return { kind: "unknown" };
 			const window = w as { utilization?: unknown; resets_at?: unknown };
-			windows.push({ percent: window.utilization, reset: window.resets_at });
+			windows.push({
+				percent: window.utilization,
+				reset: window.resets_at,
+				...(family === undefined ? {} : { family }),
+			});
 		}
 	}
-	return windowsReading(windows, now);
+	return { kind: "windows", windows };
+}
+
+/** Claude's sign-in usage: `limits` when present, else the older per-window fields, for `model`. */
+export async function readClaudeUsage(args: {
+	readonly access: string;
+	readonly model: string;
+	readonly now: EpochMs;
+	readonly fetch: FetchLike;
+	readonly signal?: AbortSignal;
+}): Promise<Reading> {
+	return evaluateUsage(await readClaudeUsageSnapshot(args), args.model, args.now);
+}
+
+/** OpenCode Go's windows before evaluation. */
+export async function readOpenCodeGoUsageSnapshot(args: {
+	readonly apiKey: string;
+	readonly now: EpochMs;
+	readonly fetch: FetchLike;
+	readonly signal?: AbortSignal;
+}): Promise<UsageSnapshot> {
+	const { apiKey, fetch, signal } = args;
+	const data = await getJson(URLS.opencodeGo, { authorization: `Bearer ${apiKey}` }, fetch, signal);
+	const usage = data?.usage;
+	if (typeof usage !== "object" || usage === null) return { kind: "unknown" };
+	const windows: UsageWindow[] = [];
+	for (const name of ["rolling", "weekly", "monthly"] as const) {
+		const w = (usage as Record<string, unknown>)[name];
+		if (w === undefined || w === null) continue;
+		if (typeof w !== "object") return { kind: "unknown" };
+		const window = w as { percent?: unknown; status?: unknown; resetsAt?: unknown };
+		windows.push({ percent: window.percent, blocked: window.status === "rate-limited", reset: window.resetsAt });
+	}
+	return { kind: "windows", windows };
 }
 
 /** OpenCode Go's usage: rolling, weekly and monthly windows. */
@@ -198,19 +263,7 @@ export async function readOpenCodeGoUsage(args: {
 	readonly fetch: FetchLike;
 	readonly signal?: AbortSignal;
 }): Promise<Reading> {
-	const { apiKey, now, fetch, signal } = args;
-	const data = await getJson(URLS.opencodeGo, { authorization: `Bearer ${apiKey}` }, fetch, signal);
-	const usage = data?.usage;
-	if (typeof usage !== "object" || usage === null) return { kind: "unknown" };
-	const windows: Window[] = [];
-	for (const name of ["rolling", "weekly", "monthly"] as const) {
-		const w = (usage as Record<string, unknown>)[name];
-		if (w === undefined || w === null) continue;
-		if (typeof w !== "object") return { kind: "unknown" };
-		const window = w as { percent?: unknown; status?: unknown; resetsAt?: unknown };
-		windows.push({ percent: window.percent, blocked: window.status === "rate-limited", reset: window.resetsAt });
-	}
-	return windowsReading(windows, now);
+	return evaluateUsage(await readOpenCodeGoUsageSnapshot(args), "", args.now);
 }
 
 /** The ChatGPT account id in a Codex access token's claim, if it has one. */
@@ -227,14 +280,14 @@ export function codexAccountId(access: string): string | undefined {
 	}
 }
 
-/** Codex's usage: its two rate-limit windows. */
-export async function readCodexUsage(args: {
+/** Codex's two rate-limit windows before evaluation. */
+export async function readCodexUsageSnapshot(args: {
 	readonly access: string;
 	readonly now: EpochMs;
 	readonly fetch: FetchLike;
 	readonly signal?: AbortSignal;
-}): Promise<Reading> {
-	const { access, now, fetch, signal } = args;
+}): Promise<UsageSnapshot> {
+	const { access, fetch, signal } = args;
 	const accountId = codexAccountId(access);
 	if (accountId === undefined) return { kind: "unknown" };
 	const data = await getJson(
@@ -245,7 +298,7 @@ export async function readCodexUsage(args: {
 	);
 	const limit = data?.rate_limit;
 	if (typeof limit !== "object" || limit === null) return { kind: "unknown" };
-	const windows: Window[] = [];
+	const windows: UsageWindow[] = [];
 	for (const name of ["primary_window", "secondary_window"] as const) {
 		const w = (limit as Record<string, unknown>)[name];
 		if (w === undefined || w === null) continue;
@@ -253,5 +306,15 @@ export async function readCodexUsage(args: {
 		const window = w as { used_percent?: unknown; reset_at?: unknown };
 		windows.push({ percent: window.used_percent, reset: window.reset_at });
 	}
-	return windowsReading(windows, now);
+	return { kind: "windows", windows };
+}
+
+/** Codex's usage: its two rate-limit windows. */
+export async function readCodexUsage(args: {
+	readonly access: string;
+	readonly now: EpochMs;
+	readonly fetch: FetchLike;
+	readonly signal?: AbortSignal;
+}): Promise<Reading> {
+	return evaluateUsage(await readCodexUsageSnapshot(args), "", args.now);
 }

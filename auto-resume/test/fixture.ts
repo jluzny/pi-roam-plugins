@@ -35,6 +35,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { AutoResumeSettings, type FailureReport, Pause, type PausedRow, Reports } from "../plugin/contract.ts";
 import type { Reading } from "../plugin/rules.ts";
+import type { ProviderUsage } from "../plugin/usage.ts";
 import { FAKE_MODEL, FakeModelProvider } from "./fake-model/contract.ts";
 
 const ROOT = fileURLToPath(new URL("../plugin/", import.meta.url));
@@ -110,8 +111,26 @@ export function forgetClients(): void {
 	clients.clear();
 }
 
-/** The usage readings a test's fake source gives from now on. */
+/** A simple reading as provider windows. */
+function snapshotOf(reading: Reading): ProviderUsage {
+	if (reading.kind === "none") return { kind: "none" };
+	if (reading.kind === "unknown") return { kind: "unknown" };
+	if (reading.kind === "open") return { kind: "windows", windows: [{ percent: 0 }] };
+	return {
+		kind: "windows",
+		windows: [reading.resetAt === undefined ? { percent: 100 } : { percent: 100, reset: reading.resetAt }],
+	};
+}
+
+/** The usage readings a test's fake source gives from now on; simple readings become provider windows. */
 export function setUsage(read: (provider: string, model: string, now: number) => Promise<Reading>): void {
+	Reflect.set(globalThis, "autoResumeFakeUsage", async (provider: string, now: number) =>
+		snapshotOf(await read(provider, "", now)),
+	);
+}
+
+/** A test's provider windows or none directly, by provider. */
+export function setUsageRaw(read: (provider: string, now: number) => Promise<ProviderUsage>): void {
 	Reflect.set(globalThis, "autoResumeFakeUsage", read);
 }
 

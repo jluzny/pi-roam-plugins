@@ -2,12 +2,12 @@
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { UsageSources } from "../../plugin/contract.server.ts";
 
-type Reader = (provider: string, model: string, now: number) => Promise<unknown>;
+type Reader = (provider: string, now: number) => Promise<unknown>;
 
 export default defineFacet((_host, self) => {
-	self.contribute(UsageSources, async (provider, model, now) => {
+	self.contribute(UsageSources, async (provider, now) => {
 		const read = Reflect.get(globalThis, "autoResumeFakeUsage") as Reader | undefined;
 		if (read === undefined) return { kind: "none" };
-		return (await read(provider, model, now)) as never;
+		return (await read(provider, now)) as never;
 	});
 });
