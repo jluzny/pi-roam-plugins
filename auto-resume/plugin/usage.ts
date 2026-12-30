@@ -1,7 +1,7 @@
 // The three usage readers: Claude's sign-in, OpenCode Go and OpenAI Codex, ported from MIT-licensed adapters
 // (see LICENSE-THIRD-PARTY). The fetch and clock are passed in.
 
-import { awaitWithContext, type Context, type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
+import { awaitWithContext, type Context, type EpochMs, epochOf, PluginError } from "@earendil-works/pi-roam/v1";
 import { builtInKindOf, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { parseTimeValue, RESET_AHEAD_MS } from "./classify.ts";
 import type { UsageProblem } from "./contract.ts";
@@ -166,7 +166,7 @@ async function getJson(
 }
 
 /** Whether a failure is the timeout's, wherever it came from. */
-function isTimeoutError(error: unknown): boolean {
+export function isTimeoutError(error: unknown): boolean {
 	return (
 		(typeof error === "object" &&
 			error !== null &&
@@ -273,7 +273,18 @@ export async function readProviderUsageReport(args: {
 				const rightMethod = type === "opencode-go" ? "api_key" : "oauth";
 				if (info.method !== rightMethod) return { usage: { kind: "none" } };
 				if (ref.authorize === undefined) return { usage: { kind: "unknown" }, problem: { kind: "unexpected" } };
-				const auth = await ref.authorize({}, context);
+				let auth: { readonly auth: { readonly apiKey?: string; readonly baseUrl?: string } };
+				try {
+					auth = await ref.authorize({}, context);
+				} catch (error) {
+					if (context.abortSignal?.aborted === true) throw error;
+					if (isTimeoutError(error)) return { usage: { kind: "unknown" }, problem: { kind: "timedOut" } };
+					if (error instanceof PluginError && error.code === "pi.providers.sign-in-again")
+						return { usage: { kind: "unknown" }, problem: { kind: "notSignedIn" } };
+					if (error instanceof PluginError && error.code === "pi.providers.auth-failed")
+						return { usage: { kind: "unknown" }, problem: { kind: "refused" } };
+					return { usage: { kind: "unknown" }, problem: { kind: "unexpected" } };
+				}
 				if (auth.auth.baseUrl !== undefined) {
 					return { usage: { kind: "none" }, problem: { kind: "customAddress" } };
 				}

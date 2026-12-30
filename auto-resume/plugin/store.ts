@@ -71,6 +71,7 @@ import {
 } from "./rules.ts";
 import {
 	evaluateUsage,
+	isTimeoutError,
 	type LiveProviderRef,
 	type ProviderUsage,
 	readProviderUsageReport,
@@ -598,7 +599,10 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				read = await readUsageLive(row.provider, now, ctx);
 			} catch (error) {
 				if (ctx.abortSignal?.aborted === true) throw error;
-				read = { usage: { kind: "unknown" } };
+				read = {
+					usage: { kind: "unknown" },
+					problem: isTimeoutError(error) ? { kind: "timedOut" } : { kind: "unexpected" },
+				};
 			}
 			const at = epochNow();
 			usageCache.set(row.provider, { at, read });
@@ -908,7 +912,10 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 								read = await readUsageLive(provider, epochNow(), root);
 							} catch (error) {
 								if (root.abortSignal?.aborted === true) throw error;
-								read = { usage: { kind: "unknown" }, problem: { kind: "unexpected" } };
+								read = {
+									usage: { kind: "unknown" },
+									problem: isTimeoutError(error) ? { kind: "timedOut" } : { kind: "unexpected" },
+								};
 							}
 							at = epochNow();
 							usageCache.set(provider, { at, read });
@@ -941,6 +948,13 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							state: { kind: "unreadable", problem: { kind: "unexpected" } },
 						});
 					}
+					providers.sort(
+						(a, b) =>
+							providerOrder(a.label) - providerOrder(b.label) ||
+							a.label.localeCompare(b.label) ||
+							a.provider.localeCompare(b.provider),
+					);
+					other.sort((a, b) => providerOrder(a) - providerOrder(b) || a.localeCompare(b));
 					return { providers, other };
 				}, ctx),
 			set: ({ on }, ctx) =>
@@ -974,6 +988,14 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 /** Whether a test's usage source already answers a read with its failure's reason. */
 function isRead(answer: ProviderUsage | UsageRead): answer is UsageRead {
 	return typeof answer === "object" && answer !== null && "usage" in answer;
+}
+
+/** Claude, Codex and OpenCode Go first, in that order, then every other provider by name. */
+function providerOrder(label: string): number {
+	if (label === "Claude") return 0;
+	if (label === "Codex") return 1;
+	if (label === "OpenCode Go") return 2;
+	return 3;
 }
 
 /** The label people read for a provider: the three the plugin reads, else its own name. */

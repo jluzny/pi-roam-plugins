@@ -1,7 +1,13 @@
 // Pure: the three usage readers and what their answers mean, with a stand-in fetch and time.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type EpochMs, epochOf, withAbortSignal } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT as context,
+	type EpochMs,
+	epochOf,
+	PluginError,
+	withAbortSignal,
+} from "@earendil-works/pi-roam/v1";
 import { builtInKindOf, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import {
 	codexAccountId,
@@ -496,6 +502,43 @@ describe("reports for the settings page", () => {
 			lookup: reportLookup({ status: "signedIn", method: "oauth" }),
 		});
 		assert.deepEqual(refused, { usage: { kind: "unknown" }, problem: { kind: "refused" } });
+	});
+
+	it("reports a failed sign-in refresh as not signed in, and another auth failure as refused", async () => {
+		const refresh = await readProviderUsageReport({
+			provider,
+			now: NOW,
+			fetch: fake(() => json({})).fetch,
+			context,
+			lookup: {
+				...reportLookup({ status: "signedIn", method: "oauth" }),
+				hold: async () => ({
+					info: { value: { status: "signedIn", method: "oauth" } },
+					authorize: async () => {
+						throw new PluginError("pi.providers.sign-in-again", "providers: needs a sign-in again");
+					},
+					release: () => {},
+				}),
+			},
+		});
+		assert.deepEqual(refresh, { usage: { kind: "unknown" }, problem: { kind: "notSignedIn" } });
+		const failed = await readProviderUsageReport({
+			provider,
+			now: NOW,
+			fetch: fake(() => json({})).fetch,
+			context,
+			lookup: {
+				...reportLookup({ status: "signedIn", method: "oauth" }),
+				hold: async () => ({
+					info: { value: { status: "signedIn", method: "oauth" } },
+					authorize: async () => {
+						throw new PluginError("pi.providers.auth-failed", "providers: its request auth failed");
+					},
+					release: () => {},
+				}),
+			},
+		});
+		assert.deepEqual(failed, { usage: { kind: "unknown" }, problem: { kind: "refused" } });
 	});
 
 	it("reports a sign-in that is gone and a custom address, without fetching", async () => {

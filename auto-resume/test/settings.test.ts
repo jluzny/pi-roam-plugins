@@ -9,6 +9,7 @@ import {
 	BACKGROUND_CONTEXT as context,
 	epochNow,
 	epochOf,
+	isChordError,
 	type KindName,
 	PI_WORKSPACE,
 	ThingsList,
@@ -84,11 +85,12 @@ async function check(w: World, who = w.owner): Promise<UsageReport> {
 
 const resetAt = () => epochOf(epochNow() + 3 * 60 * 60 * 1000);
 
-it("shows what each connected provider answers and one line for the others", async () => {
-	const byKind = await connectProviders(world, ["anthropic", "opencode-go", "openai-codex", "openai"]);
+it("shows what each connected provider answers, fixed order then the others", async () => {
+	const byKind = await connectProviders(world, ["openai", "opencode-go", "openai-codex", "anthropic", "radius"]);
 	const claude = byKind.get("pi.providers.anthropic")!;
 	const go = byKind.get("pi.providers.opencode-go")!;
 	const codex = byKind.get("pi.providers.openai-codex")!;
+	const openai = byKind.get("pi.providers.openai")!;
 	const reset = resetAt();
 	setUsageReport(async (provider) => {
 		if (provider === claude)
@@ -104,18 +106,19 @@ it("shows what each connected provider answers and one line for the others", asy
 		if (provider === go) return { usage: { kind: "unknown" }, problem: { kind: "refused", status: 429 } };
 		if (provider === codex)
 			return { usage: { kind: "windows", windows: [{ label: "5-hour limit", percent: 10, reset }] } };
+		if (provider === openai) return { usage: { kind: "unknown" }, problem: { kind: "refused", status: 503 } };
 		return { usage: { kind: "none" } };
 	});
 	const report = await check(world);
 	assert.deepEqual(
-		report.providers
-			.map((p) => [p.label, p.state.kind === "read" ? "read" : p.state.problem.kind] as const)
-			.sort(([a], [b]) => a.localeCompare(b)),
+		report.providers.map((p) => [p.label, p.state.kind === "read" ? "read" : p.state.problem.kind] as const),
 		[
 			["Claude", "read"],
 			["Codex", "read"],
 			["OpenCode Go", "refused"],
+			["OpenAI", "refused"],
 		],
+		"Claude, Codex, OpenCode Go, then the other providers",
 	);
 	const claudeLine = report.providers.find((p) => p.label === "Claude")!;
 	assert.ok(claudeLine.checkedAt > 0);
@@ -128,7 +131,7 @@ it("shows what each connected provider answers and one line for the others", asy
 		kind: "refused",
 		status: 429,
 	});
-	assert.deepEqual(report.other, ["OpenAI"]);
+	assert.deepEqual(report.other, ["Radius"]);
 });
 
 it("reads once in its 60 s cache, checks again after it, and keeps going after a failure", async () => {
@@ -172,11 +175,13 @@ it("reads once in its 60 s cache, checks again after it, and keeps going after a
 	);
 });
 
-it("does not touch a waiting row, and a later check still reads", async () => {
+it("does not touch a waiting row even when a check fails, and a later check still reads", async () => {
 	const byKind = await connectProviders(world, ["anthropic"]);
 	const claude = byKind.get("pi.providers.anthropic")!;
 	const reset = resetAt();
+	let fail = true;
 	setUsageReport(async (provider) => {
+		if (provider === claude && fail) throw new Error("network went away");
 		if (provider === claude)
 			return { usage: { kind: "windows", windows: [{ label: "weekly", percent: 40, reset }] } };
 		return { usage: { kind: "windows", windows: [{ label: "weekly", percent: 100, reset }] } };
@@ -193,22 +198,36 @@ it("does not touch a waiting row, and a later check still reads", async () => {
 	} satisfies FailureReport);
 	const before = await rowOf(world, session);
 	assert.ok(before !== null);
+	setEnv("PI_AUTO_RESUME_SECOND_MS", "0.01");
+	const failed = await check(world);
+	assert.equal(failed.providers[0]?.state.kind, "unreadable");
+	assert.deepEqual(await rowOf(world, session), before, "a failed check leaves the row exactly as it was");
+	fail = false;
+	await sleep(15);
 	const report = await check(world);
 	assert.equal(report.providers[0]?.state.kind, "read");
-	const after = await rowOf(world, session);
-	assert.deepEqual(after, before, "a check leaves the row exactly as it was");
+	assert.deepEqual(await rowOf(world, session), before, "a later check leaves the row exactly as it was");
+});
+
+it("reports a read deadline as timed out", async () => {
+	await connectProviders(world, ["anthropic"]);
+	setUsageReport(async () => new Promise(() => {}));
+	setEnv("PI_AUTO_RESUME_READ_MS", "5");
+	const report = await check(world);
+	const claude = report.providers.find((p) => p.label === "Claude")!;
+	assert.deepEqual(claude.state.kind === "unreadable" ? claude.state.problem : undefined, { kind: "timedOut" });
 });
 
 it("lets only a person who may edit the setting ask for a check", async () => {
 	await connectProviders(world, ["anthropic"]);
 	const vera = await person(world.t, { name: "Vera", in: [world.home], role: "viewer" }, context);
 	const { thing, pi } = await settingThing(world);
-	await assert.rejects(
-		as(world, vera, async (ctx) => {
-			const ref = await ctx.get(AutoResumeSettings.contract, { workspace: pi, thing });
-			assert.equal(withTicks(ref, "edit"), undefined, "a viewer has no Edit");
-			await ref.check!({}, ctx);
-		}),
-		"a viewer cannot ask for a check",
-	);
+	const attempt = as(world, vera, async (ctx) => {
+		const ref = await ctx.get(AutoResumeSettings.contract, { workspace: pi, thing });
+		assert.equal(withTicks(ref, "edit"), undefined, "a viewer has no Edit");
+		const called = ref.check;
+		assert.ok(called !== undefined, "the check method is declared");
+		await called({}, ctx);
+	});
+	await assert.rejects(attempt, (error) => isChordError(error, "forbidden"));
 });

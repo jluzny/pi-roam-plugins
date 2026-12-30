@@ -14,3 +14,8 @@
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-secondary);
 }
+
+/* Row content in Pi's settings sits 6px in from the row edge; these lines read as part of the switch above. */
+.usage {
+	padding-inline: 6px;
+}

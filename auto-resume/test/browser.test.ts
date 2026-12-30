@@ -178,7 +178,7 @@ for (const [name, viewport, colorScheme] of [
 			const claude = byKind.get("pi.providers.anthropic")!;
 			const go = byKind.get("pi.providers.opencode-go")!;
 			const codex = byKind.get("pi.providers.openai-codex")!;
-			const reset = epochOf(epochNow() + 3 * 60 * 60 * 1000);
+			const reset = epochOf(epochNow() + 3 * 24 * 60 * 60 * 1000);
 			let reads = 0;
 			setUsageReport(async (provider) => {
 				reads++;
@@ -189,6 +189,7 @@ for (const [name, viewport, colorScheme] of [
 							windows: [
 								{ label: "5-hour limit", percent: 43, reset },
 								{ label: "weekly", percent: 61, reset },
+								{ label: "scoped", percent: 40, blocked: true, reset },
 							],
 						},
 					};
@@ -205,12 +206,25 @@ for (const [name, viewport, colorScheme] of [
 			await sleep(300);
 			assert.equal(reads, afterOpen, "Settings does not poll");
 			const text = await b.text("body");
-			assert.match(text, /Claude: 5-hour limit 43% used, resets /);
-			assert.match(text, /weekly 61% used, resets /);
+			assert.match(text, /Claude: 5-hour limit 43% used, resets [A-Z][a-z]{2} \d{1,2}/);
+			assert.match(text, /weekly 61% used, resets [A-Z][a-z]{2} \d{1,2}/);
+			assert.match(text, /scoped: limit reached, resets [A-Z][a-z]{2} \d{1,2}/);
 			assert.match(text, /OpenCode Go: can't be read \(refused, 429\)/);
-			assert.match(text, /Codex: 5-hour limit 10% used, resets /);
+			assert.match(text, /Codex: 5-hour limit 10% used, resets [A-Z][a-z]{2} \d{1,2}/);
 			assert.match(text, /OpenAI: no reset time, so interval retries apply\./);
 			assert.match(text, /Checked /);
+			assert.ok(
+				text.indexOf("Claude:") < text.indexOf("Codex:") && text.indexOf("Codex:") < text.indexOf("OpenCode Go:"),
+				"the provider lines are in the fixed order",
+			);
+			const left = await b.evaluate(`(() => {
+				const line = document.querySelector("[data-auto-resume-usage]");
+				const sw = document.querySelector("[data-auto-resume-switch]");
+				const label = sw && sw.closest("label");
+				return JSON.stringify({ line: line && line.getBoundingClientRect().x, label: label && label.getBoundingClientRect().x });
+			})()`);
+			const { line: lineX, label: labelX } = JSON.parse(left as string) as { line: number; label: number };
+			assert.equal(lineX, labelX, `the usage lines align with the switch row (${lineX} vs ${labelX})`);
 			await b.screenshot(join(SHOTS, `auto-resume-${name}-settings.png`));
 			// Check again after the 60 s cache ran out reads the providers again.
 			await b.click("[data-auto-resume-check]");

@@ -209,6 +209,7 @@ function UsageLines({ report }: { readonly report: UsageReport }) {
 		const windows = provider.state.windows
 			.map((window) => {
 				const reset = window.resetAt === undefined ? "" : t("windowReset", window.resetAt);
+				if (window.blocked) return t("windowBlocked", window.label, reset);
 				return window.percent === undefined
 					? t("windowBlocked", window.label, reset)
 					: t("windowUsed", window.label, window.percent, reset);
@@ -217,16 +218,18 @@ function UsageLines({ report }: { readonly report: UsageReport }) {
 		return t("usageRead", provider.label, windows);
 	};
 	return (
-		<Stack gap="xxSmall">
-			{report.providers.map((provider) => (
-				<Stack gap="xxSmall" key={provider.provider}>
-					<Text data-auto-resume-usage={provider.provider}>{line(provider)}</Text>
-					<RowNote data-auto-resume-checked={provider.provider}>{t("checkedAt", provider.checkedAt)}</RowNote>
-				</Stack>
-			))}
-			{report.other.length === 0 ? null : (
-				<RowNote data-auto-resume-other="">{t("usageNoReset", report.other.join(", "))}</RowNote>
-			)}
-		</Stack>
+		<div className={styles.usage}>
+			<Stack gap="xxSmall">
+				{report.providers.map((provider) => (
+					<Stack gap="xxSmall" key={provider.provider}>
+						<Text data-auto-resume-usage={provider.provider}>{line(provider)}</Text>
+						<RowNote data-auto-resume-checked={provider.provider}>{t("checkedAt", provider.checkedAt)}</RowNote>
+					</Stack>
+				))}
+				{report.other.length === 0 ? null : (
+					<RowNote data-auto-resume-other="">{t("usageNoReset", report.other.join(", "))}</RowNote>
+				)}
+			</Stack>
+		</div>
 	);
 }
