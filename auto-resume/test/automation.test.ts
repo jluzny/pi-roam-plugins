@@ -8,10 +8,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { epochNow, Workspace, type WorkspaceId, withTicks } from "@earendil-works/pi-roam/v1";
+import { ResumeNote } from "../plugin/contract.ts";
 import { as, entriesOf, makeSession, sleep, startWorld, stopWorld } from "./fixture.ts";
 
-const SOURCE = process.env.PI_ROAM_AUTOMATION_PLUGIN ?? join(tmpdir(), "pi-roam-automation");
-const present = existsSync(join(SOURCE, "plugin.json"));
+const SOURCE = process.env.PI_ROAM_AUTOMATION_PLUGIN;
+const present = SOURCE !== undefined && existsSync(join(SOURCE, "plugin.json"));
 const failure = (errorMessage: string) => `!error ${errorMessage}`;
 const LIMIT =
 	"429 GoUsageLimitError: You have reached your monthly usage limit. Limit: monthly. Use balance to continue.";
@@ -20,6 +21,7 @@ const TRY_SCHEDULE =
 	"return ['TRY', 'ALLOWED'].join(''); } catch (error) { return ['TRY', 'REFUSED: ', error.message].join(''); }";
 
 async function copyPlugin(): Promise<string> {
+	if (SOURCE === undefined) throw new Error("PI_ROAM_AUTOMATION_PLUGIN is required");
 	const copy = await mkdtemp(join(tmpdir(), "auto-resume-automation-"));
 	for (const name of await readdir(SOURCE))
 		if (/\.(ts|tsx|css|json|md)$/.test(name) && name !== "package-lock.json")
@@ -29,7 +31,7 @@ async function copyPlugin(): Promise<string> {
 
 it(
 	"a resumed scheduled run still cannot create a schedule",
-	{ skip: present ? false : `automation plugin not found at ${SOURCE}; set PI_ROAM_AUTOMATION_PLUGIN` },
+	{ skip: present ? false : "set PI_ROAM_AUTOMATION_PLUGIN to the automation plugin folder" },
 	async () => {
 		const automation = await copyPlugin();
 		const world = await startWorld([automation]);
@@ -62,6 +64,10 @@ it(
 				await sleep(100);
 			}
 			const text = JSON.stringify(entries).replaceAll("\\", "");
+			assert.ok(
+				entries.some((entry) => (entry as { kind?: string }).kind === ResumeNote.kind),
+				"the resumed run carries its resume note",
+			);
 			assert.match(text, /TRYREFUSED: automation: this run comes from a schedule/);
 			assert.doesNotMatch(text, /TRYALLOWED/);
 			assert.ok(text.includes("FINAL_DONE"), "the resumed run finished");

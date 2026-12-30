@@ -125,6 +125,7 @@ it("a failure in one provider and model leaves another lane's send time alone", 
 });
 
 it("caches a provider's windows once and evaluates them for each model", async () => {
+	setEnv("PI_AUTO_RESUME_SECOND_MS", "1000");
 	const a = await makeIdleSession();
 	const b = await makeIdleSession();
 	const provider = "provider-shared" as ProviderId;

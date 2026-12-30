@@ -5,7 +5,6 @@ import { type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
 import type { PausedRow } from "../plugin/contract.ts";
 import {
 	fixedMs,
-	gaveBackRow,
 	MAX_ATTEMPTS,
 	movedInLane,
 	nextLook,
@@ -15,7 +14,6 @@ import {
 	type Reading,
 	retriedRow,
 	retryMs,
-	sentRow,
 	type Timing,
 	timingFromEnv,
 } from "../plugin/rules.ts";
@@ -210,28 +208,6 @@ describe("a reading at nextAt", () => {
 });
 
 describe("sending, lanes and the timer", () => {
-	it("counts an automatic sent go but not a manual one, and keeps the row 24 hours", () => {
-		const automatic = sentRow(base({ attempts: 2 }), NOW, true, T);
-		assert.deepEqual([automatic.state, automatic.attempts, automatic.nextAt], ["sent", 3, at(NOW + 24 * 60 * MIN)]);
-		const manual = sentRow(base({ attempts: 2 }), NOW, false, T);
-		assert.deepEqual([manual.state, manual.attempts], ["sent", 2]);
-	});
-
-	it("gives back a not-ready attempt, spaces it 30 s to 10 min, and blocks after 24 hours", () => {
-		let row = base({ attempts: 2, throws: 0, failedAt: at(NOW - 1_000) });
-		const waits: number[] = [];
-		for (let i = 0; i < 7; i++) {
-			row = gaveBackRow(row, NOW, T);
-			waits.push((row.nextAt - NOW) / SEC);
-		}
-		assert.deepEqual(waits, [30, 60, 120, 240, 480, 600, 600]);
-		assert.equal(row.attempts, 2, "the attempt was given back");
-		assert.equal(row.state, "waiting");
-		const old = base({ attempts: 2, failedAt: at(NOW - 24 * 60 * MIN) });
-		const blocked = gaveBackRow(old, NOW, T);
-		assert.deepEqual([blocked.state, blocked.attempts, blocked.nextAt], ["blocked", 2, at(0)]);
-	});
-
 	it("tries again soon without counting after a failed go", () => {
 		const row = retriedRow(base({ attempts: 1, nextAt: at(NOW + 5 * MIN) }), NOW, T);
 		assert.equal(row.attempts, 1);

@@ -226,16 +226,6 @@ export function onReading(
 	return { row, send: true };
 }
 
-/** The row after an automatic or manual `go` answered `sent`: the attempt counted only when automatic. */
-export function sentRow(row: PausedRow, now: EpochMs, counted: boolean, t: Timing): PausedRow {
-	return {
-		...row,
-		state: "sent",
-		attempts: counted ? row.attempts + 1 : row.attempts,
-		nextAt: epochPlus(now, keepMs(t)),
-	};
-}
-
 /** The row after `go` threw: tried again, spaced out by consecutive throws, without counting another attempt. */
 export function retriedRow(row: PausedRow, now: EpochMs, t: Timing): PausedRow {
 	const throws = row.throws + 1;
