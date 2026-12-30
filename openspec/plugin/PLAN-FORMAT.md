@@ -144,7 +144,8 @@ Write `Depends on:` in the task line before its spec link, or on an indented con
   field.
 - Each id starts with a capital letter or digit and has a digit or dash (so `then test it` after a comma is prose, not
   an id). Ids may be bold (`**P1-A1**`), the label bold (`**Depends on:**`), and ids backticked. Ranges expand as in
-  Open work (`P1-A1..A3`). A field may wrap after the colon or a separator onto an indented continuation line.
+  Open work (`P1-A1..A3`). A field may wrap after the colon or before or after a separator onto an indented
+  continuation line, and a parenthetical note after an id stays in the field (`P1-A1 (data), P1-A2`).
 - A field naming an id that is not a task in the plan is listed as a warning with its line. A task that names itself or
   a cycle (P1-A1 waits for P1-A2 and P1-A2 waits for P1-A1) is listed too; a `Depends on:` that names no readable id
   warns instead of disappearing.
@@ -165,7 +166,8 @@ Normal prose never warns; only lines that look like plan content do:
   listed; the line is read, but in the wrong milestone.
 - **Tables:** a row with too few cells, a Status row whose first cell isn't a milestone id, and a table with no `|---|`
   rule under its header.
-- **Dependencies:** an unknown id, a field with no readable id, or a cycle in `Depends on:` (see above).
+- **Dependencies:** an unknown id, a field with no readable id, a `Depends on:` label outside a field position that
+  still names an id, or a cycle in `Depends on:` (see above).
 - **Duplicates:** a task id written twice (the second line's warning names the first line).
 
 A UTF-8 BOM before the file and fenced code blocks do not hide the plan; code inside fences is not read as tasks.

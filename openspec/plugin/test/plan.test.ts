@@ -678,6 +678,36 @@ describe("citedBy and openWorkBadges", () => {
 		assert.equal(openWorkBadges(shown)["P4-D9"], undefined);
 		assert.equal(openWorkBadges(shown)["P4-D1"], undefined);
 	});
+
+	it("keeps badges for ids in parentheses that do not follow a task id", () => {
+		const shown = parsePlan(`## Milestones
+- **P1 — One.**
+- **P6 — Live.**
+
+**P1 tasks**
+- **P1-A1** One.
+- **P1-A2** Two.
+
+**P6 tasks**
+- **P6-X3** Three.
+- **P6-Y1** Four.
+
+## Open work
+
+| Next step by | Items |
+|---|---|
+| Reviewer | review slices (P1-A1, P1-A2) |
+| Blocked | P6 (P6-X3 and P6-Y1 need checks) |
+| Queue | P1-A1 (P1-A2 data) |
+`);
+		assert.deepEqual(openWorkBadges(shown), {
+			"P1-A1": "Reviewer",
+			"P1-A2": "Reviewer",
+			P6: "Blocked",
+			"P6-X3": "Blocked",
+			"P6-Y1": "Blocked",
+		});
+	});
 });
 
 describe("planEdges", () => {
@@ -926,6 +956,65 @@ describe("planEdges", () => {
 		assert.match(tasks.find((task) => task.id === "P1-A4")?.text ?? "", /checked on a phone\./);
 		assert.deepEqual(tasks.find((task) => task.id === "P1-A5")?.dependsOn, []);
 		assert.equal(tasks.find((task) => task.id === "P1-A5")?.text, "Fifth. Read the Depends on: lines of a file.");
+		assert.deepEqual(plan.warnings, []);
+	});
+
+	it("warns when a skipped Depends on label is followed by a task id", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** First.
+- **P1-A2** After link. [a](openspec/specs/a/spec.md) Depends on: P1-A1.
+- **P1-A3** After note. Call (phone) Depends on: P1-A1.
+- **P1-A4** After comma. Text, Depends on: P1-A1.
+- **P1-A5** After dash. Text — Depends on: P1-A1.
+`;
+		const plan = parsePlan(text);
+		const reason = "Depends on: must start the line or follow a sentence end";
+		assert.deepEqual(plan.warnings, [
+			{ line: lineOf(text, "- **P1-A2**"), reason },
+			{ line: lineOf(text, "- **P1-A3**"), reason },
+			{ line: lineOf(text, "- **P1-A4**"), reason },
+			{ line: lineOf(text, "- **P1-A5**"), reason },
+		]);
+		assert.ok(plan.milestones[0]!.tasks.every((task) => task.dependsOn.length === 0));
+	});
+
+	it("reads a Depends on field wrapped before and, a comma, or a parenthetical note", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** First.
+- **P1-A2** Second.
+- **P1-A3** Third.
+- **P1-A4** Fourth. Depends on: P1-A1
+  and P1-A2.
+- **P1-A5** Fifth. Depends on: P1-A1
+  , P1-A2.
+- **P1-A6** Sixth. Depends on: P1-A1 (data), P1-A3.
+`;
+		const plan = parsePlan(text);
+		const tasks = plan.milestones[0]!.tasks;
+		const second = tasks.find((task) => task.id === "P1-A4")!;
+		assert.deepEqual(
+			second.dependsOn.map((dep) => dep.id),
+			["P1-A1", "P1-A2"],
+		);
+		assert.equal(second.text, "Fourth.");
+		const fifth = tasks.find((task) => task.id === "P1-A5")!;
+		assert.deepEqual(
+			fifth.dependsOn.map((dep) => dep.id),
+			["P1-A1", "P1-A2"],
+		);
+		assert.equal(fifth.text, "Fifth.");
+		const sixth = tasks.find((task) => task.id === "P1-A6")!;
+		assert.deepEqual(
+			sixth.dependsOn.map((dep) => dep.id),
+			["P1-A1", "P1-A3"],
+		);
+		assert.equal(sixth.text, "Sixth.");
 		assert.deepEqual(plan.warnings, []);
 	});
 
@@ -1387,6 +1476,23 @@ describe("planTaskStates", () => {
 `);
 		assert.deepEqual(planTaskStates(reversed, folders, [])["P1-A1"], { kind: "no-folder" });
 		assert.deepEqual(planTaskStates(reversed, folders, [])["P1-A1-b"], { kind: "open", folder: "p1-a1-b" });
+	});
+
+	it("keeps a task in development when its folder is split into part folders", () => {
+		const plan = parsePlan(`## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** Split task.
+`);
+		const folders = [
+			{ name: "p1-a1-part1", archived: false, done: 0, total: 2 },
+			{ name: "p1-a1-part2", archived: false, done: 0, total: 2 },
+		];
+		const states = planTaskStates(plan, folders, [
+			{ worktree: "repo-p1-a1-part2", branch: "p1-a1-part2", changes: ["p1-a1-part2"] },
+		]);
+		assert.equal(states["P1-A1"]?.kind, "development");
 	});
 });
 

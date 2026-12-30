@@ -399,8 +399,8 @@ function readFieldId(raw: string, at: number): { id: string; next: number; termi
 	return { id, next, terminator };
 }
 
-/** The next `Depends on:` label in `raw` at a field position (line start or after a sentence end). */
-function findDependsField(raw: string, from: number): { start: number; afterColon: number } | null {
+/** The next `Depends on:` label in `raw`, and whether it sits at a field position (line start or sentence end). */
+function findDependsField(raw: string, from: number): { start: number; afterColon: number; allowed: boolean } | null {
 	DEPENDS_WORD.lastIndex = from;
 	let match = DEPENDS_WORD.exec(raw);
 	while (match !== null) {
@@ -420,12 +420,12 @@ function findDependsField(raw: string, from: number): { start: number; afterColo
 		while (start > 0 && (raw[start - 1] === "*" || raw[start - 1] === "_")) start--;
 		const prevNl = start > 0 ? raw.lastIndexOf("\n", start - 1) : -1;
 		const before = raw.slice(prevNl + 1, start).trimEnd();
-		if (before === "" || /[.!?;:]$/.test(before)) {
-			let removeStart = start;
+		const allowed = before === "" || /[.!?;:]$/.test(before);
+		let removeStart = start;
+		if (allowed) {
 			while (removeStart > prevNl + 1 && /[ \t]/.test(raw[removeStart - 1] ?? "")) removeStart--;
-			return { start: removeStart, afterColon: pos };
 		}
-		match = DEPENDS_WORD.exec(raw);
+		return { start: removeStart, afterColon: pos, allowed };
 	}
 	return null;
 }
@@ -463,6 +463,17 @@ function parseTaskLines(entries: readonly TaskLineText[]): {
 	for (;;) {
 		const label = findDependsField(raw, search);
 		if (label === null) break;
+		if (!label.allowed) {
+			const gap = /^\s+/.exec(raw.slice(label.afterColon))?.[0]?.length ?? 0;
+			if (readFieldId(raw, label.afterColon + gap) !== null) {
+				notes.push({
+					line: lineAt(label.start),
+					reason: "Depends on: must start the line or follow a sentence end",
+				});
+			}
+			search = label.afterColon;
+			continue;
+		}
 		let cursor = label.afterColon;
 		let first = true;
 		let lastEnd = cursor;
@@ -483,7 +494,25 @@ function parseTaskLines(entries: readonly TaskLineText[]): {
 				break;
 			}
 			let p = id.next;
-			while (raw[p] === " " || raw[p] === "\t") p++;
+			for (;;) {
+				while (/\s/.test(raw[p] ?? "")) p++;
+				if (raw[p] !== "(") break;
+				let depth = 0;
+				let close = -1;
+				for (let i = p; i < raw.length; i++) {
+					const char = raw[i] ?? "";
+					if (char === "(") depth++;
+					else if (char === ")") {
+						depth--;
+						if (depth === 0) {
+							close = i;
+							break;
+						}
+					}
+				}
+				if (close < 0) break;
+				p = close + 1;
+			}
 			if (raw[p] === ".") {
 				fieldEnd = p + 1;
 				break;
@@ -1069,10 +1098,46 @@ export function planCitations<R extends { readonly name: string } = { readonly n
  */
 export function openWorkBadges(plan: Plan | null | undefined): Record<string, string> {
 	const out: Record<string, string> = {};
+	const taskIds = new Set(
+		(plan?.milestones ?? []).flatMap((milestone) => milestone.tasks ?? []).map((task) => task.id),
+	);
 	for (const row of plan?.openWork ?? []) {
-		// The folder row is a mapping, not work; parenthesized ids are dependencies, not the row's work.
+		// The folder row is a mapping, not work. A parenthetical directly after a task id is its dependency note;
+		// other parentheses (after words, a milestone, or a comma) still hold the row's work ids.
 		if (/^open-work folders$/i.test(String(row.who ?? "").trim())) continue;
-		for (const id of idsIn(String(row.text ?? "").replace(/\([^)]*\)/g, " "))) {
+		const text = String(row.text ?? "");
+		let kept = "";
+		let at = 0;
+		while (at < text.length) {
+			const open = text.indexOf("(", at);
+			if (open < 0) {
+				kept += text.slice(at);
+				break;
+			}
+			let depth = 0;
+			let close = -1;
+			for (let i = open; i < text.length; i++) {
+				const char = text[i] ?? "";
+				if (char === "(") depth++;
+				else if (char === ")") {
+					depth--;
+					if (depth === 0) {
+						close = i;
+						break;
+					}
+				}
+			}
+			if (close < 0) {
+				kept += text.slice(at);
+				break;
+			}
+			const before = text.slice(0, open).trimEnd();
+			const token = /([A-Za-z0-9][A-Za-z0-9.-]*)$/.exec(before)?.[1]?.replace(/[.-]+$/, "") ?? "";
+			if (token !== "" && taskIds.has(token)) kept += `${text.slice(at, open)} `;
+			else kept += text.slice(at, close + 1);
+			at = close + 1;
+		}
+		for (const id of idsIn(kept)) {
 			if (!(id in out)) out[id] = row.who;
 		}
 	}
@@ -1499,7 +1564,8 @@ export function planTaskStates(
 		targets.push({ key });
 	};
 	for (const task of tasks) addTarget(task.id);
-	for (const folder of folders) addTarget(folder.name);
+	for (const folder of rawFolders.values()) addTarget(folder);
+	for (const folder of exceptions.values()) addTarget(folder);
 	const states: Record<string, TaskState> = {};
 	for (const task of tasks) {
 		const id = task.id;
