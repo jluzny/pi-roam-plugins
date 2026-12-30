@@ -18,7 +18,7 @@ Without it there is no Plan tab; everything else works.
 **P1 tasks**
 
 - **P1-A1** Store accounts. [accounts](openspec/specs/accounts/spec.md)
-- **P1-A2** Sign-in page, after P1-A1. Checked on a phone
+- **P1-A2** Sign-in page. Depends on: P1-A1. Checked on a phone
   and on a desktop.
 
 **P2 tasks**
@@ -100,6 +100,22 @@ prose, not an ID.
 - **Ranges** in Open work, `P1-A1..A3`, `P4-QR5..QR8`, `KZ-5..KZ-8`, expand to each task: the right side names the
   same letters as the left side (`P1-A1..A3` gives `P1-A1`, `P1-A2`, `P1-A3`). A right side with digits only is part of
   a literal ID such as `P7-KX-1..5`.
+
+## Explicit dependencies
+
+Write `Depends on:` in the task line before its spec link, or on an indented continuation line:
+
+```markdown
+- **P1-A2** Sign-in page. Depends on: P1-A1, P2-A1. [accounts](openspec/specs/accounts/spec.md)
+  Depends on: P2-A2.
+```
+
+- The ids are separated by commas, semicolons or `and`; the period ends the field. The rest of the line stays the task's
+  text.
+- A field naming an id that is not a task in the plan is listed as a warning with its line. A task that names itself or
+  a cycle (P1-A1 waits for P1-A2 and P1-A2 waits for P1-A1) is listed too.
+- The old phrases above still work; a phrase naming an unknown id is ignored silently so ordinary prose never warns.
+- Warnings show at the top of the Plan view and in `plan-check`.
 
 ## What goes wrong silently
 

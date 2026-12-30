@@ -17,8 +17,17 @@ const ARCHIVE_DATE = /^\d{4}-\d{2}-\d{2}-/;
 /** A markdown link in PLAN.md: its text and its href, as written. */
 export type Link = { text: string; href: string };
 
+/** One ID named by a task's `Depends on:` field, with the line it was written on (1-based), or null. */
+export type TaskDependency = { id: string; line: number | null };
+
 /** One task bullet of a milestone's task block. `line` is its line in PLAN.md (1-based), or null when unknown. */
-export type PlanTask = { id: string; text: string; links: Link[]; line: number | null };
+export type PlanTask = {
+	id: string;
+	text: string;
+	links: Link[];
+	line: number | null;
+	dependsOn: TaskDependency[];
+};
 
 /** One milestone of PLAN.md, with its tasks. */
 export type Milestone = { id: string; title: string; purpose: string; links: Link[]; tasks: PlanTask[] };
@@ -35,13 +44,17 @@ export type OpenWorkRow = {
 	folders: FolderItem[];
 };
 
-/** PLAN.md as `parsePlan` reads it. */
+/** One problem PLAN.md has, with its line (1-based) when it has one. */
+export type PlanWarning = { line: number | null; reason: string };
+
+/** PLAN.md as `parsePlan` reads it and the warnings it carries. */
 export type Plan = {
 	milestones: Milestone[];
 	states: Record<string, string>;
 	statusText: Record<string, string>;
 	openWork: OpenWorkRow[];
 	sections: string[];
+	warnings: PlanWarning[];
 };
 
 /** Markdown links in one line or block, in order; the first href wins. */
@@ -213,6 +226,65 @@ export function dropTrailingLinks(text: string | null | undefined): string {
 		.trimEnd();
 }
 
+/**
+ * A task line or continuation line without its `Depends on: P1-A1, P1-A2.` field: the ids it named and the rest of the
+ * line. The field runs through the ids, their `,`/`;`/`and` separators and the period that ends it; a link after it
+ * stays. Prose without one stays as written.
+ */
+function takeDepends(text: string): { ids: string[]; rest: string } {
+	const ids: string[] = [];
+	let rest = text;
+	let search = 0;
+	const field = /\bdepends on:/gi;
+	const ID_HERE = new RegExp(String.raw`^${PLAN_ID}`);
+	for (;;) {
+		field.lastIndex = search;
+		const match = field.exec(rest);
+		if (!match) break;
+		let pos = match.index + match[0].length;
+		let fieldEnd = pos;
+		let any = false;
+		for (;;) {
+			const gap = /^\s*/.exec(rest.slice(pos))?.[0] ?? "";
+			pos += gap.length;
+			const char = rest[pos] ?? "";
+			if (char === "," || char === ";") {
+				pos += 1;
+				continue;
+			}
+			if (any && /^and\b/i.test(rest.slice(pos)) && /^\s/.test(rest.slice(pos + 3))) {
+				pos += 3;
+				continue;
+			}
+			const token = ID_HERE.exec(rest.slice(pos));
+			if (!token) break;
+			const raw = token[0];
+			const id = raw.replace(/[.-]+$/, "");
+			if (id === "") break;
+			ids.push(id);
+			any = true;
+			const idEnd = pos + id.length;
+			const trailing = raw.slice(id.length);
+			pos += raw.length;
+			fieldEnd = idEnd;
+			if (trailing !== "") {
+				fieldEnd = pos;
+				break;
+			}
+			const next = rest.slice(pos);
+			if (/^\s*[,;]/.test(next) || /^\s+and\b/i.test(next)) continue;
+			break;
+		}
+		if (!any) {
+			search = match.index + match[0].length;
+			continue;
+		}
+		rest = `${rest.slice(0, match.index)}${rest.slice(fieldEnd)}`.replace(/\s+/g, " ").trim();
+		search = 0;
+	}
+	return { ids, rest };
+}
+
 /** PLAN.md as the Plan pages read it: milestones with their tasks, Status, Open work, and the section names present. */
 export function parsePlan(text: string | null | undefined): Plan {
 	const lines = String(text ?? "").split(/\r?\n/);
@@ -257,20 +329,25 @@ export function parsePlan(text: string | null | undefined): Plan {
 				current = null;
 				continue;
 			}
+			const lineNo = milestoneAt >= 0 ? milestoneAt + at + 2 : null;
 			const bullet = /^- \*\*([^*\n]+)\*\*\s*(.*)$/.exec(line);
 			if (bullet && TASK_ID.test((bullet[1] ?? "").trim())) {
+				const taken = takeDepends((bullet[2] ?? "").trim());
 				current = {
 					id: (bullet[1] ?? "").trim(),
-					text: (bullet[2] ?? "").trim(),
-					links: linksIn(bullet[2]),
-					line: milestoneAt >= 0 ? milestoneAt + at + 2 : null,
+					text: taken.rest,
+					links: linksIn(taken.rest),
+					line: lineNo,
+					dependsOn: taken.ids.map((id) => ({ id, line: lineNo })),
 				};
 				block.tasks.push(current);
 				continue;
 			}
 			if (current && /^\s+\S/.test(line)) {
-				const more = line.trim();
-				current.text = `${current.text} ${more}`.trim();
+				const taken = takeDepends(line.trim());
+				for (const id of taken.ids) current.dependsOn.push({ id, line: lineNo });
+				const more = taken.rest;
+				if (more !== "") current.text = `${current.text} ${more}`.trim();
 				for (const link of linksIn(more)) {
 					if (!current.links.some((existing) => existing.href === link.href)) current.links.push(link);
 				}
@@ -306,7 +383,9 @@ export function parsePlan(text: string | null | undefined): Plan {
 		}
 	}
 
-	return { milestones, states, statusText, openWork, sections };
+	const plan: Plan = { milestones, states, statusText, openWork, sections, warnings: [] };
+	plan.warnings = dependencyWarnings(plan);
+	return plan;
 }
 
 /** The reverse relation from a capability to the tasks that link its spec. */
@@ -328,7 +407,7 @@ export function citedBy(plan: Plan | null | undefined): Record<string, string[]>
 }
 
 // ---- Explicit dependencies and citations ------------------------------------
-// PLAN.md has no dependency field: the only edges the page may show are the phrases a task line (or the Open work table)
+// The edges the page may show are the explicit `Depends on:` fields and the phrases a task line (or the Open work table)
 // actually states. These helpers keep that extraction conservative and pure so a render never guesses.
 
 /** One explicit dependency or citation edge between two task ids. `line` is the task's line in PLAN.md, or null. */
@@ -388,6 +467,11 @@ export function planEdges(plan: Plan | null | undefined): Edges {
 		after(String.raw`\breplaced by\s+`, (id, evidence) => addReplace(from, id, evidence, line));
 		after(String.raw`\binstalls? with\s+`, (id, evidence) => addShip(from, id, evidence, line));
 	};
+	for (const task of byId.values()) {
+		for (const dep of task.dependsOn ?? []) {
+			addWait(task.id, dep.id, `Depends on: ${dep.id}`, dep.line ?? task.line);
+		}
+	}
 	for (const task of byId.values()) scan(task.text, task.id, task.line);
 	for (const row of plan?.openWork ?? []) {
 		const text = String(row?.text ?? "");
@@ -405,6 +489,85 @@ export function planEdges(plan: Plan | null | undefined): Edges {
 	}
 	waits.sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
 	return { waits, replaces, shipsWith };
+}
+
+/** The warnings a task's explicit `Depends on:` field makes: unknown ids, itself, and cycles among its waits. */
+function dependencyWarnings(plan: Plan): PlanWarning[] {
+	const warnings: PlanWarning[] = [];
+	const tasks: PlanTask[] = [];
+	const byId = new Map<string, PlanTask>();
+	for (const milestone of plan.milestones ?? []) {
+		for (const task of milestone.tasks ?? []) {
+			tasks.push(task);
+			byId.set(task.id, task);
+		}
+	}
+	for (const task of tasks) {
+		for (const dep of task.dependsOn ?? []) {
+			if (dep.id === task.id) {
+				warnings.push({ line: dep.line ?? task.line, reason: `task ${task.id}: Depends on itself` });
+			} else if (!byId.has(dep.id)) {
+				warnings.push({
+					line: dep.line ?? task.line,
+					reason: `task ${task.id}: Depends on names unknown task ${dep.id}`,
+				});
+			}
+		}
+	}
+	warnings.push(...cycleWarnings(tasks, planEdges(plan).waits));
+	return warnings;
+}
+
+/** The waits cycles among `tasks`, each once, at the first line of its edges (or its first task). */
+function cycleWarnings(tasks: readonly PlanTask[], waits: readonly Edge[]): PlanWarning[] {
+	const out: PlanWarning[] = [];
+	const adj = new Map<string, Edge[]>();
+	for (const edge of waits) {
+		const list = adj.get(edge.from);
+		if (list) list.push(edge);
+		else adj.set(edge.from, [edge]);
+	}
+	const byId = new Map(tasks.map((task) => [task.id, task]));
+	const color = new Map<string, 1 | 2>();
+	const stack: string[] = [];
+	const stackEdges: Edge[] = [];
+	const seen = new Set<string>();
+	const report = (cycle: string[], lines: (number | null)[]): void => {
+		let best = 0;
+		for (let i = 1; i < cycle.length; i++) if ((cycle[i] ?? "") < (cycle[best] ?? "")) best = i;
+		const rotated = [...cycle.slice(best), ...cycle.slice(0, best)];
+		const key = rotated.join(">");
+		if (seen.has(key)) return;
+		seen.add(key);
+		const fromEdges = lines.filter((n): n is number => n !== null);
+		const fromTasks = rotated.map((id) => byId.get(id)?.line).filter((n): n is number => typeof n === "number");
+		const numbers = fromEdges.length > 0 ? fromEdges : fromTasks;
+		const line = numbers.length > 0 ? Math.min(...numbers) : null;
+		out.push({ line, reason: `dependency cycle: ${[...rotated, rotated[0]].join(" → ")}` });
+	};
+	const visit = (id: string): void => {
+		color.set(id, 1);
+		stack.push(id);
+		for (const edge of adj.get(id) ?? []) {
+			const state = color.get(edge.to) ?? 0;
+			if (state === 1) {
+				const at = stack.indexOf(edge.to);
+				if (at >= 0)
+					report(
+						stack.slice(at),
+						[...stackEdges.slice(at), edge].map((one) => one.line),
+					);
+			} else if (state === 0) {
+				stackEdges.push(edge);
+				visit(edge.to);
+				stackEdges.pop();
+			}
+		}
+		stack.pop();
+		color.set(id, 2);
+	};
+	for (const task of tasks) if ((color.get(task.id) ?? 0) === 0) visit(task.id);
+	return out;
 }
 
 /** A change folder a resolver names for a plan id; `archived` mirrors `matchChangeIn`. */

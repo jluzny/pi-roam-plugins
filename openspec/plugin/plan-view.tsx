@@ -28,6 +28,7 @@ import {
 	type Plan,
 	type PlanProgress,
 	type PlanTask,
+	type PlanWarning,
 	parsePlan,
 	planCitations,
 	planEdges,
@@ -148,6 +149,7 @@ export function PlanIndex({
 		return (
 			<>
 				<WorkNow go={go} tasksOf={tasksOf} />
+				<PlanWarnings warnings={plan.warnings} />
 				<div className={styles.markdown} data-openspec-plan-raw="">
 					<LinkedMarkdown from={planPath} text={text} />
 				</div>
@@ -159,6 +161,7 @@ export function PlanIndex({
 	return (
 		<div className={styles.plan} data-openspec-plan="">
 			<WorkNow go={go} tasksOf={tasksOf} />
+			<PlanWarnings warnings={plan.warnings} />
 			<section className={styles.planCard} data-openspec-plan-progress={`${overall.done}/${overall.total}`}>
 				<div className={styles.planProgressHead}>
 					<h3 className={styles.planSectionTitle}>{t("planProgress")}</h3>
@@ -235,6 +238,32 @@ export function PlanIndex({
 				</Button>
 			</div>
 		</div>
+	);
+}
+
+/** PLAN.md's problems: the line and reason of each unread line, unknown dependency or cycle. */
+function PlanWarnings({ warnings }: { readonly warnings: readonly PlanWarning[] }): ReactNode {
+	const { t } = useMessages(messages);
+	if (warnings.length === 0) return null;
+	return (
+		<section className={styles.planWarnings} data-openspec-plan-warnings={warnings.length}>
+			<h3 className={styles.planSectionTitle}>{t("planWarnings")}</h3>
+			<ul className={styles.planList}>
+				{warnings.map((warning, index) => (
+					<li
+						className={styles.planWarning}
+						data-line={warning.line ?? undefined}
+						data-openspec-plan-warning=""
+						key={`${warning.line ?? ""}\n${warning.reason}\n${index}`}
+					>
+						{warning.line === null ? null : (
+							<span className={styles.planLineNumber}>{t("warningLine", warning.line)}</span>
+						)}
+						<span>{warning.reason}</span>
+					</li>
+				))}
+			</ul>
+		</section>
 	);
 }
 

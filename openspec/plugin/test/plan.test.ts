@@ -188,7 +188,14 @@ describe("parsePlan", () => {
 		assert.deepEqual(onlyStatus.sections, ["Status"]);
 		assert.deepEqual(onlyStatus.states, { P0: "Done" });
 
-		assert.deepEqual(parsePlan(""), { milestones: [], states: {}, statusText: {}, openWork: [], sections: [] });
+		assert.deepEqual(parsePlan(""), {
+			milestones: [],
+			states: {},
+			statusText: {},
+			openWork: [],
+			sections: [],
+			warnings: [],
+		});
 	});
 
 	it("reads task blocks for any milestone id", () => {
@@ -497,6 +504,89 @@ describe("planEdges", () => {
 		);
 		assert.deepEqual(mixedEdges.replaces.map(pair), ["T-2>T-1"]);
 		assert.deepEqual(mixedEdges.shipsWith.map(pair), ["T-4b>T-1"]);
+	});
+
+	it("reads an explicit Depends on field on the task line or a continuation line", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** First. [one](openspec/specs/one/spec.md)
+- **P1-A2** Second. Depends on: P1-A1. [one](openspec/specs/one/spec.md)
+- **P1-A3** Third, after P1-A1. Depends on: P1-A1, P1-A2 and P4-QR20.
+  Depends on: P4-ZQ9; P6-C4d.
+  More words after. [two](openspec/specs/two/spec.md)
+- **P4-QR20** Slice.
+- **P4-ZQ9** Deep.
+- **P6-C4d** Suffix.
+`;
+		const plan = parsePlan(text);
+		const tasks = plan.milestones[0]!.tasks;
+		assert.deepEqual(
+			tasks.map((task) => [task.id, task.text, task.dependsOn.map((dep) => dep.id)]),
+			[
+				["P1-A1", "First. [one](openspec/specs/one/spec.md)", []],
+				["P1-A2", "Second. [one](openspec/specs/one/spec.md)", ["P1-A1"]],
+				[
+					"P1-A3",
+					"Third, after P1-A1. More words after. [two](openspec/specs/two/spec.md)",
+					["P1-A1", "P1-A2", "P4-QR20", "P4-ZQ9", "P6-C4d"],
+				],
+				["P4-QR20", "Slice.", []],
+				["P4-ZQ9", "Deep.", []],
+				["P6-C4d", "Suffix.", []],
+			],
+		);
+		// Each entry remembers the line it was written on: the bullet line or the continuation line.
+		assert.equal(tasks[1]!.dependsOn[0]!.line, lineOf(text, "- **P1-A2**"));
+		assert.equal(tasks[2]!.dependsOn[0]!.line, lineOf(text, "- **P1-A3**"));
+		assert.equal(tasks[2]!.dependsOn[3]!.line, lineOf(text, "  Depends on: P4-ZQ9"));
+		const edges = planEdges(plan);
+		assert.deepEqual(
+			edges.waits.map((edge) => [edge.from, edge.to, edge.evidence]),
+			[
+				["P1-A2", "P1-A1", "Depends on: P1-A1"],
+				["P1-A3", "P1-A1", "Depends on: P1-A1"],
+				["P1-A3", "P1-A2", "Depends on: P1-A2"],
+				["P1-A3", "P4-ZQ9", "Depends on: P4-ZQ9"],
+				["P1-A3", "P4-QR20", "Depends on: P4-QR20"],
+				["P1-A3", "P6-C4d", "Depends on: P6-C4d"],
+			],
+		);
+		assert.deepEqual(plan.warnings, []);
+	});
+
+	it("warns for an unknown id in Depends on and for a cycle, with lines", () => {
+		const text = `## Milestones
+- **P1 — One.**
+- **P2 — Two.**
+
+**P1 tasks**
+- **P1-A1** First. Depends on: P1-A2.
+- **P1-A2** Second. Depends on: P1-A1 and P9-Z9.
+- **P1-A3** Self. Depends on: P1-A3.
+- **P1-A4** Needs an unknown id, after P9-Y1 and needs P9-X9.
+
+**P2 tasks**
+- **P2-A1** Third. Depends on: P2-A2.
+- **P2-A2** Fourth. Depends on: P2-A3.
+- **P2-A3** Fifth. Depends on: P2-A1.
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(plan.warnings, [
+			{ line: lineOf(text, "- **P1-A2**"), reason: "task P1-A2: Depends on names unknown task P9-Z9" },
+			{ line: lineOf(text, "- **P1-A3**"), reason: "task P1-A3: Depends on itself" },
+			{
+				line: lineOf(text, "- **P1-A1**"),
+				reason: "dependency cycle: P1-A1 → P1-A2 → P1-A1",
+			},
+			{
+				line: lineOf(text, "- **P2-A1**"),
+				reason: "dependency cycle: P2-A1 → P2-A2 → P2-A3 → P2-A1",
+			},
+		]);
+		// Phrase-derived unknown ids stay silent: P1-A4 names only unknown ids by phrase, so it has no warning.
+		assert.ok(!plan.warnings.some((warning) => warning.reason.includes("P1-A4")));
 	});
 
 	it("is empty for an empty plan", () => {
@@ -1027,7 +1117,7 @@ it("reads the example in PLAN-FORMAT.md as the doc says", () => {
 				purpose: "A person can sign in.",
 				tasks: [
 					["P1-A1", "Store accounts. [accounts](openspec/specs/accounts/spec.md)"],
-					["P1-A2", "Sign-in page, after P1-A1. Checked on a phone and on a desktop."],
+					["P1-A2", "Sign-in page. Checked on a phone and on a desktop."],
 				],
 			},
 			{
@@ -1050,12 +1140,13 @@ it("reads the example in PLAN-FORMAT.md as the doc says", () => {
 	assert.deepEqual(
 		edges.waits.map((edge) => [edge.from, edge.to, edge.evidence]),
 		[
-			["P1-A2", "P1-A1", "after P1-A1"],
+			["P1-A2", "P1-A1", "Depends on: P1-A1"],
 			["P2-A1", "P1-A2", "needs P1-A2"],
 		],
 	);
 	assert.deepEqual(edges.replaces, []);
 	assert.deepEqual(edges.shipsWith, []);
+	assert.deepEqual(plan.warnings, []);
 	// Open work rows, and the Open-work folders row's pair.
 	assert.deepEqual(
 		plan.openWork.map((row) => ({

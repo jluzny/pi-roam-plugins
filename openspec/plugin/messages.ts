@@ -143,6 +143,8 @@ export const messages = openspecPlugin.messages({
 		noPlanLinks: "No PLAN.md task names or cites this change.",
 		noSpecCitations: "No task in PLAN.md cites this spec.",
 		planUnreadable: "PLAN.md can't be read.",
+		planWarnings: "Plan warnings",
+		warningLine: (line: number) => `Line ${line}`,
 		requirements: (count: number) => `Requirements ${count}`,
 		purpose: "Purpose",
 		owns: (owns: string) => `Owns: ${owns}`,

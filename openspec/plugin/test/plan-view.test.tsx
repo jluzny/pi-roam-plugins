@@ -396,6 +396,26 @@ describe("project view: plan", () => {
 		assert.equal(document.querySelector("[data-openspec-plan-raw-link]"), null);
 	});
 
+	it("lists dependency warnings with their line at the top of the Plan", async () => {
+		const on = await open();
+		const textWithProblems = `# PLAN — Demo
+\n## Milestones\n- **P1 — First phase.** Build the base.\n\n**P1 tasks**\n- **P1-A1** First. Depends on: P1-A2.\n- **P1-A2** Second. Depends on: P1-A1 and P9-Z9.\n`;
+		const warnMethods = methodsFor({ ...TEXTS, [PLAN_PATH]: textWithProblems });
+		on.render(<Harness initial={{ list: "plan" }} methods={warnMethods} project={project()} went={() => {}} />);
+		await waitFor(() => assert.ok(document.querySelector("[data-openspec-plan-warnings]")));
+		const warnings = document.querySelector("[data-openspec-plan-warnings]");
+		assert.ok(warnings);
+		assert.equal(warnings.getAttribute("data-openspec-plan-warnings"), "2");
+		const rows = [...warnings.querySelectorAll("[data-openspec-plan-warning]")];
+		assert.deepEqual(
+			rows.map((row) => row.getAttribute("data-line")),
+			["8", "7"],
+		);
+		assert.match(rows[0]?.textContent ?? "", /Line 8/);
+		assert.match(rows[0]?.textContent ?? "", /task P1-A2: Depends on names unknown task P9-Z9/);
+		assert.match(rows[1]?.textContent ?? "", /dependency cycle: P1-A1 → P1-A2 → P1-A1/);
+	});
+
 	it("keeps a plan spot through the address", () => {
 		for (const spot of [
 			{ list: "plan" },
