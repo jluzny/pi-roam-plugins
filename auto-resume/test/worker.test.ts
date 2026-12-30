@@ -22,6 +22,7 @@ import {
 	fauxAssistantMessage,
 	fauxText,
 	fauxToolCall,
+	LiveDoc,
 } from "@earendil-works/pi-roam/v1/worker";
 import { stopConversation } from "@earendil-works/pi-roam/v1/worker/sessions";
 import { Pause, type PausedRow, Resume, ResumeNote, type ResumeOutcome } from "../plugin/contract.ts";
@@ -211,6 +212,45 @@ it("go places one note and one continue run, and repeating adds nothing", async 
 	assert.equal(await go(row), "superseded", "a repeat adds nothing");
 	await sleep(200);
 	assert.equal((await entries()).filter((entry) => entry.kind === ResumeNote.kind).length, 1);
+});
+
+it("answers sent when its note starts a run from a queued message", async () => {
+	h.respond([
+		fauxAssistantMessage([fauxToolCall("codemode", { code: "return 'ok';" })], { stopReason: "toolUse" }),
+		failure(GO_LIMIT),
+		say("Queued answer."),
+	]);
+	const open = await h.harness(context);
+	const conversation = await open.durable.conversation(1 as ConversationId, context);
+	assert.ok(conversation !== undefined);
+	const first = await conversation.submit(
+		{
+			type: "input",
+			content: [{ type: "text", text: "First." }],
+			whenBusy: "steer",
+			requestId: "queued-first",
+		},
+		context,
+	);
+	const deadline = Date.now() + 2_000;
+	for (;;) {
+		const live = await open.durable.snapshot(LiveDoc, 1 as ConversationId, context);
+		if (live?.run !== undefined) break;
+		if (Date.now() > deadline) break;
+		await sleep(10);
+	}
+	await conversation.submit(
+		{
+			type: "input",
+			content: [{ type: "text", text: "Queued." }],
+			whenBusy: "followUp",
+			requestId: "queued-second",
+		},
+		context,
+	);
+	await first.wait(context);
+	const row = await waitRow();
+	assert.equal(await go(row), "sent", "the note started a run with the queued message");
 });
 
 it("throws while the harness is closing instead of dropping the row", async () => {

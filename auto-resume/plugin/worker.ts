@@ -76,12 +76,25 @@ export default defineFacet((host) => {
 					if (found === undefined) return "superseded";
 					const conversation = found;
 					const id = conversation.id;
+					const noteRequest = `${ResumeNote.kind}:${args.task}`;
+					const continueRequest = `${autoResumePlugin.id("continue")}:${args.task}`;
 					// Every commit first checks the failure is still the same, not stopped, still main, with the same model.
-					const check = async (tx: Tx): Promise<"ok" | "superseded" | "model"> => {
+					// A continue after the note sees a run the note itself started from queued messages: answer sent then.
+					const check = async (
+						tx: Tx,
+						phase: "note" | "continue",
+					): Promise<"ok" | "sent" | "superseded" | "model"> => {
 						const live = await tx.doc(LiveDoc, id);
-						const failure = live.runFailure;
-						if (live.run !== undefined || failure === undefined || failure.taskId !== args.task)
+						if (live.run !== undefined) {
+							if (phase === "continue") {
+								const note = await tx.submissionByRequest(id, noteRequest);
+								const continued = await tx.submissionByRequest(id, continueRequest);
+								if (note !== undefined || continued !== undefined) return "sent";
+							}
 							return "superseded";
+						}
+						const failure = live.runFailure;
+						if (failure === undefined || failure.taskId !== args.task) return "superseded";
 						const stops = await tx.doc(StopsDoc, id);
 						const stop = stops.run;
 						if (
@@ -103,11 +116,11 @@ export default defineFacet((host) => {
 					const label = providerInfo(args.provider, held.value).label;
 					const text = messages("note", new Date(args.from).toISOString(), label, new Date(now).toISOString());
 					const noted = await conversation.commit(async (tx) => {
-						const state = await check(tx);
+						const state = await check(tx, "note");
 						if (state !== "ok") return state;
 						await conversation.admit(tx, {
 							type: "write",
-							requestId: `${ResumeNote.kind}:${args.task}`,
+							requestId: noteRequest,
 							entry: {
 								kind: ResumeNote.kind,
 								data: { from: args.from, now },
@@ -119,11 +132,11 @@ export default defineFacet((host) => {
 					if (noted !== "ok") return noted;
 					try {
 						return await conversation.commit(async (tx) => {
-							const state = await check(tx);
+							const state = await check(tx, "continue");
 							if (state !== "ok") return state;
 							await conversation.admit(tx, {
 								type: "continue",
-								requestId: `${autoResumePlugin.id("continue")}:${args.task}`,
+								requestId: continueRequest,
 							});
 							return "sent";
 						}, context);
