@@ -9,12 +9,11 @@ import {
 	defineFacet,
 	deny,
 	forbidden,
-	PI_WORKSPACE,
 	type PiRoamPrincipal,
 	type SessionId,
 	type Watchable,
 } from "@earendil-works/pi-roam/v1";
-import { callerKey, SessionAccess, thingServer } from "@earendil-works/pi-roam/v1/server";
+import { callerKey, SessionAccess, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { UsageSources } from "./contract.server.ts";
 import { AutoResumeSettings, Pause, Reports } from "./contract.ts";
@@ -65,8 +64,10 @@ export default defineFacet((host) => {
 				},
 			};
 		},
-		making: async ({ workspace }) => {
-			if (workspace !== PI_WORKSPACE) throw forbidden("auto-resume: the setting lives only in Pi");
+		making: async ({ workspace }, ctx) => {
+			// The seed is made in Pi itself; a copy made anywhere below it would flip this Pi's one switch.
+			const pi = await (await ctx.get(Things, {})).pi({}, ctx);
+			if (workspace !== pi) throw forbidden("auto-resume: the setting lives only in Pi");
 		},
 	});
 	host.serve(

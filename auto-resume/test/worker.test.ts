@@ -1,0 +1,250 @@
+// On a real server with a session's worker (settings from the agent thing): a usage-limit failure is reported,
+// and a resume places one note and one continue run, refusing when the failure moved on.
+
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { BACKGROUND_CONTEXT as context, until } from "@earendil-works/pi-roam/v1";
+import { type ConversationKey, inputAuthor } from "@earendil-works/pi-roam/v1/harness";
+import {
+	owner as machineOwner,
+	TEST_MODEL_PROVIDER,
+	type TestHarness,
+	type TestServer,
+	testHarness,
+	testServer,
+	within,
+} from "@earendil-works/pi-roam/v1/testing";
+import {
+	AgentDoc,
+	type ConversationId,
+	configure,
+	fauxAssistantMessage,
+	fauxText,
+	fauxToolCall,
+} from "@earendil-works/pi-roam/v1/worker";
+import { stopConversation } from "@earendil-works/pi-roam/v1/worker/sessions";
+import { Pause, type PausedRow, Resume, ResumeNote, type ResumeOutcome } from "../plugin/contract.ts";
+
+const ROOT = fileURLToPath(new URL("../plugin/", import.meta.url));
+const SPAWN = "pi__subagents__tools__spawn";
+const GO_LIMIT =
+	"429 GoUsageLimitError: You have reached your monthly usage limit. Limit: monthly, resets in 18d 12h. Use balance to continue.";
+const BILLING = "402 insufficient_quota: billing is disabled";
+const DAY = 24 * 60 * 60 * 1000;
+
+let t: TestServer;
+let h: TestHarness;
+const saved = new Map<string, string | undefined>();
+
+function setEnv(key: string, value: string): void {
+	if (!saved.has(key)) saved.set(key, process.env[key]);
+	process.env[key] = value;
+}
+
+function restoreEnv(): void {
+	for (const [key, value] of saved) {
+		if (value === undefined) delete process.env[key];
+		else process.env[key] = value;
+	}
+	saved.clear();
+}
+
+beforeEach(async () => {
+	setEnv("PI_AUTO_RESUME_MINUTE_MS", "60000");
+	setEnv("PI_AUTO_RESUME_SECOND_MS", "1000");
+	t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER] }, context);
+	await machineOwner(t, context);
+	h = await testHarness(t, { plugins: [ROOT], settings: "agent thing" }, context);
+});
+
+afterEach(async () => {
+	try {
+		await h?.close(context);
+	} finally {
+		try {
+			await t?.close(context);
+		} finally {
+			restoreEnv();
+		}
+	}
+});
+
+const failure = (errorMessage: string) => fauxAssistantMessage([], { stopReason: "error", errorMessage });
+const say = (text: string) => fauxAssistantMessage([fauxText(text)]);
+
+/** The paused row of conversation `conversation`, null when none. */
+async function rowOf(conversation: ConversationKey = "1" as ConversationKey): Promise<PausedRow | null> {
+	return t.host.root(async (ctx) => {
+		const ref = await ctx.get(Pause, { session: h.session, conversation });
+		const row = await until(ref.row!, (value) => value !== undefined, within("the row", ctx));
+		return row ?? null;
+	}, context);
+}
+
+async function waitRow(conversation: ConversationKey = "1" as ConversationKey, after?: number): Promise<PausedRow> {
+	return t.host.root(async (ctx) => {
+		const ref = await ctx.get(Pause, { session: h.session, conversation });
+		const row = await until(
+			ref.row!,
+			(value) => value != null && (after === undefined || value.task !== after),
+			within("the paused row", ctx),
+		);
+		return row!;
+	}, context);
+}
+
+/** Asks the server's worker to resume the row's failed run. */
+function go(row: PausedRow): Promise<ResumeOutcome> {
+	// The server's call to the session's worker: the worker host runs the call as the server (its trusted base).
+	return h.host.root(
+		async (ctx) => {
+			const worker = await ctx.get(Resume, { session: h.session });
+			return worker.go(
+				{
+					conversation: row.conversation,
+					task: row.task,
+					provider: row.provider,
+					model: row.model,
+					from: row.failedAt,
+				},
+				ctx,
+			);
+		},
+		context,
+		{ principal: { kind: "server" } },
+	);
+}
+
+async function entries() {
+	const { durable } = await h.harness(context);
+	const page = await durable.commit(
+		(tx) => tx.scanEntries({ conversationId: 1 as ConversationId, order: "ascending" }, 200),
+		context,
+	);
+	return page.items;
+}
+
+async function sleep(ms: number) {
+	await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+it("reports a limit once, not a billing error and not a subagent's failure", async () => {
+	h.respond([failure(BILLING)]);
+	await h.ask("Bill.", context);
+	await sleep(300);
+	assert.equal(await rowOf(), null, "a billing error is not resumed");
+
+	const before = Date.now();
+	h.respond([failure(GO_LIMIT)]);
+	await h.ask("Go limit.", context);
+	const row = await waitRow();
+	assert.equal(row.state, "waiting");
+	assert.equal(row.attempts, 0);
+	assert.equal(row.seenClosed, false);
+	assert.equal(row.first > 0, true);
+	assert.ok(row.resetAt > before + 18 * DAY, "the stated reset is kept");
+	assert.ok(row.sendAt >= row.resetAt + 30_000, "send waits past the reset");
+	assert.equal(row.provider.length > 0, true);
+
+	// A subagent's failure in the same session is not the main conversation's.
+	const step = (request: unknown) => {
+		const text = JSON.stringify(request);
+		if (!text.includes("MAIN")) return failure(GO_LIMIT);
+		return text.includes("helper")
+			? say("The helper failed.")
+			: fauxAssistantMessage(
+					[
+						fauxToolCall("codemode", {
+							code: `return await tools.${SPAWN}({ name: "helper", task: "Fail.", once: true }).catch(String);`,
+						}),
+					],
+					{ stopReason: "toolUse" },
+				);
+	};
+	h.respond(Array.from({ length: 12 }, () => step));
+	await h.ask("MAIN: go.", context);
+	await sleep(300);
+	const after = await rowOf();
+	assert.ok(after !== null, "the main conversation's row is still there");
+	assert.equal(after.task, row.task, "the subagent's failure was not reported");
+});
+
+it("go places one note and one continue run, and repeating adds nothing", async () => {
+	h.respond([failure(GO_LIMIT)]);
+	await h.ask("Go limit.", context);
+	const row = await waitRow();
+	const before = (await entries()).length;
+	h.respond([say("Continuing.")]);
+	assert.equal(await go(row), "sent");
+	// Wait for the note and the continued run's answer to be placed.
+	const deadline = Date.now() + 10_000;
+	let list = await entries();
+	while (
+		(list.filter((entry) => entry.kind === ResumeNote.kind).length === 0 || list.slice(before).length < 2) &&
+		Date.now() < deadline
+	) {
+		await sleep(100);
+		list = await entries();
+	}
+	const notes = list.filter((entry) => entry.kind === ResumeNote.kind);
+	assert.equal(notes.length, 1);
+	const note = notes[0]!;
+	assert.equal(inputAuthor(note), undefined, "the note has no author");
+	assert.equal((note.data as { from: number; now: number }).from, row.failedAt);
+	assert.ok((note.data as { from: number; now: number }).now >= row.failedAt);
+	const content = note.model?.[0]?.content;
+	const words =
+		typeof content === "string"
+			? content
+			: Array.isArray(content)
+				? content.flatMap((part) => (part.type === "text" && "text" in part ? [part.text] : [])).join("\n")
+				: "";
+	assert.match(words ?? "", /Work stopped at .* reached a limit; it is now .*. Continue where you stopped\./);
+	assert.match(words ?? "", /Subagents that failed with a rate or usage limit kept their context/);
+	// The continue placed no new user entry of its own: just the note and the answer.
+	const added = list.slice(before);
+	assert.equal(added.length, 2, "one note and one answer");
+	assert.equal(added[0]!.kind, ResumeNote.kind);
+	assert.equal(added[1]!.model?.[0]?.role, "assistant", "the continued run answered");
+
+	assert.equal(await go(row), "superseded", "a repeat adds nothing");
+	await sleep(200);
+	assert.equal((await entries()).filter((entry) => entry.kind === ResumeNote.kind).length, 1);
+});
+
+it("go refuses after a person's message, a Stop or a model change", async () => {
+	h.respond([failure(GO_LIMIT)]);
+	await h.ask("Go limit.", context);
+	const row = await waitRow();
+
+	// A person's message starts a new run; the old failure no longer matches.
+	h.respond([say("Answering the person.")]);
+	await h.ask("A person's message.", context);
+	assert.equal(await go(row), "superseded");
+	assert.equal((await entries()).filter((entry) => entry.kind === ResumeNote.kind).length, 0);
+
+	// A new failure, then a Stop naming it.
+	h.respond([failure(GO_LIMIT)]);
+	await h.ask("Another limit.", context);
+	const second = await waitRow("1" as ConversationKey, row.task);
+	assert.notEqual(second.task, row.task);
+	const open = await h.harness(context);
+	await stopConversation(open, second.conversation, context);
+	assert.equal(await go(second), "superseded");
+	assert.equal((await entries()).filter((entry) => entry.kind === ResumeNote.kind).length, 0);
+
+	// A new failure, then a model change.
+	h.respond([failure(GO_LIMIT)]);
+	await h.ask("Third limit.", context);
+	const third = await waitRow("1" as ConversationKey, second.task);
+	await open.durable.commit(async (tx) => {
+		await configure(tx, 1 as ConversationId, {
+			model: { provider: third.provider, modelId: "faux-thinking" as never },
+		});
+	}, context);
+	const agent = await open.durable.snapshot(AgentDoc, 1 as ConversationId, context);
+	assert.equal(agent?.model?.modelId, "faux-thinking", "the conversation's model changed");
+	assert.equal(await go(third), "model");
+	assert.equal((await entries()).filter((entry) => entry.kind === ResumeNote.kind).length, 0);
+});
