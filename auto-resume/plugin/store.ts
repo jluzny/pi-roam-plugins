@@ -613,6 +613,9 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				const answer = await awaitWithContext(source(provider, now, ctx), withAbortSignal(signal, ctx));
 				return isRead(answer) ? answer : { usage: answer };
 			}
+			// A thing's params take a real workspace, and holding it needs the call's own ctx (with get), never a
+			// withAbortSignal copy; the read deadline bounds the wait around it.
+			const pi = await things.pi({}, ctx);
 			return awaitWithContext(
 				readProviderUsageReport({
 					provider,
@@ -620,9 +623,8 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					fetch: (url, init) => globalThis.fetch(url, init),
 					context: calling,
 					lookup: {
-						kindOf: (p) => things.kindOf({ thing: p as unknown as ThingId }, calling),
-						hold: async (p) =>
-							(await asProvider({ workspace: PI_WORKSPACE, thing: p }, calling)) as unknown as LiveProviderRef,
+						kindOf: (p) => things.kindOf({ thing: p as unknown as ThingId }, ctx),
+						hold: async (p) => (await asProvider({ workspace: pi, thing: p }, ctx)) as unknown as LiveProviderRef,
 					},
 				}),
 				withAbortSignal(signal, ctx),
@@ -649,7 +651,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				if (ctx.abortSignal?.aborted === true) throw error;
 				read = {
 					usage: { kind: "unknown" },
-					problem: isTimeoutError(error) ? { kind: "timedOut" } : { kind: "unexpected" },
+					problem: isTimeoutError(error) ? { kind: "timedOut" } : { kind: "couldntOpen" },
 				};
 			}
 			const at = epochNow();
@@ -978,7 +980,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 								if (root.abortSignal?.aborted === true) throw error;
 								read = {
 									usage: { kind: "unknown" },
-									problem: isTimeoutError(error) ? { kind: "timedOut" } : { kind: "unexpected" },
+									problem: isTimeoutError(error) ? { kind: "timedOut" } : { kind: "couldntOpen" },
 								};
 							}
 							at = epochNow();
@@ -1009,7 +1011,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							provider,
 							label,
 							checkedAt: at,
-							state: { kind: "unreadable", problem: { kind: "unexpected" } },
+							state: { kind: "unreadable", problem: { kind: "noLimits", fields: [] } },
 						});
 					}
 					providers.sort(
@@ -1070,16 +1072,18 @@ function providerLabel(kind: KindName, name: string): string {
 	return name === "" ? "Provider" : name;
 }
 
-/** A provider's read windows as the Settings page shows them; `undefined` when one isn't a usable window. */
+/**
+ * A provider's read windows as the Settings page shows them: a window without a usable percent is skipped, except one
+ * marked blocked (never shown as open); `undefined` when no window is usable.
+ */
 function usageWindows(windows: readonly import("./usage.ts").UsageWindow[]): UsageWindowView[] | undefined {
-	if (windows.length === 0) return undefined;
 	const views: UsageWindowView[] = [];
 	for (const window of windows) {
 		const blocked = window.blocked === true;
 		let percent: number | undefined;
 		if (typeof window.percent === "number" && Number.isFinite(window.percent) && window.percent >= 0)
 			percent = Math.round(window.percent * 10) / 10;
-		else if (!blocked) return undefined;
+		else if (!blocked) continue;
 		const resetAt = parseTimeValue(window.reset);
 		views.push({
 			label: typeof window.label === "string" && window.label !== "" ? window.label : "limit",
@@ -1088,5 +1092,5 @@ function usageWindows(windows: readonly import("./usage.ts").UsageWindow[]): Usa
 			...(resetAt === undefined ? {} : { resetAt }),
 		});
 	}
-	return views;
+	return views.length === 0 ? undefined : views;
 }

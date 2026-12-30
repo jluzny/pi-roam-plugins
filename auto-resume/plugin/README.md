@@ -18,7 +18,14 @@ work. One switch in Pi's Settings, **Resume after usage limits**, covers the who
   when the provider names none.
   Other providers get one line saying they give no reset time, so interval retries apply. Opening the page checks once;
   **Check again** checks again. Neither polls. A refused answer shows its HTTP status only, never a body, token or
-  account id; the reasons are refused, timed out, unexpected answer, not signed in and custom address.
+  account id. The reasons are: **refused** (with its HTTP status), **timed out**, **not signed in**, **custom address**,
+  **Pi refused the sign-in** (with Pi's own error code, e.g. `pi.providers.needs-model`), **answer isn't JSON**,
+  **answer too large**, **no known limits in the answer** (with up to 12 names of the answer's top-level fields,
+  letters, digits and underscore only, never values) and **couldn't open the provider**. A provider that has any
+  configuration in Pi (a `models.json` entry, even one holding only its `apiKey`, or a header, override or address made
+  in Settings) answers Pi's `authorize` only for a model's definition revision, which Pi's public API does not give
+  another plugin; it reports **Pi refused the sign-in (pi.providers.needs-model)**, and resumes keep their interval
+  retries. A provider without a configuration reads normally.
 
 ## What it does
 
@@ -36,6 +43,11 @@ It knows these sign-in providers' usage endpoints:
 
 The Settings check goes through the same reader and the same per-provider 60 s cache as a real resume, so it proves
 that path; a failed check leaves waiting rows as they are and later reads go on.
+
+The readers are tolerant of an answer that changed shape: a window without a usable percent (null, missing or an
+unknown kind) is skipped, not a reason to fail the whole answer. A window marked blocked without a usable percent
+still counts as spent and never as open. An answer where no window is usable counts as unknown, never as open, so a
+resume keeps its interval retries (5, 15, 30, then 60 minutes).
 
 When **Alerts** is installed and on, a usage limit alerts once instead of once per retry. The first failure's alert
 adds **Paused until 02:00** when the error text states a reset time. An automatic retry that fails again without doing
@@ -74,6 +86,10 @@ resume** with **Resume now** available.
 - It resumes only a session's main conversation, not subagents directly; the note asks the agent to message its
   subagents that failed with a rate or usage limit.
 - It does not switch models or providers, and has no agent tools.
+- It cannot read the usage of a provider with a configuration in Pi (see above): Pi's `authorize` needs the model's
+  definition revision for one, and Pi's public API does not expose it to other plugins. Such a provider reports
+  **Pi refused the sign-in (pi.providers.needs-model)**; its resumes fall back to interval retries and any reset time
+  stated in the error text.
 - It does not resume billing, credit or spend-limit errors, or a Radius membership credit unless the text states a
   reset.
 - A failure is missed if the worker or server stops between the run ending and its report.

@@ -49,9 +49,14 @@ export const messages = autoResumePlugin.messages({
 		reasonRefused: "refused",
 		reasonRefusedWith: (status: number) => `refused, ${status}`,
 		reasonTimedOut: "timed out",
-		reasonUnexpected: "unexpected answer",
 		reasonNotSignedIn: "not signed in",
 		reasonCustomAddress: "custom address",
+		reasonPiRefused: (code: string) => `Pi refused the sign-in (${code})`,
+		reasonNotJson: "answer isn't JSON",
+		reasonTooLarge: "answer too large",
+		reasonNoLimits: (fields: string) =>
+			fields === "" ? "no known limits in the answer" : `no known limits in the answer (fields: ${fields})`,
+		reasonCouldntOpen: "couldn't open the provider",
 		note: (from: string, provider: string, now: string) =>
 			`Work stopped at ${from} because ${provider} reached a limit; it is now ${now}. Continue where you stopped. Anything you read before the pause may be out of date: check it again before acting on it. Subagents that failed with a rate or usage limit kept their context: message them to go on, don't start new ones.`,
 	},

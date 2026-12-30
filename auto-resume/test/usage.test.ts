@@ -222,14 +222,27 @@ describe("windows", () => {
 		assert.deepEqual(windowsReading([{ percent: 100, reset: Math.floor(plus(-HOUR) / 1000) }], NOW), {
 			kind: "open",
 		});
-		assert.deepEqual(windowsReading([{ blocked: true, reset: plus(-1) }], NOW), { kind: "open" });
+		assert.deepEqual(windowsReading([{ blocked: true, percent: 50, reset: plus(-1) }], NOW), { kind: "open" });
 	});
 
-	it("is open below 100%, unknown with no windows and unknown with malformed ones", () => {
+	it("skips a window without a usable percent, but an unusable one marked blocked never counts as open", () => {
+		assert.deepEqual(windowsReading([{ percent: "high" }, { percent: 10 }], NOW), { kind: "open" });
+		assert.deepEqual(windowsReading([{ percent: null, blocked: false }, { percent: 10 }], NOW), { kind: "open" });
+		// Marked blocked without a usable percent: never open, even with a past reset.
+		assert.deepEqual(windowsReading([{ blocked: true, reset: plus(-1) }], NOW), { kind: "closed" });
+		assert.deepEqual(windowsReading([{ blocked: true, reset: plus(HOUR) }], NOW), {
+			kind: "closed",
+			resetAt: plus(HOUR),
+		});
+		assert.deepEqual(windowsReading([{ blocked: true }, { percent: 10 }], NOW), { kind: "closed" });
+	});
+
+	it("is open below 100%, and unknown with no windows or none usable", () => {
 		assert.deepEqual(windowsReading([{ percent: 99.9 }], NOW), { kind: "open" });
 		assert.deepEqual(windowsReading([], NOW), { kind: "unknown" });
 		assert.deepEqual(windowsReading([{ percent: "high" }], NOW), { kind: "unknown" });
 		assert.deepEqual(windowsReading([{ percent: Number.NaN }], NOW), { kind: "unknown" });
+		assert.deepEqual(windowsReading([{}, { percent: null }], NOW), { kind: "unknown" });
 		assert.deepEqual(windowsReading([{ percent: 100, reset: plus(40 * 24 * HOUR) }], NOW), { kind: "closed" });
 	});
 });
@@ -307,6 +320,25 @@ describe("Claude", () => {
 		});
 	});
 
+	it("skips a window without a usable percent or an unknown kind, and is unknown when none is usable", async () => {
+		const mixed = fake(() =>
+			json({
+				limits: [
+					{ kind: "session", percent: null },
+					{ kind: "mystery_kind", percent: 100, resets_at: new Date(plus(HOUR)).toISOString() },
+					{ kind: "weekly_scoped", percent: 20, resets_at: new Date(plus(HOUR)).toISOString() },
+				],
+			}),
+		);
+		assert.deepEqual(await readClaudeUsage({ ...auth, fetch: mixed.fetch }), { kind: "open" });
+		const unusable = fake(() =>
+			json({
+				limits: [{ kind: "session", percent: "x" }, { kind: "mystery_kind", percent: 100 }, "not a window"],
+			}),
+		);
+		assert.deepEqual(await readClaudeUsage({ ...auth, fetch: unusable.fetch }), { kind: "unknown" });
+	});
+
 	it("cannot tell an unlabelled spent scope from its own: unknown", async () => {
 		const { fetch } = fake(() => json({ limits: [{ kind: "weekly_scoped", percent: 100, scope: {} }] }));
 		assert.deepEqual(await readClaudeUsage({ ...auth, fetch }), { kind: "unknown" });
@@ -379,6 +411,25 @@ describe("OpenCode Go", () => {
 		});
 	});
 
+	it("skips an unusable window, never treats a blocked one as open, and is unknown with none usable", async () => {
+		const past = new Date(plus(-HOUR)).toISOString();
+		const blocked = fake(() =>
+			json({
+				usage: {
+					rolling: { status: "rate-limited", percent: null, resetsAt: past },
+					weekly: { percent: 20, resetsAt: new Date(plus(HOUR)).toISOString() },
+				},
+			}),
+		);
+		assert.deepEqual(await readOpenCodeGoUsage({ apiKey: "key", now: NOW, fetch: blocked.fetch }), {
+			kind: "closed",
+		});
+		const none = fake(() => json({ usage: { rolling: { percent: null }, monthly: {}, weekly: "x" } }));
+		assert.deepEqual(await readOpenCodeGoUsage({ apiKey: "key", now: NOW, fetch: none.fetch }), {
+			kind: "unknown",
+		});
+	});
+
 	it("is unknown for refusal and malformed usage", async () => {
 		for (const response of [
 			() => json({ usage: { rolling: { percent: "x" } } }),
@@ -440,6 +491,7 @@ describe("Codex", () => {
 describe("reports for the settings page", () => {
 	const provider = "provider-report" as ProviderId;
 	const claudeKind = builtInKindOf("anthropic")!.name;
+	const goKind = builtInKindOf("opencode-go")!.name;
 	const reportLookup = (
 		info: { status: string; method: string },
 		auth: { apiKey?: string; baseUrl?: string } = { apiKey: "secret-token" },
@@ -466,7 +518,7 @@ describe("reports for the settings page", () => {
 		assert.doesNotMatch(shown, /private-error-body|secret-token/);
 	});
 
-	it("tells a timeout, an unexpected answer and a plain refusal apart", async () => {
+	it("tells a timeout, a non-JSON or oversized answer, no limits and a plain refusal apart", async () => {
 		const timeout = await readProviderUsageReport({
 			provider,
 			now: NOW,
@@ -477,12 +529,12 @@ describe("reports for the settings page", () => {
 			lookup: reportLookup({ status: "signedIn", method: "oauth" }),
 		});
 		assert.deepEqual(timeout, { usage: { kind: "unknown" }, problem: { kind: "timedOut" } });
-		for (const response of [
-			() => new Response("not json", { status: 200 }),
-			() => json(["array"]),
-			() => json({}),
-			() => new Response("x".repeat(65_537), { status: 200 }),
-		]) {
+		for (const [response, problem] of [
+			[() => new Response("not json", { status: 200 }), { kind: "notJson" }],
+			[() => json(["array"]), { kind: "notJson" }],
+			[() => json({}), { kind: "noLimits", fields: [] }],
+			[() => new Response("x".repeat(65_537), { status: 200 }), { kind: "tooLarge" }],
+		] as const) {
 			const out = await readProviderUsageReport({
 				provider,
 				now: NOW,
@@ -490,7 +542,7 @@ describe("reports for the settings page", () => {
 				context,
 				lookup: reportLookup({ status: "signedIn", method: "oauth" }),
 			});
-			assert.deepEqual(out, { usage: { kind: "unknown" }, problem: { kind: "unexpected" } });
+			assert.deepEqual(out, { usage: { kind: "unknown" }, problem });
 		}
 		const refused = await readProviderUsageReport({
 			provider,
@@ -504,7 +556,128 @@ describe("reports for the settings page", () => {
 		assert.deepEqual(refused, { usage: { kind: "unknown" }, problem: { kind: "refused" } });
 	});
 
-	it("reports a failed sign-in refresh as not signed in, and another auth failure as refused", async () => {
+	it("names the answer's top-level fields for no known limits, sanitized and capped, never values", async () => {
+		const answer: Record<string, unknown> = {
+			alpha_key: "private-value",
+			"beta-key!": "another-value",
+			"!": "dropped name",
+			["x".repeat(60)]: "long-name-value",
+		};
+		for (let i = 0; i < 12; i++) answer[`n${i}`] = i;
+		const out = await readProviderUsageReport({
+			provider,
+			now: NOW,
+			fetch: fake(() => json(answer)).fetch,
+			context,
+			lookup: reportLookup({ status: "signedIn", method: "oauth" }),
+		});
+		const expected = ["alpha_key", "betakey", "x".repeat(40), ...Array.from({ length: 9 }, (_, i) => `n${i}`)];
+		assert.deepEqual(out, { usage: { kind: "unknown" }, problem: { kind: "noLimits", fields: expected } });
+		assert.doesNotMatch(JSON.stringify(out), /private-value|another-value|long-name-value/);
+		const noLimits = await readProviderUsageReport({
+			provider,
+			now: NOW,
+			fetch: fake(() =>
+				json({
+					limits: [
+						{ kind: "session", percent: null },
+						{ kind: "mystery_kind", percent: 100 },
+					],
+					error: "secret-error-body",
+				}),
+			).fetch,
+			context,
+			lookup: reportLookup({ status: "signedIn", method: "oauth" }),
+		});
+		assert.deepEqual(noLimits, {
+			usage: { kind: "unknown" },
+			problem: { kind: "noLimits", fields: ["limits", "error"] },
+		});
+		assert.doesNotMatch(JSON.stringify(noLimits), /secret-error-body|secret-token/);
+	});
+
+	it("reports a provider it couldn't open or gave no Use, and skips blocked or unusable windows safely", async () => {
+		const kindError = await readProviderUsageReport({
+			provider,
+			now: NOW,
+			fetch: fake(() => json({})).fetch,
+			context,
+			lookup: {
+				kindOf: async () => {
+					throw new Error("kind read failed");
+				},
+				hold: async () => {
+					throw new Error("never held");
+				},
+			},
+		});
+		assert.deepEqual(kindError, { usage: { kind: "unknown" }, problem: { kind: "couldntOpen" } });
+		const holdError = await readProviderUsageReport({
+			provider,
+			now: NOW,
+			fetch: fake(() => json({})).fetch,
+			context,
+			lookup: {
+				kindOf: async () => claudeKind,
+				hold: async () => {
+					throw new Error("forbidden");
+				},
+			},
+		});
+		assert.deepEqual(holdError, { usage: { kind: "unknown" }, problem: { kind: "couldntOpen" } });
+		let calls = 0;
+		const noUse = await readProviderUsageReport({
+			provider,
+			now: NOW,
+			fetch: async () => {
+				calls++;
+				return json({});
+			},
+			context,
+			lookup: {
+				kindOf: async () => claudeKind,
+				hold: async () => ({
+					info: { value: { status: "signedIn", method: "oauth" } },
+					release: () => {},
+				}),
+			},
+		});
+		assert.deepEqual(noUse, { usage: { kind: "unknown" }, problem: { kind: "couldntOpen" } });
+		assert.equal(calls, 0);
+		const goUnusable = await readProviderUsageReport({
+			provider: "provider-go-report" as ProviderId,
+			now: NOW,
+			fetch: fake(() =>
+				json({
+					usage: {
+						rolling: { status: "rate-limited", percent: null, resetsAt: new Date(plus(-HOUR)).toISOString() },
+						weekly: { percent: 20, resetsAt: new Date(plus(HOUR)).toISOString() },
+					},
+				}),
+			).fetch,
+			context,
+			lookup: {
+				kindOf: async () => goKind,
+				hold: async () => ({
+					info: { value: { status: "signedIn", method: "api_key" } },
+					authorize: async () => ({ auth: { apiKey: "go-secret-token" } }),
+					release: () => {},
+				}),
+			},
+		});
+		assert.equal(goUnusable.problem, undefined);
+		const windows = goUnusable.usage.kind === "windows" ? goUnusable.usage.windows : [];
+		assert.deepEqual(
+			windows.map((window) => ({ label: window.label, percent: window.percent, blocked: window.blocked })),
+			[
+				{ label: "rolling", percent: undefined, blocked: true },
+				{ label: "weekly", percent: 20, blocked: false },
+			],
+		);
+		assert.deepEqual(evaluateUsage(goUnusable.usage, "", NOW), { kind: "closed" });
+	});
+
+	it("reports a failed sign-in refresh as not signed in, and another Pi refusal with its own code", async () => {
 		const refresh = await readProviderUsageReport({
 			provider,
 			now: NOW,
@@ -538,7 +711,47 @@ describe("reports for the settings page", () => {
 				}),
 			},
 		});
-		assert.deepEqual(failed, { usage: { kind: "unknown" }, problem: { kind: "refused" } });
+		assert.deepEqual(failed, {
+			usage: { kind: "unknown" },
+			problem: { kind: "piRefused", code: "pi.providers.auth-failed" },
+		});
+		const needsModel = await readProviderUsageReport({
+			provider,
+			now: NOW,
+			fetch: fake(() => json({})).fetch,
+			context,
+			lookup: {
+				...reportLookup({ status: "signedIn", method: "oauth" }),
+				hold: async () => ({
+					info: { value: { status: "signedIn", method: "oauth" } },
+					authorize: async () => {
+						throw new PluginError("pi.providers.needs-model", "providers: needs-model");
+					},
+					release: () => {},
+				}),
+			},
+		});
+		assert.deepEqual(needsModel, {
+			usage: { kind: "unknown" },
+			problem: { kind: "piRefused", code: "pi.providers.needs-model" },
+		});
+		const other = await readProviderUsageReport({
+			provider,
+			now: NOW,
+			fetch: fake(() => json({})).fetch,
+			context,
+			lookup: {
+				...reportLookup({ status: "signedIn", method: "oauth" }),
+				hold: async () => ({
+					info: { value: { status: "signedIn", method: "oauth" } },
+					authorize: async () => {
+						throw new TypeError("not a PluginError");
+					},
+					release: () => {},
+				}),
+			},
+		});
+		assert.deepEqual(other, { usage: { kind: "unknown" }, problem: { kind: "couldntOpen" } });
 	});
 
 	it("reports a sign-in that is gone and a custom address, without fetching", async () => {

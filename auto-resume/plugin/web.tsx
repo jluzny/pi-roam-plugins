@@ -195,12 +195,20 @@ function UsageLines({ report }: { readonly report: UsageReport }) {
 				return problem.status === undefined ? t("reasonRefused") : t("reasonRefusedWith", problem.status);
 			case "timedOut":
 				return t("reasonTimedOut");
-			case "unexpected":
-				return t("reasonUnexpected");
 			case "notSignedIn":
 				return t("reasonNotSignedIn");
 			case "customAddress":
 				return t("reasonCustomAddress");
+			case "piRefused":
+				return t("reasonPiRefused", problem.code);
+			case "notJson":
+				return t("reasonNotJson");
+			case "tooLarge":
+				return t("reasonTooLarge");
+			case "noLimits":
+				return t("reasonNoLimits", problem.fields.join(", "));
+			case "couldntOpen":
+				return t("reasonCouldntOpen");
 		}
 	};
 	const line = (provider: UsageReport["providers"][number]): string => {

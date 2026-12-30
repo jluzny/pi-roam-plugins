@@ -26,13 +26,20 @@ import { ModelId, ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { messages } from "./messages.ts";
 import { autoResumePlugin } from "./plugin.ts";
 
-/** Why a provider's usage could not be read; never a body, a token or an account id. */
+/**
+ * Why a provider's usage could not be read; never a body, a token or an account id. `piRefused` holds only Pi's own
+ * error code; `noLimits` only sanitized names of the answer's top-level fields.
+ */
 export const UsageProblem = union([
 	obj({ kind: lit("refused"), status: opt(int({ min: 100, max: 999 })) }),
 	obj({ kind: lit("timedOut") }),
-	obj({ kind: lit("unexpected") }),
 	obj({ kind: lit("notSignedIn") }),
 	obj({ kind: lit("customAddress") }),
+	obj({ kind: lit("piRefused"), code: str({ min: 1, max: 100 }) }),
+	obj({ kind: lit("notJson") }),
+	obj({ kind: lit("tooLarge") }),
+	obj({ kind: lit("noLimits"), fields: arr(str({ max: 40 }), { max: 12 }) }),
+	obj({ kind: lit("couldntOpen") }),
 ]);
 export type UsageProblem = Static<typeof UsageProblem>;
 

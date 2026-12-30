@@ -194,6 +194,15 @@ describe("a reading at nextAt", () => {
 		}
 	});
 
+	it("never treats an unknown reading as open: after a closed window it waits for its interval", () => {
+		const row = base({ seenClosed: true, sendAt: at(NOW + 4 * MIN), nextAt: NOW });
+		const before = read(row, { kind: "unknown" });
+		assert.equal(before.send, false, "open would send at once; unknown keeps the interval");
+		assert.equal(before.row.nextAt, at(NOW + 4 * MIN));
+		assert.equal(before.row.attempts, 0);
+		assert.equal(read(row, { kind: "open" }).send, true);
+	});
+
 	it("counts a closed window whose reset has passed as open", () => {
 		const passed = { kind: "closed", resetAt: at(NOW - 1) } as const;
 		assert.equal(read(base({ sendAt: at(NOW + 5 * MIN) }), passed).send, false);
