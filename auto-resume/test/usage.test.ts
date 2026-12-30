@@ -111,6 +111,38 @@ describe("Claude", () => {
 		);
 	});
 
+	it("treats a null scope as unscoped and null windows as absent", async () => {
+		const spent = fake(() =>
+			json({
+				limits: [
+					{ kind: "session", percent: 100, resets_at: new Date(plus(2 * HOUR)).toISOString(), scope: null },
+					{ kind: "weekly_all", percent: 100, resets_at: new Date(plus(5 * HOUR)).toISOString(), scope: null },
+				],
+			}),
+		);
+		assert.deepEqual(await readClaudeUsage({ ...auth, fetch: spent.fetch }), {
+			kind: "closed",
+			resetAt: plus(5 * HOUR),
+		});
+		const open = fake(() =>
+			json({
+				limits: [{ kind: "session", percent: 10, resets_at: new Date(plus(HOUR)).toISOString(), scope: null }],
+			}),
+		);
+		assert.deepEqual(await readClaudeUsage({ ...auth, fetch: open.fetch }), { kind: "open" });
+		const legacy = fake(() =>
+			json({
+				five_hour: null,
+				seven_day: { utilization: 100, resets_at: new Date(plus(4 * HOUR)).toISOString() },
+				seven_day_opus: null,
+			}),
+		);
+		assert.deepEqual(await readClaudeUsage({ ...auth, fetch: legacy.fetch }), {
+			kind: "closed",
+			resetAt: plus(4 * HOUR),
+		});
+	});
+
 	it("cannot tell an unlabelled spent scope from its own: unknown", async () => {
 		const { fetch } = fake(() => json({ limits: [{ kind: "weekly_scoped", percent: 100, scope: {} }] }));
 		assert.deepEqual(await readClaudeUsage({ ...auth, fetch }), { kind: "unknown" });
@@ -167,6 +199,22 @@ describe("OpenCode Go", () => {
 		assert.equal(headersOf(mock.calls[0]!.init).authorization, "Bearer key");
 	});
 
+	it("treats null windows as absent", async () => {
+		const mock = fake(() =>
+			json({
+				usage: {
+					rolling: { percent: 20 },
+					weekly: null,
+					monthly: { percent: 100, resetsAt: new Date(plus(4 * HOUR)).toISOString() },
+				},
+			}),
+		);
+		assert.deepEqual(await readOpenCodeGoUsage({ apiKey: "key", now: NOW, fetch: mock.fetch }), {
+			kind: "closed",
+			resetAt: plus(4 * HOUR),
+		});
+	});
+
 	it("is unknown for refusal and malformed usage", async () => {
 		for (const response of [
 			() => json({ usage: { rolling: { percent: "x" } } }),
@@ -199,6 +247,21 @@ describe("Codex", () => {
 		assert.equal(mock.calls[0]?.url, "https://chatgpt.com/backend-api/wham/usage");
 		const headers = headersOf(mock.calls[0]!.init);
 		assert.deepEqual([headers.authorization, headers["chatgpt-account-id"]], [`Bearer ${access}`, "acct-1"]);
+	});
+
+	it("treats a null window as absent", async () => {
+		const mock = fake(() =>
+			json({
+				rate_limit: {
+					primary_window: { used_percent: 100, reset_at: Math.floor(plus(HOUR) / 1000) },
+					secondary_window: null,
+				},
+			}),
+		);
+		assert.deepEqual(await readCodexUsage({ access, now: NOW, fetch: mock.fetch }), {
+			kind: "closed",
+			resetAt: plus(HOUR),
+		});
 	});
 
 	it("says unknown without an account id, and for malformed answers", async () => {

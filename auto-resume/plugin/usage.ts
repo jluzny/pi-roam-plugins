@@ -162,7 +162,7 @@ export async function readClaudeUsage(args: {
 			if (typeof row !== "object" || row === null) return { kind: "unknown" };
 			const limit = row as { kind?: unknown; percent?: unknown; resets_at?: unknown; scope?: unknown };
 			if (limit.kind === "extra_usage" || limit.kind === "spending") continue;
-			if (limit.scope !== undefined) {
+			if (limit.scope !== undefined && limit.scope !== null) {
 				const applies = scopeApplies(limit.scope, model);
 				if (applies === false) continue;
 				if (applies === undefined) {
@@ -181,7 +181,7 @@ export async function readClaudeUsage(args: {
 		];
 		for (const [name, family] of legacy) {
 			const w = data[name];
-			if (w === undefined) continue;
+			if (w === undefined || w === null) continue;
 			if (family !== undefined && !model.toLowerCase().includes(family)) continue;
 			if (typeof w !== "object" || w === null) return { kind: "unknown" };
 			const window = w as { utilization?: unknown; resets_at?: unknown };
@@ -205,8 +205,8 @@ export async function readOpenCodeGoUsage(args: {
 	const windows: Window[] = [];
 	for (const name of ["rolling", "weekly", "monthly"] as const) {
 		const w = (usage as Record<string, unknown>)[name];
-		if (w === undefined) continue;
-		if (typeof w !== "object" || w === null) return { kind: "unknown" };
+		if (w === undefined || w === null) continue;
+		if (typeof w !== "object") return { kind: "unknown" };
 		const window = w as { percent?: unknown; status?: unknown; resetsAt?: unknown };
 		windows.push({ percent: window.percent, blocked: window.status === "rate-limited", reset: window.resetsAt });
 	}
@@ -248,8 +248,8 @@ export async function readCodexUsage(args: {
 	const windows: Window[] = [];
 	for (const name of ["primary_window", "secondary_window"] as const) {
 		const w = (limit as Record<string, unknown>)[name];
-		if (w === undefined) continue;
-		if (typeof w !== "object" || w === null) return { kind: "unknown" };
+		if (w === undefined || w === null) continue;
+		if (typeof w !== "object") return { kind: "unknown" };
 		const window = w as { used_percent?: unknown; reset_at?: unknown };
 		windows.push({ percent: window.used_percent, reset: window.reset_at });
 	}
