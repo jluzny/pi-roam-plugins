@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "local.auto-resume-fake-model",
+	"version": "0.1.0",
+	"title": "Fake scripted model (tests)",
+	"description": "A model provider for tests: its scripted answers can fail with a chosen error text."
+}
