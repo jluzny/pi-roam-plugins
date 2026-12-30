@@ -12,6 +12,7 @@ import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/server";
 import type { Archived, Artifact, ArtifactState, Change, PlanFile, Project, ProjectRead, Spec } from "./contract.ts";
 import { matches, nameOf } from "./paths.ts";
 import { type ArchivedCopy, archivedName, type Copy, changesOf, isFor, pickArchived, pickOpen } from "./pick.ts";
+import { parsePlan } from "./plan.ts";
 import { each, git, openspec, run } from "./run.ts";
 import { countTasks } from "./tasks.ts";
 
@@ -209,6 +210,8 @@ export async function readProject(
 		checkouts: checkouts.map(({ top, worktree, branch }) => ({
 			folder: top,
 			changes: changesOf(worktree, branch, named),
+			// The main checkout is nobody's worktree; a linked one carries its folder's name and branch.
+			...(worktree === "" ? {} : { worktree, branch }),
 		})),
 	};
 	// Each open change by itself, so nothing is left out by its name; the archive, which holds most of the files, by a
@@ -367,7 +370,11 @@ async function planIn(
 	if (!real.ok || !options.allowed(real.value)) return undefined;
 	const info = await env.fileInfo(real.value, context);
 	if (!info.ok || info.value.kind !== "file") return undefined;
-	return { path, stamp: stampOf([[info.value.size, info.value.mtimeMs]]) };
+	const text = await env.readTextFile(real.value, context);
+	const tasks = text.ok
+		? parsePlan(text.value).milestones.flatMap((milestone) => milestone.tasks.map((task) => task.id))
+		: [];
+	return { path, stamp: stampOf([[info.value.size, info.value.mtimeMs]]), tasks };
 }
 
 /** The root `folder` leads to, as `openspec` finds it, or why there is none. */

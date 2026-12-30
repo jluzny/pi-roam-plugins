@@ -1,113 +1,50 @@
 # Auto-resume
 
-When a usage limit stops a session's main agent, it waits until that limit's window is open again and continues the
-work. One switch in Pi's Settings, **Resume after usage limits**, covers the whole Pi; it is on once installed.
+Your agent stopped at a usage limit in the middle of its work? Auto-resume waits and lets it go on, without you.
 
-## For people
+![A session paused by a usage limit: "Paused until 19:55", with Resume now and Cancel under the message box](docs/screenshot.png)
 
-- While a conversation is paused, a chip under the message box says **Paused until 02:00** (with the date when it is
-  not today), **Trying again at 23:10** when no reset time is known, or **Stopped after 8 tries**. When a worker can't
-  be reached for about a day, the chip says **Couldn't resume**. **Resume now** skips the wait; **Cancel** drops the
-  pause.
-- When it continues, the transcript shows a muted line, **Resumed after a limit, paused 22:52–02:00**, and the agent
-  is told when work stopped and to check anything it read before pausing again.
-- Pi's Settings → **Auto-resume** has the one switch. Turning it off drops every waiting pause. Under it, a person who
-  may edit the setting sees one line per connected provider the plugin reads, e.g. **Claude: 5-hour limit 43% used,
-  resets 02:00; weekly 61% used, resets 4 Jan; Opus weekly 40% used, resets 4 Jan**, or **Claude: can't be read
-  (refused, 429)**, with when it was checked. A per-model window is named by its model, or **one model's weekly**
-  when the provider names none.
-  Other providers get one line saying they give no reset time, so interval retries apply. Opening the page checks once;
-  **Check again** checks again. Neither polls. A refused answer shows its HTTP status only, never a body, token or
-  account id. The reasons are: **refused** (with its HTTP status), **timed out**, **not signed in**, **custom address**,
-  **Pi refused the sign-in** (with Pi's own error code, e.g. `pi.providers.needs-model`), **answer isn't JSON**,
-  **answer too large**, **no known limits in the answer** (with up to 12 names of the answer's top-level fields,
-  letters, digits and underscore only, never values) and **couldn't open the provider**. A provider that has any
-  configuration in Pi (a `models.json` entry, even one holding only its `apiKey`, or a header, override or address made
-  in Settings) answers Pi's `authorize` only for a model's definition revision, which Pi's public API does not give
-  another plugin; it reports **Pi refused the sign-in (pi.providers.needs-model)**, and resumes keep their interval
-  retries. A provider without a configuration reads normally. In Pi a `models.json` entry makes a provider of its own
-  beside a provider made under **Model providers** (a person's own login in Pi is unchanged); signing in again to the
-  kept provider stores its credential but leaves its file configuration, so it still reports
-  `pi.providers.needs-model`. To have **OpenCode Go** read, remove its `apiKey` entry from `models.json`, sign in to
-  OpenCode Go under **Model providers** (Settings, + New → Model provider, OpenCode Go with its API key), and switch
-  each paused session to a model of the new provider: a failure carries the session model's provider, so a session
-  still on the kept provider reads that one and keeps interval retries. The provider made there stores only the
-  sign-in credential, with no configuration, so `authorize({})` answers. Adding any configuration in Settings to it
-  (a header, override or address) later makes it report `pi.providers.needs-model`.
+## What you get
 
-## What it does
+- **After a usage limit:** the session goes on shortly after the limit resets, for a 5-hour or a weekly limit.
+- **After a dropped connection, a server error or an overloaded model:** it tries again after a growing wait.
+- **You stay in charge:** **Resume now** skips the wait, **Cancel** leaves the session stopped.
+- **The agent knows what happened:** it is told when it stopped, and to check again what may have changed since.
 
-The plugin's worker reports a run that ended in a usage limit or an overload. The server keeps one row per paused
-conversation and wakes at the row's next look or send time. It reads the provider's usage when it can, so a window that
-opens early is noticed at the next hourly look, and it sends one resume per provider and model every minute, oldest
-failure first. Each resume is a `continue` after a note, never a new person's message, so the failed run's first entry
-stays the same.
+## Install
 
-It knows these sign-in providers' usage endpoints:
+It comes with [these plugins](https://github.com/jluzny/pi-roam-plugins#install) and is on at once, for every session.
 
-- **Claude** (Anthropic sign-in): 5-hour, weekly and per-model windows
-- **OpenCode Go**: rolling, weekly and monthly windows
-- **Codex** (OpenAI Codex sign-in): its two windows
+## Use it
 
-The Settings check goes through the same reader and the same per-provider 60 s cache as a real resume, so it proves
-that path; a failed check leaves waiting rows as they are and later reads go on.
+There is nothing to do. When a session stops, look under its message box:
 
-The readers are tolerant of an answer that changed shape: an unknown Claude kind below 100% is ignored, and a window
-without a usable percent (null, missing or not a number) does not fail the whole answer. A window without a usable
-percent never makes the answer open: while nothing is spent it makes the answer unknown, so a resume keeps its
-interval retries (5, 15, 30, then 60 minutes). An unknown Claude kind at 100% or more counts as a limit, like any
-spent window; a window marked blocked without a usable percent counts as spent and never as open. An answer where no
-window has a usable percent is **no known limits in the answer** in Settings and unknown for resumes, never open.
+| You see | What it means |
+| --- | --- |
+| **Paused until 02:00** | The limit's reset time is known. The session goes on then. |
+| **Trying again at 23:10** | The reset time isn't known, or the connection failed. It tries again then. |
+| **Stopped after 8 tries** | It gave up. Press **Resume now** when you want another try. |
+| **Couldn't resume** | The session could not be started for about a day. |
 
-When **Alerts** is installed and on, a usage limit alerts once instead of once per retry. The first failure's alert
-adds **Paused until 02:00** when the error text states a reset time. An automatic retry that fails again without doing
-any work is silent only when it fails the same way as the failure just announced (limit after limit, or overload after
-overload); a retry that hits the other kind alerts. A resumed run that worked, a person's Resume now (also when an
-earlier automatic note was left), and a retry whose reset is more than an hour later than the announced one all alert.
-A second non-person run hitting the same limit of the same provider and model with the same stated reset while the row
-waits does not alert again; another model's limit, another kind of failure, or a limit with no stated reset does. When
-auto-resume gives up (after 8 tries or a worker out of reach) one alert says **Stopped: couldn't resume; needs you**. A
-finished run after a resume gets the normal **Finished** alert, and any failure for another reason alerts as it does
-without auto-resume, except that an overload give-up sends only the Stopped alert. With Alerts absent or off, or with
-auto-resume switched off, alerts are unchanged. Auto-resume imports Alerts' contract file by relative path (bundled as
-its own copy; the contract binds by name and version), so it needs no npm dependency and Alerts stays optional at
-runtime.
+Pi's Settings → **Auto-resume** has the switch. It also shows how much of your plan is used and when it resets.
 
-Alerts records an event key before its lookups and the run key only just before pushing, and never retries a push
-that failed; auto-resume follows that. If a lookup fails, the run key stays open and the worker's own alert arrives. If
-a push fails after both keys were recorded, that alert is not sent again: a stop retry finds its key already recorded,
-counts it as accepted and clears the debt. A failure before Alerts records the key leaves the worker's own alert open,
-and the retry sends again.
+## Which plans it can read
 
-For other providers, and when an endpoint does not answer, a stated reset in the error text is used if there is one
-(OpenCode Go's "resets in 18d 12h", Codex's "Try again in ~N min", a `resets_at` or `resets_in_seconds` field, and
-Radius's text). Otherwise it waits 5, 15, 30, then 60 minutes. While an endpoint reports a window still closed without its own reset, a
-reset stated in the error text that is still ahead is kept, looked at hourly, and counts no attempt (a change from the
-first design, which would have spent the attempts and blocked after about six hours). Billing, credit and
-authentication errors are never resumed; nor is a provider with a custom base URL contacted for usage.
+- **Claude, OpenAI Codex and OpenCode Go**, signed in under Pi's Settings: the exact reset time.
+- **Others:** the time in the error message if there is one, else it tries after 5, 15 and 30 minutes, then every hour.
 
-Each row keeps only identifiers, times and a count: no error text, prompt, key or token. It survives a server restart.
-A session archived or removed drops its rows. After 8 automatic tries the row stops and says so. A worker that can't
-be reached for about a day (150 consecutive unreachable or not-ready tries) also stops, and the chip says **Couldn't
-resume** with **Resume now** available.
+## Good to know
 
-## What it does not do
+- **It lets agents work while you are away.** If that isn't right for some work, turn it off or press **Cancel**.
+- It never resumes when credit has run out, a sign-in failed or the conversation is too long. Waiting doesn't help there.
+- It leaves a session alone once you wrote to it, stopped it, archived it or changed its model.
+- To read reset times it asks your provider, with your own sign-in, at an address the provider has not documented. That
+  may stop working one day; it then tries at the intervals above.
+- With [Alerts](../../alerts/plugin/README.md) you get one alert when a session stops and one if it gives up, not one
+  for every try.
 
-- It resumes only a session's main conversation, not subagents directly; the note asks the agent to message its
-  subagents that failed with a rate or usage limit.
-- It does not switch models or providers, and has no agent tools.
-- It cannot read the usage of a provider with a configuration in Pi (see above): Pi's `authorize` needs the model's
-  definition revision for one, and Pi's public API does not expose it to other plugins. Such a provider (an OpenCode
-  Go kept from `models.json`, Claude with a header or override) reports **Pi refused the sign-in
-  (pi.providers.needs-model)**; its resumes fall back to interval retries and any reset time stated in the error
-  text. Signing OpenCode Go in under Model providers (after removing its `models.json` entry and switching sessions
-  to its model), with no configuration, reads normally.
-- It does not resume billing, credit or spend-limit errors, or a Radius membership credit unless the text states a
-  reset.
-- A failure is missed if the worker or server stops between the run ending and its report.
-- Another Pi on the same subscription is not coordinated with this one.
+## More
 
-## Environment
+- [How it works inside](docs/how-it-works.md): every rule, the errors it knows, what the Settings page can say
 
-Tests shorten the timings with `PI_AUTO_RESUME_MINUTE_MS` and `PI_AUTO_RESUME_SECOND_MS`, and the worker and usage
-deadlines with `PI_AUTO_RESUME_GO_MS` and `PI_AUTO_RESUME_READ_MS` (positive numbers).
+The readers for the usage pages come from another project; see [LICENSE-THIRD-PARTY](LICENSE-THIRD-PARTY).

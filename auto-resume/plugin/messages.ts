@@ -25,9 +25,9 @@ export const messages = autoResumePlugin.messages({
 		title: "Auto-resume",
 		tickRead: "Read",
 		tickEdit: "Edit",
-		switchLabel: "Resume after usage limits",
+		switchLabel: "Resume automatically",
 		switchNote:
-			"When a usage limit stops a session's agent, the agent continues by itself once the limit's window is open again.",
+			"When a usage limit, an overload, a server error or a dropped connection stops a session's agent, the agent continues by itself: after the limit's window opens again, or after a growing wait.",
 		pausedUntil: (at: number) => `Paused until ${formatTime(at, isToday(at) ? CLOCK : DAY)}`,
 		tryingAgain: (at: number) => `Trying again at ${formatTime(at, isToday(at) ? CLOCK : DAY)}`,
 		stoppedAfter: (tries: number) => `Stopped after ${tries} tries`,
@@ -36,6 +36,10 @@ export const messages = autoResumePlugin.messages({
 		cancel: "Cancel",
 		resumedAfterLimit: (from: number, to: number) =>
 			`Resumed after a limit, paused ${formatTime(from, CLOCK)}–${formatTime(to, CLOCK)}`,
+		resumedAfterConnection: (from: number, to: number) =>
+			`Resumed after a connection problem, paused ${formatTime(from, CLOCK)}–${formatTime(to, CLOCK)}`,
+		resumedAfterServerError: (from: number, to: number) =>
+			`Resumed after a server error, paused ${formatTime(from, CLOCK)}–${formatTime(to, CLOCK)}`,
 		checkAgain: "Check again",
 		checking: "Checking…",
 		checkedAt: (at: number) => `Checked ${formatTime(at, isToday(at) ? CLOCK : DAY)}`,
@@ -59,5 +63,9 @@ export const messages = autoResumePlugin.messages({
 		reasonCouldntOpen: "couldn't open the provider",
 		note: (from: string, provider: string, now: string) =>
 			`Work stopped at ${from} because ${provider} reached a limit; it is now ${now}. Continue where you stopped. Anything you read before the pause may be out of date: check it again before acting on it. Subagents that failed with a rate or usage limit kept their context: message them to go on, don't start new ones.`,
+		noteConnection: (from: string, provider: string, now: string) =>
+			`Work stopped at ${from} because the connection to ${provider} failed; it is now ${now}. Continue where you stopped. Anything you read before the pause may be out of date: check it again before acting on it. A tool call that was under way may or may not have run: check before repeating it. If subagents failed with the same problem, they kept their context: message them to go on, don't start new ones.`,
+		noteServer: (from: string, provider: string, now: string) =>
+			`Work stopped at ${from} because ${provider} had a server error; it is now ${now}. Continue where you stopped. Anything you read before the pause may be out of date: check it again before acting on it. A tool call that was under way may or may not have run: check before repeating it. If subagents failed with the same problem, they kept their context: message them to go on, don't start new ones.`,
 	},
 });

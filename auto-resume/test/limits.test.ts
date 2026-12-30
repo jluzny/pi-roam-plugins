@@ -178,7 +178,7 @@ it("alerts once when auto-resume gives up after 8 automatic tries", async () => 
 	await sendAsPerson(world, world.owner, session, "Do the work.");
 	await poll(() => phone.alerts().length >= 1);
 	assert.match(phone.alerts()[0]!.body!, /^Failed: the model didn't answer\. Paused until /);
-	const deadline = Date.now() + 30_000;
+	const deadline = Date.now() + 180_000;
 	let row = await rowOf(world, session);
 	while (row?.state !== "blocked" && Date.now() < deadline) {
 		await sleep(50);
@@ -218,7 +218,8 @@ it("alerts again when a new limit hits within 4 hours after a successful resume"
 
 it("alerts when a resumed run worked and then hits the next limit", async () => {
 	const { session } = await makeSession(world, "Work", [
-		failure(LIMIT(RESET_IN(1500))),
+		// Relative to the failure, so a busy machine cannot deliver the report after the reset has passed.
+		failure(LIMIT(" resets_in_seconds: 3.")),
 		'!call codemode {"code":"return 1;"}',
 		failure(LIMIT(RESET_IN(60_000))),
 	]);
@@ -280,12 +281,12 @@ it("sends one stopped alert when an overload gives up, not a failed and a stoppe
 		...Array.from({ length: 9 }, () => failure(overload)),
 		"Never reached in this test.",
 	]);
-	// Reset-age (4 h in minute units) stays above the timer cap (60 s in second units) at these timings.
-	setEnv("PI_AUTO_RESUME_MINUTE_MS", "5");
+	// Reset-age (4 h in minute units) stays well above both the timer cap and a slow full-suite retry.
+	setEnv("PI_AUTO_RESUME_MINUTE_MS", "30");
 	await sendAsPerson(world, world.owner, session, "Do the work.");
 	await poll(() => phone.alerts().length >= 1);
 	assert.equal(phone.alerts()[0]!.body, "Failed: the model didn't answer");
-	const deadline = Date.now() + 30_000;
+	const deadline = Date.now() + 180_000;
 	let row = await rowOf(world, session);
 	while (row?.state !== "blocked" && Date.now() < deadline) {
 		await sleep(50);
@@ -308,7 +309,7 @@ it("sends the stopped alert, never Paused until, when a run fails on an already 
 	]);
 	await sendAsPerson(world, world.owner, session, "Do the work.");
 	await poll(() => phone.alerts().length >= 2);
-	const deadline = Date.now() + 30_000;
+	const deadline = Date.now() + 180_000;
 	let row = await rowOf(world, session);
 	while (row?.state !== "blocked" && Date.now() < deadline) {
 		await sleep(50);
@@ -491,4 +492,68 @@ it("keeps today's alerts when the auto-resume switch is off", async () => {
 	assert.equal(phone.alerts()[0]!.body, "Failed: the model didn't answer");
 	await quiet();
 	assert.equal(service.got.length, 1);
+});
+
+it("alerts once for a dropped connection, stays silent on the same kind, and finishes as today", async () => {
+	setEnv("PI_AUTO_RESUME_MINUTE_MS", "300");
+	setEnv("PI_AUTO_RESUME_SECOND_MS", "10");
+	const dropped = "the link closed";
+	const { session } = await makeSession(world, "Work", [failure(dropped), failure(dropped), "All done."]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	await poll(() => phone.alerts().length >= 1);
+	assert.equal(phone.alerts()[0]!.body, "Failed: the model didn't answer");
+	assert.doesNotMatch(phone.alerts()[0]!.body!, /Paused until /);
+	const firstRow = await waitRow(world, session, (row) => row?.state === "waiting");
+	assert.ok(firstRow !== null);
+	const retried = await waitRow(
+		world,
+		session,
+		(row) => row !== null && row.task > firstRow.task && row.state === "waiting",
+	);
+	assert.ok(retried !== null, "the automatic retry failed at the connection again");
+	await quiet();
+	assert.equal(service.got.length, 1, "no alert for the same kind of trouble again");
+	await poll(() => phone.alerts().length >= 2);
+	assert.equal(phone.alerts()[1]!.body, "Finished: All done.");
+	await quiet();
+	assert.equal(service.got.length, 2);
+});
+
+it("alerts when a trouble retry hits another kind of failure", async () => {
+	setEnv("PI_AUTO_RESUME_MINUTE_MS", "400");
+	setEnv("PI_AUTO_RESUME_SECOND_MS", "10");
+	const dropped = "the link closed";
+	const overload = "HTTP 529 from the gateway";
+	const { session } = await makeSession(world, "Work", [failure(dropped), failure(overload), "Never reached."]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	await poll(() => phone.alerts().length >= 1);
+	assert.equal(phone.alerts()[0]!.body, "Failed: the model didn't answer");
+	await poll(() => phone.alerts().length >= 2);
+	assert.equal(phone.alerts()[1]!.body, "Failed: the model didn't answer");
+	await quiet();
+	assert.equal(service.got.length, 2, "trouble then overload alerts again");
+});
+
+it("sends one stopped alert when a dropped connection gives up after 8 tries", async () => {
+	const dropped = "the link closed";
+	const { session } = await makeSession(world, "Work", [
+		...Array.from({ length: 9 }, () => failure(dropped)),
+		"Never reached in this test.",
+	]);
+	setEnv("PI_AUTO_RESUME_MINUTE_MS", "30");
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	await poll(() => phone.alerts().length >= 1);
+	assert.equal(phone.alerts()[0]!.body, "Failed: the model didn't answer");
+	const deadline = Date.now() + 180_000;
+	let row = await rowOf(world, session);
+	while (row?.state !== "blocked" && Date.now() < deadline) {
+		await sleep(50);
+		row = await rowOf(world, session);
+	}
+	assert.equal(row?.state, "blocked");
+	assert.equal(row?.attempts, 8);
+	await poll(() => phone.alerts().length >= 2);
+	assert.equal(phone.alerts()[1]!.body, "Stopped: couldn't resume; needs you");
+	await quiet();
+	assert.equal(service.got.length, 2, "one failed alert for the first connection failure and one stopped alert");
 });

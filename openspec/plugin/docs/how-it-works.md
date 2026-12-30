@@ -26,7 +26,7 @@ When the main checkout has a `PLAN.md`, the Plan lists its milestones, open work
 changes and specs each task names. It expects `## Milestones` bullets (`- **P1 — Title.** purpose`), task blocks
 (`**P1 tasks**`), a `## Status` table and an `## Open work` table. Anything else shows as the raw file.
 
-## How agents are matched to changes
+## How agents are matched to changes and plan tasks
 
 An agent is put on a change by where it works or by its name:
 
@@ -39,9 +39,15 @@ An agent is put on a change by where it works or by its name:
 - A name may name more than one change: unrelated hits all show (a name mentioning `dock-4` and `dock-42` marks both).
   Only where one hit lies inside another on whole dash-separated words do they compete: the change the checkout is for
   wins, else the longer name.
+- PLAN.md task ids count as things an agent can be on by the same rules, with a worktree's folder or branch as well as
+  the names above, matched case-folded on whole dash-separated words. With no change folder yet, the Now chip shows the
+  task id and opens its page in the Plan, the task row in its milestone carries the mark, and the task's page lists the
+  agents. Once a change folder (or one the task id is a prefix of) exists, it is the same mark, never two. A name that is
+  a task id's prefix (`harbor-9-brie` for `HARBOR-9-BRIEF`), or a bare milestone (`HARBOR-9`), does not match it.
 
-**Name sessions and subagents `<change>-<role>`** — for example `harbor-7-developer`, `harbor-7-reviewer` — so a
-subagent lands on its change wherever it works. A session named after its change (`HARBOR-7 Developer`) marks it too.
+**Name sessions and subagents `<change>-<role>` or `<task>-<role>`** — for example `harbor-7-developer`,
+`harbor-7-reviewer`, `harbor-9-brief-writer` — so a subagent lands on its change or task wherever it works. A session
+named after it (`HARBOR-7 Developer`, `HARBOR-9 Brief`) marks it too.
 
 ## What each button writes
 

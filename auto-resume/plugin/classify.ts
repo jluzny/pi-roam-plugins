@@ -5,8 +5,12 @@ import { type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
 /** A stated reset further ahead than this is not believed: a monthly one can't exceed 31 days. */
 export const RESET_AHEAD_MS = 32 * 24 * 60 * 60 * 1000;
 
-/** What a failed run's text says: a limit to wait out, an overload to retry, or nothing to resume for. */
-export type Verdict = "limit" | "overload" | "never";
+/** What a failed run's text says: a limit to wait out, an overload to retry, a server or connection trouble to retry
+ * on fixed intervals, or nothing to resume for. */
+export type Verdict = "limit" | "overload" | "trouble" | "never";
+
+/** Which kind of trouble a failed run's text describes. */
+export type TroubleCause = "connection" | "server";
 
 /** The classification: the verdict and, for a limit whose text states one, its reset time. */
 export type Classification = { readonly verdict: Verdict; readonly resetAt?: EpochMs };
@@ -20,8 +24,8 @@ const LIMITS_FIRST = [
 	"chatgpt usage limit",
 ];
 
-/** Texts that are never resumed: authentication, context, and billing or credit problems. */
-const NEVER = [
+/** Texts the old classifier never resumed: checked first, so limits and overloads keep their old results. */
+const NEVER_FIRST = [
 	"context window",
 	"context length",
 	"invalid api key",
@@ -46,12 +50,171 @@ const NEVER = [
 	"subscription_sharing_workplace_individual_usage_limit_exceeded",
 ];
 
+/** New never texts: checked after limits and overloads, so a real limit that mentions one still pauses. */
+const NEVER_NEW = [
+	"context too long",
+	"context_length_exceeded",
+	"maximum context",
+	"prompt is too long",
+	"input is too long",
+	"too many tokens",
+	"content policy",
+	"content_policy",
+	"content filter",
+	"content_filter",
+	"content filtering",
+	"policy violation",
+	"violates our usage polic",
+	"safety system",
+	"safety block",
+	"blocked by safety",
+	"moderation",
+	"invalid request",
+	"invalid_request",
+	"bad request",
+	"certificate",
+	"self signed",
+	"self-signed",
+	"self_signed",
+	"cert_",
+	"err_tls",
+	"tls_cert",
+	"unable to verify",
+	"unable_to_verify",
+	"issuer_cert",
+	"depth_zero",
+	"ssl routines",
+	"sslv3",
+	"cancelled",
+	"canceled",
+	"aborted by",
+	"request was aborted",
+	"request aborted",
+	"this operation was aborted",
+	"abort was called",
+	"user aborted",
+];
+
+/** Standalone HTTP statuses that are a server error worth retrying. 529 is an overload (checked before). */
+const SERVER_STATUSES = [500, 502, 503, 504, 520, 524] as const;
+
+/** Standalone HTTP statuses that mean a client problem: never retried (401/402/403 keep the old status check). */
+const NEVER_STATUSES = [400, 404, 413, 422] as const;
+
+/** Texts that describe a server-side error. */
+const SERVER_TEXT = [
+	"server_error",
+	"server error",
+	"internal server error",
+	"internal error",
+	"bad gateway",
+	"service unavailable",
+	"gateway timeout",
+	"upstream request failed",
+	"temporarily unavailable",
+];
+
+/** Texts that describe a dropped or failed connection, including every provider stream's end text in pi-ai. */
+const CONNECTION_TEXT = [
+	"econnreset",
+	"etimedout",
+	"eai_again",
+	"enotfound",
+	"econnrefused",
+	"econnaborted",
+	"enetunreach",
+	"ehostunreach",
+	"epipe",
+	"getaddrinfo",
+	"socket hang up",
+	"fetch failed",
+	"premature close",
+	"the link closed",
+	"nghttp2_internal_error",
+	"err_http2_stream_error",
+	"stream closed with error code",
+	"stream closed before response.completed",
+	"stream disconnected before completion",
+	"ended without a stop reason",
+	"stream ended before message_stop",
+	"stream ended before a terminal response event",
+	"stream ended before interaction.completed",
+	"stream ended without a finish reason",
+	"stream ended without finish_reason",
+	"stream ended without a terminal event",
+	"ended without a finish reason",
+	"websocket closed",
+	"websocket error",
+	"websocket idle timeout",
+	"connection error",
+	"response has no body",
+	"response with no body",
+	"no response body",
+	"connection reset",
+	"connection refused",
+	"connection closed",
+	"connection lost",
+	"connection aborted",
+	"network error",
+	"network_error",
+	"other side closed",
+	"upstream connect",
+	"reset before headers",
+	"timed out",
+	"due to timeout",
+	"request timeout",
+	"connection timeout",
+	"timeout exceeded",
+	"timeout error",
+	"timeout waiting",
+	"read timeout",
+	"write timeout",
+	"socket timeout",
+	"header timeout",
+	"connect timeout",
+];
+
 /** Texts that mean the request was throttled or a quota is spent. */
 const LIMITS = [/usage limit/i, /rate[ _-]limit/i, /too many requests/i, /quota (?:exceeded|exhausted)/i];
 
-/** A status code as a number of its own: not inside a word, identifier or comma-grouped number. */
-function status(text: string, code: number): boolean {
+/** The old status pattern for 401, 402, 403, 429 and 529, kept exactly as 923b818 had it. */
+function oldStatus(text: string, code: number): boolean {
 	return new RegExp(`(?<![a-z0-9_,])${code}(?![a-z0-9_])`, "i").test(text);
+}
+
+/** A new status code as a standalone number: not inside a word, identifier, decimal or grouped number. */
+function standaloneStatus(text: string, code: number): boolean {
+	return new RegExp(`(?<![a-z0-9_.,-])${code}(?![a-z0-9_]|,\\d|\\.\\d)`, "i").test(text);
+}
+
+/** A server status with a status context (start, HTTP/status/error label or JSON status field), not a count. */
+function serverStatus(text: string, code: number): boolean {
+	const prefix =
+		'(?:^\\s*|["\'([{\\]]\\s*|\\b(?:http(?:\\s+status)?|status(?:\\s+code)?|error(?:\\s+code)?|code|response|returned|received)\\b\\s*[:=]?\\s*|"?status"?\\s*:\\s*|"?code"?\\s*:\\s*)';
+	return new RegExp(`${prefix}${code}(?![a-z0-9_]|,\\d|\\.\\d)`, "i").test(text);
+}
+
+/** Whether `text` carries `api_error` as a word of its own. */
+function apiError(text: string): boolean {
+	return /(?<![a-z0-9_])api_error(?![a-z0-9_])/i.test(text);
+}
+
+/** Whether `text` describes a server-side server error. */
+function serverTrouble(text: string): boolean {
+	return SERVER_STATUSES.some((code) => serverStatus(text, code)) || apiError(text) || hasAny(text, SERVER_TEXT);
+}
+
+/** Whether `text` describes a dropped connection or failed request transport. */
+function connectionTrouble(text: string): boolean {
+	const trimmed = text.trim();
+	if (/^terminated(?::|$)/i.test(trimmed) || /:\s*terminated$/i.test(trimmed)) return true;
+	if (/^(?:request\s+|connection\s+|operation\s+)?timeout$/i.test(trimmed)) return true;
+	return hasAny(text, CONNECTION_TEXT);
+}
+
+/** Which kind of trouble `text` describes (a server error if it has one, else a connection failure). */
+export function troubleCause(text: string): TroubleCause {
+	return serverTrouble(text) ? "server" : "connection";
 }
 
 /** A billing problem, not a mere link or path to a billing page in another error's text. */
@@ -171,10 +334,19 @@ export function classify(text: string, provider: string, now: EpochMs): Classifi
 	const limit = (): Classification => (resetAt === undefined ? { verdict: "limit" } : { verdict: "limit", resetAt });
 	if (hasAny(text, LIMITS_FIRST)) return limit();
 	if (provider === "radius" && resetAt !== undefined) return { verdict: "limit", resetAt };
-	if (hasAny(text, NEVER) || billingProblem(text) || status(text, 401) || status(text, 402) || status(text, 403))
+	if (
+		hasAny(text, NEVER_FIRST) ||
+		billingProblem(text) ||
+		oldStatus(text, 401) ||
+		oldStatus(text, 402) ||
+		oldStatus(text, 403)
+	)
 		return { verdict: "never" };
-	if (text.toLowerCase().includes("at capacity") || text.toLowerCase().includes("overloaded") || status(text, 529))
+	if (text.toLowerCase().includes("at capacity") || text.toLowerCase().includes("overloaded") || oldStatus(text, 529))
 		return { verdict: "overload" };
-	if (LIMITS.some((pattern) => pattern.test(text)) || status(text, 429)) return limit();
+	if (LIMITS.some((pattern) => pattern.test(text)) || oldStatus(text, 429)) return limit();
+	if (hasAny(text, NEVER_NEW) || NEVER_STATUSES.some((code) => standaloneStatus(text, code)))
+		return { verdict: "never" };
+	if (serverTrouble(text) || connectionTrouble(text)) return { verdict: "trouble" };
 	return { verdict: "never" };
 }

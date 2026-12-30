@@ -3,22 +3,99 @@
 Eight plugins for [Pi Roam](https://pi.dev/roam): get told when an agent needs you, let work go on after a usage limit,
 and see your project's plan beside the chat.
 
-![A project's plan open beside a chat](docs/images/openspec.png)
-
 ## The plugins
 
-| Plugin | What it does for you | You need |
-| --- | --- | --- |
-| **[Alerts](alerts/plugin/README.md)** | Tells your phone and computer when an agent needs you, fails or finishes, also when Pi isn't open | Pi over https |
-| **[Auto-resume](auto-resume/plugin/README.md)** | Continues a session by itself once your plan's usage limit resets | |
-| **[OpenSpec](openspec/plugin/README.md)** | Shows a project's plan, its progress and who is working on it | the `openspec` command |
-| **[Agent switcher](switcher/plugin/README.md)** | Ctrl+Tab between sessions and subagents | |
-| **[Task list](tasks/plugin/README.md)** | Gives each session a checklist you and the agent share | |
-| **[Early compaction](compaction/plugin/README.md)** | Summarizes long conversations sooner, at a size you choose | |
-| **[Web tools](web-tools/plugin/README.md)** | Lets agents search the web and read pages | a Tavily or Exa key |
-| **[Maki memory](maki-memory/plugin/README.md)** | Gives agents project notes they keep between sessions, shared with [maki](https://github.com/tontinton/maki) | |
+<table>
+<tr>
+<td width="300"><a href="alerts/plugin/README.md"><img src="docs/images/alerts.png" width="280" alt="Alerts settings with three devices"></a></td>
+<td>
 
-They don't depend on each other. Use all of them or only a few.
+**[Alerts](alerts/plugin/README.md)**
+
+Your phone or computer tells you when an agent needs you, fails or finishes, also when Pi isn't open.
+
+*Needs Pi over https.*
+
+</td>
+</tr>
+<tr>
+<td width="300"><a href="auto-resume/plugin/README.md"><img src="docs/images/auto-resume.png" width="280" alt="Paused until 19:55, with Resume now and Cancel"></a></td>
+<td>
+
+**[Auto-resume](auto-resume/plugin/README.md)**
+
+A session stopped by a usage limit or a dropped connection goes on by itself.
+
+</td>
+</tr>
+<tr>
+<td width="300"><a href="openspec/plugin/README.md"><img src="docs/images/openspec.png" width="280" alt="A change with 2 of 5 tasks done"></a></td>
+<td>
+
+**[OpenSpec](openspec/plugin/README.md)**
+
+A project's plan beside the chat: what is done, what is next and who is working on it.
+
+*Needs the `openspec` command.*
+
+</td>
+</tr>
+<tr>
+<td width="300"><a href="switcher/plugin/README.md"><img src="docs/images/switcher.png" width="280" alt="A list of sessions, one needs you"></a></td>
+<td>
+
+**[Agent switcher](switcher/plugin/README.md)**
+
+Ctrl+Tab between sessions and subagents. Those that need you stand out.
+
+</td>
+</tr>
+<tr>
+<td width="300"><a href="tasks/plugin/README.md"><img src="docs/images/tasks.png" width="280" alt="A checklist beside a chat"></a></td>
+<td>
+
+**[Task list](tasks/plugin/README.md)**
+
+A checklist for each session that you and the agent share.
+
+</td>
+</tr>
+<tr>
+<td width="300"><a href="compaction/plugin/README.md"><img src="docs/images/compaction.png" width="280" alt="Summarize after 400,000 tokens"></a></td>
+<td>
+
+**[Early compaction](compaction/plugin/README.md)**
+
+Long conversations are summarized sooner, at a size you choose.
+
+</td>
+</tr>
+<tr>
+<td width="300"><a href="web-tools/plugin/README.md"><img src="docs/images/web-tools.png" width="280" alt="An answer with linked sources"></a></td>
+<td>
+
+**[Web tools](web-tools/plugin/README.md)**
+
+Agents can search the web and read pages.
+
+*Needs a Tavily or Exa key.*
+
+</td>
+</tr>
+<tr>
+<td width="300"><a href="maki-memory/plugin/README.md"><img src="docs/images/maki-memory.png" width="280" alt="A list of project notes"></a></td>
+<td>
+
+**[Maki memory](maki-memory/plugin/README.md)**
+
+Project notes that agents keep between sessions, shared with [maki](https://github.com/tontinton/maki).
+
+</td>
+</tr>
+</table>
+
+Press a picture for more. The plugins don't depend on each other: use all of them or only a few. The pictures show an
+invented project.
 
 ## Install
 
@@ -37,31 +114,6 @@ This adds all eight. Turn off the ones you don't want on the **Plugins** page.
 > Plugins run with the same rights as Pi itself. Look through the code before you install it, here and anywhere else.
 
 To stay on a version you have checked, add its commit: `git:github.com/jluzny/pi-roam-plugins@<commit>`.
-
-## What it looks like
-
-<table>
-<tr>
-<td width="62%" valign="top">
-
-**Auto-resume** waits for the limit to reset, then continues.
-
-<img src="docs/images/auto-resume.png" alt="Under the message box: Paused until 18:36, with Resume now and Cancel">
-
-**Agent switcher** opens with Ctrl+Tab.
-
-<img src="switcher/docs/switcher.png" alt="A list of sessions; one of them needs you">
-
-</td>
-<td width="38%" valign="top">
-
-**Alerts** reach every device you choose.
-
-<img src="docs/images/alerts.png" alt="The Alerts settings on a phone">
-
-</td>
-</tr>
-</table>
 
 ## Help and changes
 

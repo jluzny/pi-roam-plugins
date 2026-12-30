@@ -95,16 +95,17 @@ export type Spec = Static<typeof Spec>;
  * A project's plan file (`<main checkout>/PLAN.md`): where it is and a `stamp` that differs whenever the file changed
  * (see `Change`).
  */
-export const PlanFile = obj({ path: Path, stamp: str() });
+export const PlanFile = obj({ path: Path, stamp: str(), tasks: opt(arr(str())) });
 
 /** A project's plan file (see `PlanFile`). */
 export type PlanFile = Static<typeof PlanFile>;
 
 /**
- * A checkout of the project: its folder (the worktree's own, above an OpenSpec root in a subfolder) and the open changes
- * it is for (none: the main folder, or a worktree named like no change).
+ * A checkout of the project: its folder (the worktree's own, above an OpenSpec root in a subfolder), the open changes
+ * it is for (none: the main folder, or a worktree named like no change), and, for a worktree, its folder's name and
+ * branch.
  */
-export const Checkout = obj({ folder: Path, changes: arr(str()) });
+export const Checkout = obj({ folder: Path, changes: arr(str()), worktree: opt(str()), branch: opt(str()) });
 
 /** A checkout of the project (see `Checkout`). */
 export type Checkout = Static<typeof Checkout>;
@@ -112,7 +113,7 @@ export type Checkout = Static<typeof Checkout>;
 /**
  * A project's OpenSpec: its name, the root its folder leads to, the main checkout's root (`main`), the store it came
  * from (`""`: none), how many worktrees were read, its open changes (newest first), archived ones (newest first) and
- * main specs; `live`: it is read again whenever a file changes (else, on a network drive, only when asked); `commands`: the `/opsx-…` commands are installed in the asked folder; `plan`: the main checkout's `PLAN.md`, when there is one and the reader may see it.
+ * main specs; `live`: it is read again whenever a file changes (else, on a network drive, only when asked); `commands`: the `/opsx-…` commands are installed in the asked folder; `plan`: the main checkout's `PLAN.md`, with its task ids (for who is working on what), when there is one and the reader may see it.
  */
 export const Project = obj({
 	kind: lit("ready"),

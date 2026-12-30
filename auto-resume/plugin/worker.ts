@@ -38,7 +38,7 @@ import {
 	SessionSettings,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { StopsDoc } from "@earendil-works/pi-roam/v1/worker/sessions";
-import { classify } from "./classify.ts";
+import { classify, troubleCause } from "./classify.ts";
 import { type FailureReport, Reports, Resume, ResumeNote, type ResumeOutcome } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { autoResumePlugin } from "./plugin.ts";
@@ -111,7 +111,12 @@ export default defineFacet((host) => {
 					};
 					const now = epochNow();
 					const label = providerInfo(args.provider, held.value).label;
-					const text = messages("note", new Date(args.from).toISOString(), label, new Date(now).toISOString());
+					const text = messages(
+						args.cause === "connection" ? "noteConnection" : args.cause === "server" ? "noteServer" : "note",
+						new Date(args.from).toISOString(),
+						label,
+						new Date(now).toISOString(),
+					);
 					context.abortSignal?.throwIfAborted();
 					const noted = await conversation.commit(async (tx) => {
 						const state = await check(tx);
@@ -121,7 +126,12 @@ export default defineFacet((host) => {
 							requestId: noteRequest,
 							entry: {
 								kind: ResumeNote.kind,
-								data: { from: args.from, now, ...(args.automatic === true ? { automatic: true } : {}) },
+								data: {
+									from: args.from,
+									now,
+									...(args.automatic === true ? { automatic: true } : {}),
+									...(args.cause === undefined ? {} : { cause: args.cause }),
+								},
 								model: [{ role: "user", content: [{ type: "text", text }], timestamp: now }],
 							},
 						});
@@ -150,6 +160,7 @@ export default defineFacet((host) => {
 		{
 			admit: (_params, principal) =>
 				constant(principal.kind === "server" ? allow({}) : deny("auto-resume: the server only resumes a worker")),
+			accepts: { 1: { methods: { go: { args: (args) => args } } } },
 		},
 	);
 
@@ -217,6 +228,7 @@ export default defineFacet((host) => {
 					model: model.modelId as ModelId,
 					failedAt: now,
 					verdict: classified.verdict,
+					...(classified.verdict === "trouble" ? { cause: troubleCause(text) } : {}),
 					silent,
 					...(classified.resetAt === undefined ? {} : { resetAt: classified.resetAt }),
 				},
@@ -259,7 +271,7 @@ export default defineFacet((host) => {
 export async function quietRepeat(
 	end: RunEnd,
 	api: RunEndApi,
-	verdict: "limit" | "overload",
+	verdict: "limit" | "overload" | "trouble",
 	providerType: string,
 	context: Context,
 ): Promise<boolean> {
@@ -307,13 +319,13 @@ export async function quietRepeat(
 	}
 }
 
-/** Whether the failure just before entry `before` was a limit or an overload (`undefined`: none found). */
+/** Whether the failure just before entry `before` was a limit, an overload or trouble (`undefined`: none found). */
 async function previousFailureVerdict(
 	api: RunEndApi,
 	before: EntryRecord["id"],
 	providerType: string,
 	context: Context,
-): Promise<"limit" | "overload" | undefined> {
+): Promise<"limit" | "overload" | "trouble" | undefined> {
 	let cursor: Readonly<Record<string, unknown>> | undefined;
 	for (;;) {
 		const page = await api.entries(

@@ -32,6 +32,7 @@ import {
 	type World,
 	waitRow,
 } from "./fixture.ts";
+import { OldReports } from "./old-contracts.ts";
 
 let world: World;
 
@@ -279,4 +280,61 @@ it("lets a viewer read the row but not act, and lets no agent or viewer change t
 		"an agent cannot change the setting",
 	);
 	assert.equal(await switchOn(world), true, "the setting is still on");
+});
+
+it("waits 1 minute for a trouble row without reading usage and with no reset", async () => {
+	setEnv("PI_AUTO_RESUME_MINUTE_MS", "1000");
+	let reads = 0;
+	setUsage(async () => {
+		reads++;
+		return { kind: "open" };
+	});
+	const { session } = await makeIdleSession();
+	const before = epochNow();
+	await reportFailure(
+		world,
+		session,
+		report({
+			failedAt: before,
+			resetAt: epochOf(before + 60_000),
+			verdict: "trouble",
+			cause: "connection",
+		} as Partial<FailureReport>),
+	);
+	const row = await waitRow(world, session, (r) => r != null);
+	assert.ok(row !== null);
+	assert.equal(row.state, "waiting");
+	assert.equal(row.resetAt, 0, "a trouble row never keeps a stated reset");
+	assert.ok(row.sendAt >= before + 1000, "1 minute = 1000 ms at this timing");
+	assert.ok(row.sendAt < before + 1600, "not the 5 minute limit interval");
+	await sleep(100);
+	assert.equal(reads, 0, "no usage read is made for a trouble row");
+	assert.equal((await rowOf(world, session))?.attempts, 0);
+});
+
+it("accepts a version 1 worker's failure report", async () => {
+	const { session } = await makeIdleSession();
+	const reset = epochOf(epochNow() + 60_000);
+	const worker = await world.t.client({ kind: "worker", session }, context);
+	await worker.root(async (ctx) => {
+		const reports = await ctx.get(OldReports, {});
+		await reports.failed(
+			{
+				conversation: "1" as ConversationKey,
+				task: 1,
+				first: 1,
+				byPerson: true,
+				provider: PROVIDER,
+				model: MODEL,
+				failedAt: epochOf(epochNow()),
+				resetAt: reset,
+				verdict: "limit",
+			},
+			ctx,
+		);
+	}, context);
+	const row = await waitRow(world, session, (r) => r != null);
+	assert.ok(row !== null);
+	assert.equal(row.resetAt, reset, "the version 1 report reached the new store");
+	assert.equal(row.state, "waiting");
 });

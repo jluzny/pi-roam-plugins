@@ -59,9 +59,9 @@ Ordinary folders, linked to their upstream's history. Keep their `LICENSE` (the 
 - Everything deeper goes to `<name>/plugin/docs/<topic>.md`: how it works, exact rules, formats, limits, tests. Pi's agents
   read these by topic (`pi__docs__tools__read`, id `<plugin name>:<topic>`), so start each with a `# Title` and one short
   paragraph, and use headings that say what follows.
-- Pictures show invented data, are cropped to the point, and have alt text. Keep them in the plugin's `docs/`; the root
-  README's are in `docs/images/`.
-- In subtrees keep upstream's README unless ours differs a lot, as each change makes the next merge harder.
+- Each plugin has one large picture on its page (`<name>/plugin/docs/screenshot.png`, 1600 px wide) and a small one on the
+  root README (`docs/images/<name>.png`, 640x480). They show invented data, in the light theme, and have alt text.
+- In subtrees keep upstream's README, but for the picture, unless ours differs a lot: each change makes merges harder.
 - `mnemosyne/` is retired: kept for its history and tests, not in `chord.plugins`, so no Pi installs it.
 - After a Pi Roam update look first at `switcher`, which reads marks in Pi's own page.
 
