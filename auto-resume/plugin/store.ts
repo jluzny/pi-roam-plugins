@@ -8,6 +8,7 @@ import {
 	EpochMs,
 	epochNow,
 	epochOf,
+	epochPlus,
 	eq,
 	type FacetHost,
 	int,
@@ -31,8 +32,10 @@ import { UsageSources } from "./contract.server.ts";
 import { FailureReport, PausedRow, type PausedState, Resume, type ResumeOutcome } from "./contract.ts";
 import { autoResumePlugin } from "./plugin.ts";
 import {
+	keepMs,
 	keptOut,
 	laneMs,
+	MAX_ATTEMPTS,
 	movedInLane,
 	nextLook,
 	oldestFirst,
@@ -41,7 +44,6 @@ import {
 	type Reading,
 	retriedRow,
 	sameLane,
-	sentRow,
 	timerCapMs,
 	timingFromEnv,
 	usageMs,
@@ -154,6 +156,109 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				return null;
 			}, ctx);
 
+		type Claimed = { readonly row: PausedRow; readonly previous: PausedRow };
+
+		/**
+		 * Claims `expected` in one transaction just before a call to the worker: the switch is on, the row exists, has the
+		 * same task and may be claimed. An automatic claim counts its attempt here; Resuming now never counts one.
+		 */
+		const claimRow = (expected: PausedRow, manual: boolean, ctx: Ctx<PiRoamPrincipal>): Promise<Claimed | null> =>
+			self.tx(async (tx) => {
+				const setting = await tx.draft(kept);
+				if (!setting.on) return null;
+				const current = await tx.get(table, keyOf(expected));
+				if (current === undefined || current.task !== expected.task) return null;
+				if (manual) {
+					if (current.state === "sent") return null;
+				} else {
+					if (current.state !== "waiting") return null;
+					if (current.attempts >= MAX_ATTEMPTS) {
+						tx.put(table, { ...current, state: "blocked", nextAt: epochOf(0) });
+						return null;
+					}
+				}
+				const claimed: PausedRow = {
+					...current,
+					attempts: manual ? current.attempts : current.attempts + 1,
+					state: "sent",
+					nextAt: epochPlus(epochNow(), keepMs(timings())),
+				};
+				tx.put(table, claimed);
+				return { row: claimed, previous: current };
+			}, ctx);
+
+		/** Puts `next` back if the row is still this claim (same task, marked sent). */
+		const replaceClaim = (claimed: Claimed, next: PausedRow, ctx: Ctx<PiRoamPrincipal>) =>
+			self.tx(async (tx) => {
+				const current = await tx.get(table, keyOf(claimed.row));
+				if (current === undefined || current.task !== claimed.row.task || current.state !== "sent") return false;
+				tx.put(table, next);
+				return true;
+			}, ctx);
+
+		/** The worker was never reached: no resume could have been sent, so give an automatic attempt back. */
+		const restoreUnreached = (claimed: Claimed, counted: boolean, ctx: Ctx<PiRoamPrincipal>) => {
+			const now = epochNow();
+			const next = counted
+				? retriedRow(claimed.previous, now, timings())
+				: { ...claimed.previous, state: claimed.previous.state };
+			return replaceClaim(claimed, next, ctx);
+		};
+
+		/** The call was started and its answer lost: the attempt stands; the row waits again, spaced out. */
+		const restoreLost = (claimed: Claimed, counted: boolean, ctx: Ctx<PiRoamPrincipal>) => {
+			const now = epochNow();
+			let next: PausedRow;
+			if (!counted) {
+				next = claimed.previous;
+			} else if (claimed.row.attempts >= MAX_ATTEMPTS) {
+				next = { ...claimed.previous, attempts: claimed.row.attempts, state: "blocked", nextAt: epochOf(0) };
+			} else {
+				next = {
+					...retriedRow({ ...claimed.previous, attempts: claimed.row.attempts }, now, timings()),
+					state: "waiting",
+				};
+			}
+			return replaceClaim(claimed, next, ctx);
+		};
+
+		type Attempt =
+			| { readonly kind: "outcome"; readonly outcome: ResumeOutcome }
+			| { readonly kind: "unreached" }
+			| { readonly kind: "lost" };
+
+		/** Holds the session's worker, then asks it to resume `row`; tells a hold that failed from a lost answer. */
+		const attemptGo = async (row: PausedRow, ctx: Ctx<PiRoamPrincipal>): Promise<Attempt> => {
+			const held = await ctx.get(Resume, { session: row.session }).then(
+				(worker) => ({ ok: true as const, worker }),
+				(error: unknown) => {
+					if (ctx.abortSignal?.aborted === true) throw error;
+					return { ok: false as const };
+				},
+			);
+			if (!held.ok) return { kind: "unreached" };
+			try {
+				const outcome = await held.worker.go(
+					{
+						conversation: row.conversation,
+						task: row.task,
+						provider: row.provider,
+						model: row.model,
+						from: row.failedAt,
+					},
+					ctx,
+				);
+				return { kind: "outcome", outcome };
+			} catch (error) {
+				if (ctx.abortSignal?.aborted === true) throw error;
+				return { kind: "lost" };
+			}
+		};
+
+		/** Makes a claimed row stay sent for its 24 hours, if it is still this claim. */
+		const keepClaim = (claimed: Claimed, ctx: Ctx<PiRoamPrincipal>) =>
+			replaceClaim(claimed, { ...claimed.row, nextAt: epochPlus(epochNow(), keepMs(timings())) }, ctx);
+
 		/** Reads a provider's usage for `model`, from a test's source or the live endpoints. */
 		const readUsageLive = async (
 			provider: ProviderId,
@@ -221,21 +326,6 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			return { kind: "wait", at: epochOf(at + usageMs(t)) };
 		};
 
-		const go = (row: PausedRow, ctx: Ctx<PiRoamPrincipal>): Promise<ResumeOutcome> => {
-			return ctx.get(Resume, { session: row.session }).then((worker) =>
-				worker.go(
-					{
-						conversation: row.conversation,
-						task: row.task,
-						provider: row.provider,
-						model: row.model,
-						from: row.failedAt,
-					},
-					ctx,
-				),
-			);
-		};
-
 		const check = async (ctx: Ctx<PiRoamPrincipal>) => {
 			wakeRequested = false;
 			const t = timings();
@@ -300,22 +390,29 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					await replaceRow(first, answer.row, ctx);
 					continue;
 				}
+				// Archive may have landed while the look was waiting: do not claim a row of an archived session.
+				const archived = await things.archivedOf({ workspaces: [first.session] }, ctx);
+				if (archived[0] === undefined || archived[0].archived) {
+					await dropRow(first, ctx);
+					continue;
+				}
+				const claimed = await claimRow(first, false, ctx);
+				if (claimed === null) continue;
 				const attempted = epochNow();
 				laneAt.set(laneKey, attempted);
 				const laneUntil = epochOf(attempted + interval);
 				for (const other of laneRows.slice(1)) {
 					if (other.nextAt <= attempted) await replaceRow(other, { ...other, nextAt: laneUntil }, ctx);
 				}
-				let outcome: ResumeOutcome;
-				try {
-					outcome = await go(first, ctx);
-				} catch (error) {
-					if (ctx.abortSignal?.aborted === true) throw error;
-					await replaceRow(first, retriedRow(first, epochNow(), t), ctx);
-					continue;
+				const result = await attemptGo(claimed.row, ctx);
+				if (result.kind === "outcome") {
+					if (result.outcome === "sent") await keepClaim(claimed, ctx);
+					else await dropRow(claimed.row, ctx);
+				} else if (result.kind === "unreached") {
+					await restoreUnreached(claimed, true, ctx);
+				} else {
+					await restoreLost(claimed, true, ctx);
 				}
-				if (outcome === "sent") await replaceRow(first, sentRow(first, epochNow(), true, t), ctx);
-				else await dropRow(first, ctx);
 			}
 			const latest = await self.tx((tx) => allRows(tx), ctx);
 			const now1 = epochNow();
@@ -400,20 +497,21 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 			resumeNow: ({ session, conversation }, ctx) =>
 				asServer(async (root) => {
-					const t = timings();
 					const row = await self.tx((tx) => tx.get(table, keyOf({ session, conversation })), root);
 					if (row === undefined || row.state === "sent") return null;
-					const outcome = await go(row, root);
-					if (outcome === "sent") {
-						await self.tx(async (tx) => {
-							const current = await tx.get(table, keyOf({ session, conversation }));
-							if (current !== undefined && current.task === row.task) {
-								tx.put(table, sentRow(current, epochNow(), false, t));
-							}
-						}, root);
+					const claimed = await claimRow(row, true, root);
+					if (claimed === null) return null;
+					const result = await attemptGo(claimed.row, root);
+					if (result.kind !== "outcome") {
+						if (result.kind === "unreached") await restoreUnreached(claimed, false, root);
+						else await restoreLost(claimed, false, root);
+						throw new Error("auto-resume: the resume call failed");
+					}
+					if (result.outcome === "sent") {
+						await keepClaim(claimed, root);
 						wake();
 					} else {
-						await dropRow(row, root);
+						await dropRow(claimed.row, root);
 						wake();
 					}
 					return null;

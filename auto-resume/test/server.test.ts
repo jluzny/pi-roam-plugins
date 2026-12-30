@@ -105,7 +105,7 @@ it("a failure in one provider and model leaves another lane's send time alone", 
 		b.session,
 		report({ task: 1, provider: "provider-b" as ProviderId, model: "model-b" as ModelId }),
 	);
-	const before = await waitRow(world, b.session, (r) => r?.seenClosed);
+	const before = await waitRow(world, b.session, (r) => r?.seenClosed === true);
 	assert.ok(before !== null);
 	const day = 24 * 60 * 60 * 1000;
 	await reportFailure(

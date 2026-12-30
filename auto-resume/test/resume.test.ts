@@ -3,8 +3,14 @@
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
-import { epochNow, type SessionId, withTicks } from "@earendil-works/pi-roam/v1";
-import { within } from "@earendil-works/pi-roam/v1/testing";
+import {
+	BACKGROUND_CONTEXT as context,
+	epochNow,
+	type SessionId,
+	type WorkspaceId,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
 import { Pause, ResumeNote } from "../plugin/contract.ts";
 import {
 	as,
@@ -16,10 +22,12 @@ import {
 	rowOf,
 	sendAsPerson,
 	setEnv,
+	setSwitch,
 	setUsage,
 	sleep,
 	startWorld,
 	stopWorld,
+	switchOn,
 	type World,
 	waitRow,
 } from "./fixture.ts";
@@ -50,15 +58,19 @@ it("resumes at the reset after the worker stopped", async () => {
 	assert.ok(sent !== null);
 	assert.equal(sent.attempts, 1, "an automatic resume counts one attempt");
 	let entries = await entriesOf<{ kind?: string }>(world, world.owner, session);
+	const deadline = Date.now() + 8_000;
+	while (
+		(!entries.some((entry) => entry.kind === ResumeNote.kind) ||
+			!entries.some((entry) => JSON.stringify(entry).includes("Continuing."))) &&
+		Date.now() < deadline
+	) {
+		await sleep(100);
+		entries = await entriesOf<{ kind?: string }>(world, world.owner, session);
+	}
 	assert.ok(
 		entries.some((entry) => entry.kind === ResumeNote.kind),
 		"the note was placed",
 	);
-	const deadline = Date.now() + 8_000;
-	while (!entries.some((entry) => JSON.stringify(entry).includes("Continuing.")) && Date.now() < deadline) {
-		await sleep(100);
-		entries = await entriesOf<{ kind?: string }>(world, world.owner, session);
-	}
 	assert.ok(
 		entries.some((entry) => JSON.stringify(entry).includes("Continuing.")),
 		"the continued run answered",
@@ -138,6 +150,75 @@ it("one session probes in a lane; if it fails, both wait", async () => {
 	assert.ok(afterB !== null);
 	assert.equal(afterB.attempts, 0, "the second session has not been sent");
 	assert.equal(afterB.state, "waiting");
+});
+
+it("stops a resume whose look was waiting when it is cancelled, switched off or archived", async () => {
+	setEnv("PI_AUTO_RESUME_MINUTE_MS", "1");
+	setEnv("PI_AUTO_RESUME_SECOND_MS", "1");
+	const limit = "429 GoUsageLimitError: You have reached your monthly usage limit. Limit: monthly.";
+	const scenarios = [
+		{
+			name: "Cancel",
+			stop: async (session: SessionId, _workspace: WorkspaceId) => {
+				await as(world, world.owner, async (ctx) => {
+					const ref = await ctx.get(Pause, { session, conversation: "1" as never });
+					await withTicks(ref, "send")!.cancel(ctx);
+				});
+			},
+		},
+		{
+			name: "switching off",
+			stop: async (_session: SessionId, _workspace: WorkspaceId) => {
+				await setSwitch(world, world.owner, false);
+			},
+		},
+		{
+			name: "archiving",
+			stop: async (_session: SessionId, workspace: WorkspaceId) => {
+				await (await thingsStore(world.t.host, context)).setArchived(
+					{ parent: world.home, workspace, archived: true },
+					context,
+				);
+			},
+		},
+	];
+	for (const scenario of scenarios) {
+		const made = await makeSession(world, scenario.name, [failure(limit), say("Continuing.")]);
+		const started = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		let reads = 0;
+		setUsage(async (provider) => {
+			if (provider !== made.provider) return { kind: "none" };
+			reads++;
+			if (reads === 1) return { kind: "closed", resetAt: (epochNow() + 500) as never };
+			started.resolve();
+			await release.promise;
+			return { kind: "open" };
+		});
+		await sendAsPerson(world, world.owner, made.session, "Do the work.");
+		await started.promise;
+		const waiting = await rowOf(world, made.session);
+		assert.ok(waiting !== null, `${scenario.name}: the row is waiting while the look is blocked`);
+		await scenario.stop(made.session, made.workspace);
+		release.resolve();
+		if (scenario.name === "archiving") {
+			await sleep(1200);
+			assert.equal(await rowOf(world, made.session), null, "archiving: the waiting row is dropped");
+		} else {
+			await sleep(1200);
+			const entries = await entriesOf<{ kind?: string }>(world, world.owner, made.session);
+			assert.equal(
+				entries.some((entry) => entry.kind === ResumeNote.kind),
+				false,
+				`${scenario.name}: no note`,
+			);
+			assert.equal(JSON.stringify(entries).includes("Continuing."), false, `${scenario.name}: no continued run`);
+		}
+		if (scenario.name === "switching off") {
+			await setSwitch(world, world.owner, true);
+			assert.equal(await switchOn(world), true);
+		}
+	}
 });
 
 void within;
