@@ -35,8 +35,8 @@ export const AutoResumeSettings = autoResumePlugin.thing("settings", {
 	seed: { name: "Auto-resume", input: {} },
 });
 
-/** What a paused conversation is doing: waiting for its window, sent (kept 24 hours for the count), or stopped. */
-export const PausedState = oneOf("waiting", "sent", "blocked");
+/** What a paused conversation is doing: waiting for its window, sending, sent (kept 24 hours for the count), or stopped. */
+export const PausedState = oneOf("waiting", "sending", "sent", "blocked");
 export type PausedState = Static<typeof PausedState>;
 
 /** One paused conversation, keyed by session and conversation. Never holds an error text, prompt or token. */

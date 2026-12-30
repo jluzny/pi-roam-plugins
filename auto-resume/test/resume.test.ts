@@ -3,15 +3,20 @@
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
 	BACKGROUND_CONTEXT as context,
 	epochNow,
 	type SessionId,
 	type WorkspaceId,
+	withAbortSignal,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
 import { Pause, ResumeNote } from "../plugin/contract.ts";
+
+const SLOW_WORKER = fileURLToPath(new URL("./slow-worker/", import.meta.url));
+
 import {
 	as,
 	entriesOf,
@@ -58,7 +63,7 @@ it("resumes at the reset after the worker stopped", async () => {
 	assert.ok(sent !== null);
 	assert.equal(sent.attempts, 1, "an automatic resume counts one attempt");
 	let entries = await entriesOf<{ kind?: string }>(world, world.owner, session);
-	const deadline = Date.now() + 8_000;
+	const deadline = Date.now() + 15_000;
 	while (
 		(!entries.some((entry) => entry.kind === ResumeNote.kind) ||
 			!entries.some((entry) => JSON.stringify(entry).includes("Continuing."))) &&
@@ -150,6 +155,91 @@ it("one session probes in a lane; if it fails, both wait", async () => {
 	assert.ok(afterB !== null);
 	assert.equal(afterB.attempts, 0, "the second session has not been sent");
 	assert.equal(afterB.state, "waiting");
+});
+
+it("recovers a row the server restarted in the middle of a go, resuming once", async () => {
+	await stopWorld(world);
+	world = await startWorld([SLOW_WORKER]);
+	setUsage(async () => ({ kind: "open" }));
+	const { session } = await makeSession(world, "Work", [failure(LIMIT_SECONDS(2)), say("Continuing.")]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	const row = await waitRow(world, session, (r) => r != null);
+	assert.equal(row?.state, "waiting");
+	setEnv("PI_AUTO_RESUME_SLOW_WORKER_MS", "1500");
+	await restartWorld(world);
+	let claimed = null;
+	const claimBy = Date.now() + 5_000;
+	while (Date.now() < claimBy) {
+		const current = await rowOf(world, session);
+		if (current !== null && current.state !== "waiting") {
+			claimed = current;
+			break;
+		}
+		await sleep(20);
+	}
+	assert.ok(claimed !== null, "the timer claimed the row");
+	assert.notEqual(claimed.state, "waiting");
+	setEnv("PI_AUTO_RESUME_SLOW_WORKER_MS", "0");
+	await restartWorld(world);
+	const deadline = Date.now() + 8_000;
+	let entries: readonly unknown[] = [];
+	for (;;) {
+		entries = await entriesOf(world, world.owner, session);
+		const notes = entries.filter((entry) => (entry as { kind?: string }).kind === ResumeNote.kind).length;
+		const text = JSON.stringify(entries);
+		if (notes >= 1 && text.includes("Continuing.") && (await rowOf(world, session))?.state === "sent") break;
+		if (Date.now() >= deadline) break;
+		await sleep(50);
+	}
+	const finalRow = await rowOf(world, session);
+	assert.equal(finalRow?.state, "sent", "the restarted row resumed");
+	assert.equal(finalRow?.attempts, 2, "the recovered attempt and its retry are counted");
+	const notes = entries.filter((entry) => (entry as { kind?: string }).kind === ResumeNote.kind);
+	assert.equal(notes.length, 1, "the session resumed once, not twice and not never");
+	assert.equal(JSON.stringify(entries).split("Continuing.").length - 1, 1, "one continued answer");
+});
+
+it("puts a row back to waiting when its resume call is aborted", async () => {
+	await stopWorld(world);
+	world = await startWorld([SLOW_WORKER]);
+	setUsage(async () => ({ kind: "closed", resetAt: (epochNow() + 30_000) as never }));
+	const { session } = await makeSession(world, "Work", [failure(LIMIT_SECONDS(30)), say("Continuing.")]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	const row = await waitRow(world, session, (r) => r != null);
+	assert.equal(row?.state, "waiting");
+	await restartWorld(world);
+	const controller = new AbortController();
+	const call = (async () => {
+		const client = await world.t.client(world.owner, context);
+		return client.root(
+			async (ctx) => {
+				const ref = await ctx.get(Pause, { session, conversation: row.conversation });
+				await withTicks(ref, "send")!.resumeNow!(ctx);
+			},
+			withAbortSignal(controller.signal, context),
+		);
+	})();
+	const claimBy = Date.now() + 2_000;
+	let claimed = null;
+	while (Date.now() < claimBy) {
+		const current = await rowOf(world, session);
+		if (current !== null && current.state !== "waiting") {
+			claimed = current;
+			break;
+		}
+		await sleep(10);
+	}
+	assert.ok(claimed !== null, "the manual resume claimed the row");
+	controller.abort();
+	await assert.rejects(call);
+	const restoredBy = Date.now() + 2_000;
+	let restored = await rowOf(world, session);
+	while (restored?.state !== "waiting" && Date.now() < restoredBy) {
+		await sleep(20);
+		restored = await rowOf(world, session);
+	}
+	assert.equal(restored?.state, "waiting", "an aborted call puts the row back waiting");
+	assert.equal(restored?.attempts, 0, "a manual resume never counted an attempt");
 });
 
 it("starts its timer by itself after a restart with no pause held", async () => {

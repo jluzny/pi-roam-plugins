@@ -3,6 +3,7 @@
 import {
 	and,
 	awaitWithContext,
+	BACKGROUND_CONTEXT as background,
 	bool,
 	type Context,
 	type Ctx,
@@ -205,7 +206,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				const current = await tx.get(table, keyOf(expected));
 				if (current === undefined || current.task !== expected.task) return null;
 				if (manual) {
-					if (current.state === "sent") return null;
+					if (current.state === "sent" || current.state === "sending") return null;
 				} else {
 					if (current.state !== "waiting") return null;
 					if (current.attempts >= MAX_ATTEMPTS) {
@@ -216,18 +217,18 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				const claimed: PausedRow = {
 					...current,
 					attempts: manual ? current.attempts : current.attempts + 1,
-					state: "sent",
+					state: "sending",
 					nextAt: epochPlus(epochNow(), keepMs(timings())),
 				};
 				tx.put(table, claimed);
 				return { row: claimed, previous: current };
 			}, ctx);
 
-		/** Puts `next` back if the row is still this claim (same task, marked sent). */
+		/** Puts `next` back if the row is still this claim (same task, marked sending). */
 		const replaceClaim = (claimed: Claimed, next: PausedRow, ctx: Ctx<PiRoamPrincipal>) =>
 			self.tx(async (tx) => {
 				const current = await tx.get(table, keyOf(claimed.row));
-				if (current === undefined || current.task !== claimed.row.task || current.state !== "sent") return false;
+				if (current === undefined || current.task !== claimed.row.task || current.state !== "sending") return false;
 				tx.put(table, next);
 				return true;
 			}, ctx);
@@ -261,7 +262,8 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		type Attempt =
 			| { readonly kind: "outcome"; readonly outcome: ResumeOutcome }
 			| { readonly kind: "unreached" }
-			| { readonly kind: "lost" };
+			| { readonly kind: "lost" }
+			| { readonly kind: "aborted"; readonly error: unknown };
 
 		/** Holds the session's worker, then asks it to resume `row`; tells a hold that failed from a lost answer. */
 		const attemptGo = async (row: PausedRow, ctx: Ctx<PiRoamPrincipal>): Promise<Attempt> => {
@@ -269,16 +271,24 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			const controller = new AbortController();
 			inFlight.set(key, { session: row.session, controller });
 			const timeout = timeoutFromEnv("PI_AUTO_RESUME_GO_MS", GO_TIMEOUT_MS);
-			const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeout)]);
+			const timeoutSignal = AbortSignal.timeout(timeout);
+			const signal =
+				ctx.abortSignal === undefined
+					? AbortSignal.any([controller.signal, timeoutSignal])
+					: AbortSignal.any([controller.signal, timeoutSignal, ctx.abortSignal]);
 			const waiting = withAbortSignal(signal, ctx);
 			const calling = withAbortSignal(signal, ctx) as typeof ctx;
+			const aborted = (error: unknown): Attempt => ({
+				kind: "aborted",
+				error: error ?? ctx.abortSignal?.reason ?? new Error("auto-resume: the resume call was aborted"),
+			});
 			try {
 				const holding = ctx.get(Resume, { session: row.session }, { readyTimeout: timeout });
 				const held = await awaitWithContext(holding, waiting).then(
 					(worker) => ({ ok: true as const, worker }),
 					(error: unknown) => {
-						if (ctx.abortSignal?.aborted === true) throw error;
-						return { ok: false as const };
+						if (ctx.abortSignal?.aborted === true) return { ok: false as const, error };
+						return { ok: false as const, error };
 					},
 				);
 				if (!held.ok) {
@@ -286,10 +296,14 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						(ref) => ref.release(),
 						() => {},
 					);
+					if (ctx.abortSignal?.aborted === true) return aborted(held.error);
 					return { kind: "unreached" };
 				}
 				try {
-					if (signal.aborted) return { kind: "unreached" };
+					if (signal.aborted) {
+						if (ctx.abortSignal?.aborted === true) return aborted(ctx.abortSignal.reason);
+						return { kind: "unreached" };
+					}
 					try {
 						const outcome = await held.worker.go(
 							{
@@ -303,7 +317,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						);
 						return { kind: "outcome", outcome };
 					} catch (error) {
-						if (ctx.abortSignal?.aborted === true) throw error;
+						if (ctx.abortSignal?.aborted === true) return aborted(error);
 						return { kind: "lost" };
 					}
 				} finally {
@@ -317,7 +331,11 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 
 		/** Makes a claimed row stay sent for its 24 hours, if it is still this claim. */
 		const keepClaim = (claimed: Claimed, ctx: Ctx<PiRoamPrincipal>) =>
-			replaceClaim(claimed, { ...claimed.row, nextAt: epochPlus(epochNow(), keepMs(timings())) }, ctx);
+			replaceClaim(
+				claimed,
+				{ ...claimed.row, state: "sent", nextAt: epochPlus(epochNow(), keepMs(timings())) },
+				ctx,
+			);
 
 		/** Reads a provider's usage windows, from a test's source or the live endpoints, within its read deadline. */
 		const readUsageLive = async (
@@ -450,6 +468,10 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					if (other.nextAt <= attempted) await replaceRow(other, { ...other, nextAt: laneUntil }, ctx);
 				}
 				const result = await attemptGo(claimed.row, ctx);
+				if (result.kind === "aborted") {
+					await asServer((root) => restoreLost(claimed, true, root), background);
+					throw result.error;
+				}
 				if (result.kind === "outcome") {
 					if (result.outcome === "sent") await keepClaim(claimed, ctx);
 					else await dropRow(claimed.row, ctx);
@@ -465,7 +487,25 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			else schedule.dueAt(nextLook(latest, now1, t));
 		};
 
+		/** Rows left in `sending` by a stopped server have no call under way: let the timer try again. */
+		const recoverSending = (ctx: Ctx<PiRoamPrincipal>) =>
+			self.tx(async (tx) => {
+				const rows = await allRows(tx);
+				const now = epochNow();
+				for (const row of rows) {
+					if (row.state !== "sending") continue;
+					tx.put(table, { ...row, state: "waiting", nextAt: epochOf(now) });
+				}
+				return null;
+			}, ctx);
+
 		self.onLive(async (context) => {
+			try {
+				await asServer((root) => recoverSending(root), context);
+			} catch (error) {
+				if (context.abortSignal?.aborted === true) throw error;
+				reportError("auto-resume: recovering sending rows", error, context);
+			}
 			schedule.dueAt(0);
 			await schedule.run(async (ctx) => {
 				try {
@@ -551,10 +591,14 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			resumeNow: ({ session, conversation }, ctx) =>
 				asServer(async (root) => {
 					const row = await self.tx((tx) => tx.get(table, keyOf({ session, conversation })), root);
-					if (row === undefined || row.state === "sent") return null;
+					if (row === undefined || row.state === "sent" || row.state === "sending") return null;
 					const claimed = await claimRow(row, true, root);
 					if (claimed === null) return null;
 					const result = await attemptGo(claimed.row, root);
+					if (result.kind === "aborted") {
+						await asServer((cleanup) => restoreLost(claimed, false, cleanup), background);
+						throw result.error;
+					}
 					if (result.kind !== "outcome") {
 						if (result.kind === "unreached") await restoreUnreached(claimed, false, root);
 						else await restoreLost(claimed, false, root);

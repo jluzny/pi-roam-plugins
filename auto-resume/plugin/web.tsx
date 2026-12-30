@@ -68,7 +68,7 @@ function PauseChip({
 	if (hold.kind !== "ready") return null;
 	const { row } = hold.held.data;
 	// Only while the session's conversation is failed: a person's new message or a successful run hides the chip at once.
-	if (row === null || row.state === "sent") return null;
+	if (row === null || row.state === "sent" || row.state === "sending") return null;
 	if (workspace.kind !== "ready" || workspace.held.data.activity.attention !== "failed") return null;
 	const text =
 		row.state === "blocked"
