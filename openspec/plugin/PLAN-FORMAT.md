@@ -118,11 +118,15 @@ Each task gets a computed state, shown on its row and its page:
 - **in development**: a worktree is for its change folder, or is named for the task when it has no folder.
 - **done**: its change folder is archived and every box in it is ticked.
 - **archived, N boxes unticked**: its change folder is archived with boxes left unticked; it is not called done.
+- **archived, no task list**: its change folder is archived but has no tasks (`tasks.md` missing or no boxes), so no
+  ticked list confirms it; it is not called done.
 - **no folder**: no change folder matches it, no Open work row names it and no worktree is for it. It is never shown as
   open or as blocking by itself.
 
-The change folder is matched by the task ID (see **Names** below); the `Open-work folders` row adds only the folders
-named differently (for example `runtime-platform` for `P4-R5`). The hand-written `## Status` stays the milestone's own
+The change folder is matched by the task ID (see **Names** below), with the longest matching task id winning when one
+id is a prefix of another (`P1-A1-b` over `P1-A1`). The `Open-work folders` row adds only the folders named differently
+(for example `runtime-platform` for `P4-R5`): ids before a change link in one `;` segment pair with that folder, and
+an explicit open folder there wins over an archived folder the id matches. The hand-written `## Status` stays the milestone's own
 state and drives its bar; `## Open work` keeps its badges, and the waits the dependency phrases and `Depends on:` state
 stay as written. A task whose state is done or no folder does not become open because of its milestone's Status.
 
@@ -136,9 +140,14 @@ Write `Depends on:` in the task line before its spec link, or on an indented con
 ```
 
 - The ids are separated by commas, semicolons or `and`; the period ends the field. The rest of the line stays the task's
-  text.
+  text. The field starts at a line start or after a sentence end; prose such as `Read the Depends on: lines` is not a
+  field.
+- Each id starts with a capital letter or digit and has a digit or dash (so `then test it` after a comma is prose, not
+  an id). Ids may be bold (`**P1-A1**`), the label bold (`**Depends on:**`), and ids backticked. Ranges expand as in
+  Open work (`P1-A1..A3`). A field may wrap after the colon or a separator onto an indented continuation line.
 - A field naming an id that is not a task in the plan is listed as a warning with its line. A task that names itself or
-  a cycle (P1-A1 waits for P1-A2 and P1-A2 waits for P1-A1) is listed too.
+  a cycle (P1-A1 waits for P1-A2 and P1-A2 waits for P1-A1) is listed too; a `Depends on:` that names no readable id
+  warns instead of disappearing.
 - The old phrases above still work; a phrase naming an unknown id is ignored silently so ordinary prose never warns.
 - Warnings show at the top of the Plan view and in `plan-check`.
 
@@ -156,7 +165,10 @@ Normal prose never warns; only lines that look like plan content do:
   listed; the line is read, but in the wrong milestone.
 - **Tables:** a row with too few cells, a Status row whose first cell isn't a milestone id, and a table with no `|---|`
   rule under its header.
-- **Dependencies:** an unknown id or a cycle in `Depends on:` (see above).
+- **Dependencies:** an unknown id, a field with no readable id, or a cycle in `Depends on:` (see above).
+- **Duplicates:** a task id written twice (the second line's warning names the first line).
+
+A UTF-8 BOM before the file and fenced code blocks do not hide the plan; code inside fences is not read as tasks.
 
 ## `plan-check` in a terminal
 

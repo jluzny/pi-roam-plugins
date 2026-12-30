@@ -4,7 +4,6 @@
 // phrases PLAN.md states, and links resolve to paths relative to the project root.
 
 const H2 = /^##\s+(.+?)\s*$/;
-const LINK = /\[([^\]\n]+)\]\(([^()\s]+)\)/g;
 // One ID pattern for task bullets, dependency phrases, Open work and warnings: a word of letters, digits, `.` and `-`
 // starting with a letter or digit. In running text an ID starts with a capital letter or digit and its trailing sentence
 // dots and dashes are left out.
@@ -31,6 +30,11 @@ function withoutFences(lines: readonly string[]): string[] {
 const ID_IN_TEXT = String.raw`[A-Z0-9][A-Za-z0-9.-]*`;
 const ID_AT_START = new RegExp(String.raw`^${ID_IN_TEXT}`);
 const ARCHIVE_DATE = /^\d{4}-\d{2}-\d{2}-/;
+/** The most slices one range may expand to; a bigger range stays a literal id rather than run out of memory. */
+const RANGE_LIMIT = 1000;
+/** A field's id token: the shared id pattern, read without a backtracking regex. */
+const FIELD_ID = /^[A-Za-z0-9][A-Za-z0-9.-]*/;
+const DEPENDS_WORD = /\bdepends on\b/gi;
 
 /** A markdown link in PLAN.md: its text and its href, as written. */
 export type Link = { text: string; href: string };
@@ -75,21 +79,69 @@ export type Plan = {
 	warnings: PlanWarning[];
 };
 
+/** One markdown link found in text, with where it sits. */
+type LinkMatch = { text: string; href: string; at: number; end: number };
+
+/**
+ * Markdown links in text, left to right, without a regex that can backtrack on long prose: `[text](href)`, with a
+ * non-empty text without `]` or a newline and an href without `(`, `)` or whitespace.
+ */
+function linkMatches(source: string): LinkMatch[] {
+	const out: LinkMatch[] = [];
+	let at = 0;
+	while (at < source.length) {
+		const open = source.indexOf("[", at);
+		if (open < 0) break;
+		let close = -1;
+		let newline = -1;
+		for (let i = open + 1; i < source.length; i++) {
+			const char = source[i] ?? "";
+			if (char === "\n") {
+				newline = i;
+				break;
+			}
+			if (char === "]") {
+				close = i;
+				break;
+			}
+		}
+		if (close < 0) {
+			at = newline >= 0 ? newline + 1 : source.length;
+			continue;
+		}
+		if (close === open + 1 || source[close + 1] !== "(") {
+			at = close + 1;
+			continue;
+		}
+		let end = close + 2;
+		while (end < source.length) {
+			const char = source[end] ?? "";
+			if (char === ")" || char === "(" || /\s/.test(char)) break;
+			end++;
+		}
+		if (source[end] === ")" && end > close + 2) {
+			out.push({
+				text: source.slice(open + 1, close),
+				href: source.slice(close + 2, end),
+				at: open,
+				end: end + 1,
+			});
+			at = end + 1;
+		} else {
+			at = close + 2;
+		}
+	}
+	return out;
+}
+
 /** Markdown links in one line or block, in order; the first href wins. */
 export function linksIn(text: string | null | undefined): Link[] {
 	const out: Link[] = [];
 	const seen = new Set<string>();
-	const source = String(text ?? "");
-	LINK.lastIndex = 0;
-	let match = LINK.exec(source);
-	while (match !== null) {
-		const linkText = match[1] ?? "";
-		const href = match[2] ?? "";
-		if (!seen.has(href)) {
-			seen.add(href);
-			out.push({ text: linkText, href });
-		}
-		match = LINK.exec(source);
+	for (const link of linkMatches(String(text ?? ""))) {
+		if (seen.has(link.href)) continue;
+		seen.add(link.href);
+		out.push({ text: link.text, href: link.href });
 	}
 	return out;
 }
@@ -205,15 +257,37 @@ function idAtStart(text: string): string | null {
 
 /** `P5-L1..L3` or `P4-QR5..QR8` taken apart, when the right side names the same letters as the left. */
 function rangeOf(id: string): { prefix: string; from: number; to: number } | null {
-	const match = /^(.*?)(\d+)\.\.([A-Za-z][A-Za-z-]*)(\d+)$/.exec(id);
-	if (!match) return null;
-	const prefix = match[1] ?? "";
-	const from = Number(match[2]);
-	const right = (match[3] ?? "").replace(/-+$/, "");
-	const to = Number(match[4]);
-	const left = /([A-Za-z]+)-?$/.exec(prefix)?.[1] ?? "";
-	if (right === "" || right.toLowerCase() !== left.toLowerCase()) return null;
+	const dots = id.indexOf("..");
+	if (dots <= 0 || dots + 2 >= id.length) return null;
+	const left = id.slice(0, dots);
+	const right = id.slice(dots + 2);
+	let cut = left.length;
+	while (cut > 0 && /[0-9]/.test(left[cut - 1] ?? "")) cut--;
+	if (cut === left.length) return null;
+	const prefix = left.slice(0, cut);
+	const from = Number(left.slice(cut));
+	let lettersEnd = 0;
+	while (lettersEnd < right.length && /[A-Za-z-]/.test(right[lettersEnd] ?? "")) lettersEnd++;
+	if (lettersEnd === 0) return null;
+	const rightLetters = right.slice(0, lettersEnd).replace(/-+$/, "");
+	const toText = right.slice(lettersEnd);
+	if (!/^[0-9]+$/.test(toText)) return null;
+	const leftLetters = /([A-Za-z]+)-?$/.exec(prefix)?.[1] ?? "";
+	if (rightLetters === "" || rightLetters.toLowerCase() !== leftLetters.toLowerCase()) return null;
+	const to = Number(toText);
+	if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to)) return null;
 	return { prefix, from, to };
+}
+
+/** One id or a range expanded to each id; a range past the cap stays one literal id. */
+function expandId(id: string): string[] {
+	const range = rangeOf(id);
+	if (range === null) return [id];
+	if (range.from > range.to) return [`${range.prefix}${range.from}`];
+	if (range.to - range.from > RANGE_LIMIT) return [id];
+	const out: string[] = [];
+	for (let n = range.from; n <= range.to; n++) out.push(`${range.prefix}${n}`);
+	return out;
 }
 
 /**
@@ -230,14 +304,7 @@ export function idsIn(text: string | null | undefined): string[] {
 		out.push(id);
 	};
 	for (const { id } of idTokens(String(text ?? ""))) {
-		const range = rangeOf(id);
-		if (range && range.from <= range.to) {
-			for (let n = range.from; n <= range.to; n++) add(`${range.prefix}${n}`);
-		} else if (range) {
-			add(`${range.prefix}${range.from}`);
-		} else {
-			add(id);
-		}
+		for (const one of expandId(id)) add(one);
 	}
 	return out;
 }
@@ -250,9 +317,10 @@ export function idsIn(text: string | null | undefined): string[] {
 function itemFolders(text: string | null | undefined): FolderItem[] {
 	const out: FolderItem[] = [];
 	for (const part of String(text ?? "").split(";")) {
-		const link = linksIn(part).find((candidate) => classifyLink(candidate.href).kind === "change");
+		const link = linkMatches(part).find((candidate) => classifyLink(candidate.href).kind === "change");
 		if (!link) continue;
-		const ids = idsIn(part);
+		// Only the ids written before the change link belong to the folder; ids after it are prose or other mentions.
+		const ids = idsIn(part.slice(0, link.at));
 		if (!ids.length) continue;
 		const classified = classifyLink(link.href);
 		if (classified.kind === "change") out.push({ ids, name: classified.id });
@@ -266,73 +334,210 @@ function itemFolders(text: string | null | undefined): FolderItem[] {
  * line that is only a link has no summary.
  */
 export function dropTrailingLinks(text: string | null | undefined): string {
-	return String(text ?? "")
-		.replace(/(?:\s*\[[^\]\n]+\]\([^()\s]+\))+\s*$/, "")
-		.trimEnd();
+	let out = String(text ?? "").trimEnd();
+	for (;;) {
+		const end = out.length;
+		if (end === 0 || out[end - 1] !== ")") break;
+		let openParen = -1;
+		for (let i = end - 2; i >= 0; i--) {
+			const char = out[i] ?? "";
+			if (char === "(") {
+				openParen = i;
+				break;
+			}
+			if (char === ")" || /\s/.test(char)) break;
+		}
+		if (openParen < 0 || end - 1 - (openParen + 1) === 0 || out[openParen - 1] !== "]") break;
+		let open = -1;
+		for (let i = openParen - 2; i >= 0; i--) {
+			const char = out[i] ?? "";
+			if (char === "[") {
+				open = i;
+				break;
+			}
+			if (char === "]" || char === "\n") break;
+		}
+		if (open < 0 || openParen - 1 - (open + 1) === 0) break;
+		out = out.slice(0, open).replace(/\s+$/, "");
+	}
+	return out.trimEnd();
+}
+
+/** One line of a task as written: its text and its line in PLAN.md (1-based), or null. */
+type TaskLineText = { text: string; line: number | null };
+
+/** A field's id token at `at`, wrapped in bold, emphasis or backticks when so written. */
+function readFieldId(raw: string, at: number): { id: string; next: number; terminator: boolean } | null {
+	let pos = at;
+	let close: string | null = null;
+	if (raw.startsWith("**", pos)) {
+		close = "**";
+		pos += 2;
+	} else if (raw.startsWith("__", pos)) {
+		close = "__";
+		pos += 2;
+	} else if (raw[pos] === "`") {
+		close = "`";
+		pos += 1;
+	}
+	const token = FIELD_ID.exec(raw.slice(pos));
+	if (!token) return null;
+	const rawId = token[0];
+	let after = pos + rawId.length;
+	if (close !== null) {
+		if (!raw.startsWith(close, after)) return null;
+		after += close.length;
+	}
+	const id = rawId.replace(/[.-]+$/, "");
+	if (id === "" || !/^[A-Z0-9]/.test(id) || !/[0-9-]/.test(id)) return null;
+	let terminator = rawId.slice(id.length).includes(".");
+	let next = after;
+	if (close !== null && raw[next] === ".") {
+		terminator = true;
+		next += 1;
+	}
+	return { id, next, terminator };
+}
+
+/** The next `Depends on:` label in `raw` at a field position (line start or after a sentence end). */
+function findDependsField(raw: string, from: number): { start: number; afterColon: number } | null {
+	DEPENDS_WORD.lastIndex = from;
+	let match = DEPENDS_WORD.exec(raw);
+	while (match !== null) {
+		let pos = match.index + match[0].length;
+		while (raw[pos] === "*" || raw[pos] === "_") pos++;
+		if (raw[pos] !== ":") {
+			match = DEPENDS_WORD.exec(raw);
+			continue;
+		}
+		pos++;
+		while (raw[pos] === "*" || raw[pos] === "_") pos++;
+		if (pos < raw.length && !/\s/.test(raw[pos] ?? "")) {
+			match = DEPENDS_WORD.exec(raw);
+			continue;
+		}
+		let start = match.index;
+		while (start > 0 && (raw[start - 1] === "*" || raw[start - 1] === "_")) start--;
+		const prevNl = start > 0 ? raw.lastIndexOf("\n", start - 1) : -1;
+		const before = raw.slice(prevNl + 1, start).trimEnd();
+		if (before === "" || /[.!?;:]$/.test(before)) {
+			let removeStart = start;
+			while (removeStart > prevNl + 1 && /[ \t]/.test(raw[removeStart - 1] ?? "")) removeStart--;
+			return { start: removeStart, afterColon: pos };
+		}
+		match = DEPENDS_WORD.exec(raw);
+	}
+	return null;
 }
 
 /**
- * A task line or continuation line without its `Depends on: P1-A1, P1-A2.` field: the ids it named and the rest of the
- * line. The field runs through the ids, their `,`/`;`/`and` separators and the period that ends it; a link after it
- * stays. Prose without one stays as written.
+ * A task's lines joined and read: its text without any `Depends on:` fields, the ids those fields name (ranges expanded
+ * as in Open work) with the line each was written on, and malformed fields that name no id as warnings. Fields may wrap
+ * over a continuation line after the colon or a separator; ids may be bold, emphasized or backticked.
  */
-function takeDepends(text: string): { ids: string[]; rest: string } {
-	const ids: string[] = [];
-	let rest = text;
+function parseTaskLines(entries: readonly TaskLineText[]): {
+	text: string;
+	depends: TaskDependency[];
+	notes: PlanWarning[];
+} {
+	if (entries.length === 0) return { text: "", depends: [], notes: [] };
+	const raw = entries.map((entry) => entry.text).join("\n");
+	const starts: { at: number; line: number | null }[] = [];
+	let offset = 0;
+	for (const entry of entries) {
+		starts.push({ at: offset, line: entry.line });
+		offset += entry.text.length + 1;
+	}
+	const lineAt = (at: number): number | null => {
+		let line: number | null = entries[0]?.line ?? null;
+		for (const start of starts) {
+			if (start.at > at) break;
+			line = start.line;
+		}
+		return line;
+	};
+	const depends: TaskDependency[] = [];
+	const notes: PlanWarning[] = [];
+	const spans: { start: number; end: number }[] = [];
 	let search = 0;
-	const field = /\bdepends on:/gi;
-	const ID_HERE = new RegExp(String.raw`^${PLAN_ID}`);
 	for (;;) {
-		field.lastIndex = search;
-		const match = field.exec(rest);
-		if (!match) break;
-		let pos = match.index + match[0].length;
-		let fieldEnd = pos;
-		let any = false;
+		const label = findDependsField(raw, search);
+		if (label === null) break;
+		let cursor = label.afterColon;
+		let first = true;
+		let lastEnd = cursor;
+		let fieldEnd = -1;
 		for (;;) {
-			const gap = /^\s*/.exec(rest.slice(pos))?.[0] ?? "";
-			pos += gap.length;
-			const char = rest[pos] ?? "";
-			if (char === "," || char === ";") {
-				pos += 1;
-				continue;
-			}
-			if (any && /^and\b/i.test(rest.slice(pos)) && /^\s/.test(rest.slice(pos + 3))) {
-				pos += 3;
-				continue;
-			}
-			const token = ID_HERE.exec(rest.slice(pos));
-			if (!token) break;
-			const raw = token[0];
-			const id = raw.replace(/[.-]+$/, "");
-			if (id === "") break;
-			ids.push(id);
-			any = true;
-			const idEnd = pos + id.length;
-			const trailing = raw.slice(id.length);
-			pos += raw.length;
-			fieldEnd = idEnd;
-			if (trailing !== "") {
-				fieldEnd = pos;
+			const gap = /^\s+/.exec(raw.slice(cursor))?.[0]?.length ?? 0;
+			const at = cursor + gap;
+			const id = readFieldId(raw, at);
+			if (id === null) {
+				if (first) notes.push({ line: lineAt(label.start), reason: "Depends on: names no task id" });
 				break;
 			}
-			const next = rest.slice(pos);
-			if (/^\s*[,;]/.test(next) || /^\s+and\b/i.test(next)) continue;
+			for (const one of expandId(id.id)) depends.push({ id: one, line: lineAt(at) });
+			first = false;
+			lastEnd = id.next;
+			if (id.terminator) {
+				fieldEnd = id.next;
+				break;
+			}
+			let p = id.next;
+			while (raw[p] === " " || raw[p] === "\t") p++;
+			if (raw[p] === ".") {
+				fieldEnd = p + 1;
+				break;
+			}
+			if (raw[p] === "," || raw[p] === ";") {
+				const afterSep = p + 1;
+				const sepGap = /^\s+/.exec(raw.slice(afterSep))?.[0]?.length ?? 0;
+				const nextAt = afterSep + sepGap;
+				if (readFieldId(raw, nextAt) !== null) {
+					cursor = nextAt;
+					continue;
+				}
+				fieldEnd = lastEnd;
+				break;
+			}
+			if (/^and\b/i.test(raw.slice(p)) && /\s/.test(raw[p + 3] ?? "")) {
+				const andGap = /^\s+/.exec(raw.slice(p + 3))?.[0]?.length ?? 0;
+				const nextAt = p + 3 + andGap;
+				if (readFieldId(raw, nextAt) !== null) {
+					cursor = nextAt;
+					continue;
+				}
+				fieldEnd = lastEnd;
+				break;
+			}
+			fieldEnd = lastEnd;
 			break;
 		}
-		if (!any) {
-			search = match.index + match[0].length;
+		if (fieldEnd < 0 || fieldEnd < label.start) {
+			search = label.afterColon;
 			continue;
 		}
-		rest = `${rest.slice(0, match.index)}${rest.slice(fieldEnd)}`.replace(/\s+/g, " ").trim();
-		search = 0;
+		spans.push({ start: label.start, end: fieldEnd });
+		search = fieldEnd;
 	}
-	return { ids, rest };
+	let rest = raw;
+	for (const span of [...spans].sort((a, b) => b.start - a.start)) {
+		rest = rest.slice(0, span.start) + rest.slice(span.end);
+	}
+	const text = rest
+		.split("\n")
+		.map((line) => line.replace(/\s+/g, " ").trim())
+		.filter((line) => line !== "")
+		.join(" ");
+	return { text, depends, notes };
 }
 
 /** PLAN.md as the Plan pages read it: milestones with their tasks, Status, Open work, and the section names present. */
 export function parsePlan(text: string | null | undefined): Plan {
-	const lines = withoutFences(String(text ?? "").split(/\r?\n/));
+	const lines = withoutFences(
+		String(text ?? "")
+			.replace(/^\uFEFF/, "")
+			.split(/\r?\n/),
+	);
 	const sections = sectionNames(lines);
 	const milestones: Milestone[] = [];
 	const byId = new Map<string, Milestone>();
@@ -393,12 +598,40 @@ export function parsePlan(text: string | null | undefined): Plan {
 		// milestone id works. An indented line continues the task above it.
 		let block: Milestone | null = null;
 		let blockGone = false;
-		let current: PlanTask | null = null;
+		let pending: { id: string; line: number | null; entries: TaskLineText[] } | null = null;
+		const seenTasks = new Map<string, number | null>();
+		const finish = (): void => {
+			if (pending === null) return;
+			const parsed = parseTaskLines(pending.entries);
+			const task: PlanTask = {
+				id: pending.id,
+				text: parsed.text,
+				links: linksIn(parsed.text),
+				line: pending.line,
+				dependsOn: parsed.depends,
+			};
+			if (block !== null) block.tasks.push(task);
+			warnings.push(...parsed.notes);
+			if (seenTasks.has(pending.id)) {
+				const first = seenTasks.get(pending.id) ?? null;
+				warnings.push({
+					line: pending.line,
+					reason:
+						first === null
+							? `duplicate task id ${pending.id}`
+							: `duplicate task id ${pending.id} (first on line ${first})`,
+				});
+			} else {
+				seenTasks.set(pending.id, pending.line);
+			}
+			pending = null;
+		};
 		for (let at = 0; at < milestoneBody.length; at++) {
 			const line = milestoneBody[at] ?? "";
 			const lineNo = milestoneFirst + at + 1;
 			const heading = /^\s*\*\*([^\s*]+)\s+(?:tasks|slices)\*\*/.exec(line);
 			if (heading) {
+				finish();
 				const name = heading[1] ?? "";
 				const found = byId.get(name) ?? null;
 				if (found === null) {
@@ -410,26 +643,26 @@ export function parsePlan(text: string | null | undefined): Plan {
 				}
 				block = found;
 				blockGone = found === null;
-				current = null;
 				continue;
 			}
 			if (/^\s*\*\*([^\s*]+)\s+(?:tasks?|slices?)\*\*/i.test(line)) {
+				finish();
 				warnings.push({ line: lineNo, reason: "task block heading reads **ID tasks** or **ID slices**" });
 				warnedLines.add(lineNo);
 				block = null;
 				blockGone = true;
-				current = null;
 				continue;
 			}
 			if (/^\s*$/.test(line)) {
-				current = null;
+				finish();
 				continue;
 			}
 			if (/^- \*\*([A-Z0-9]+) — (.+?)\.\*\*\s*(.*)$/.test(line)) {
-				current = null;
+				finish();
 				continue;
 			}
 			if (/^\s+- \*\*/.test(line)) {
+				finish();
 				if (!warnedLines.has(lineNo)) {
 					const trimmed = line.trim();
 					const bold = /^- \*\*([^*\n]+)\*\*/.exec(trimmed)?.[1]?.trim() ?? "";
@@ -441,11 +674,11 @@ export function parsePlan(text: string | null | undefined): Plan {
 						warnedLines.add(lineNo);
 					}
 				}
-				current = null;
 				continue;
 			}
 			const bullet = /^- \*\*([^*\n]+)\*\*\s*(.*)$/.exec(line);
 			if (bullet) {
+				finish();
 				const bold = (bullet[1] ?? "").trim();
 				if (!warnedLines.has(lineNo)) {
 					if (!TASK_ID.test(bold)) {
@@ -456,7 +689,6 @@ export function parsePlan(text: string | null | undefined): Plan {
 							});
 						}
 						warnedLines.add(lineNo);
-						current = null;
 						continue;
 					}
 					if (block === null) {
@@ -467,34 +699,20 @@ export function parsePlan(text: string | null | undefined): Plan {
 							});
 							warnedLines.add(lineNo);
 						}
-						current = null;
 						continue;
 					}
 				}
-				if (block === null || warnedLines.has(lineNo)) {
-					current = null;
-					continue;
-				}
-				const taken = takeDepends((bullet[2] ?? "").trim());
-				current = {
+				if (block === null || warnedLines.has(lineNo)) continue;
+				pending = {
 					id: bold,
-					text: taken.rest,
-					links: linksIn(taken.rest),
 					line: lineNo,
-					dependsOn: taken.ids.map((id) => ({ id, line: lineNo })),
+					entries: [{ text: (bullet[2] ?? "").trim(), line: lineNo }],
 				};
-				block.tasks.push(current);
 				continue;
 			}
 			if (/^\s+\S/.test(line)) {
-				if (current !== null) {
-					const taken = takeDepends(line.trim());
-					for (const id of taken.ids) current.dependsOn.push({ id, line: lineNo });
-					const more = taken.rest;
-					if (more !== "") current.text = `${current.text} ${more}`.trim();
-					for (const link of linksIn(more)) {
-						if (!current.links.some((existing) => existing.href === link.href)) current.links.push(link);
-					}
+				if (pending !== null) {
+					pending.entries.push({ text: line.trim(), line: lineNo });
 					continue;
 				}
 				if (block !== null) {
@@ -506,10 +724,15 @@ export function parsePlan(text: string | null | undefined): Plan {
 				}
 				continue;
 			}
-			current = null;
+			finish();
 		}
+		finish();
 	}
 
+	const declared = milestones.map((milestone) => milestone.id).sort((a, b) => b.length - a.length);
+	const parsedIds = new Set(milestones.flatMap((milestone) => milestone.tasks.map((task) => task.id)));
+	const outsideLooksTask = (bold: string): boolean =>
+		looksLikeTaskId(bold) && (parsedIds.has(bold) || declared.some((id) => bold === id || bold.startsWith(`${id}-`)));
 	// Task-like bullets outside `## Milestones` are plan content the reader leaves out.
 	if (milestoneBody) {
 		const inSection = new Set<number>();
@@ -518,7 +741,7 @@ export function parsePlan(text: string | null | undefined): Plan {
 			const lineNo = i + 1;
 			if (inSection.has(lineNo) || warnedLines.has(lineNo)) continue;
 			const bold = /^- \*\*([^*\n]+)\*\*(?:\s|$)/.exec(lines[i] ?? "")?.[1]?.trim() ?? "";
-			if (looksLikeTaskId(bold)) {
+			if (outsideLooksTask(bold)) {
 				warnings.push({ line: lineNo, reason: `task bullet ${bold} is outside ## Milestones` });
 				warnedLines.add(lineNo);
 			}
@@ -526,7 +749,6 @@ export function parsePlan(text: string | null | undefined): Plan {
 	}
 
 	// A task whose id names another declared milestone sits in the wrong block.
-	const declared = milestones.map((milestone) => milestone.id).sort((a, b) => b.length - a.length);
 	for (const milestone of milestones) {
 		for (const task of milestone.tasks) {
 			const other = declared.find((id) => id !== milestone.id && task.id.startsWith(`${id}-`));
@@ -750,10 +972,22 @@ function cycleWarnings(tasks: readonly PlanTask[], waits: readonly Edge[]): Plan
 		const line = numbers.length > 0 ? Math.min(...numbers) : null;
 		out.push({ line, reason: `dependency cycle: ${[...rotated, rotated[0]].join(" → ")}` });
 	};
-	const visit = (id: string): void => {
-		color.set(id, 1);
-		stack.push(id);
-		for (const edge of adj.get(id) ?? []) {
+	const visit = (root: string): void => {
+		const frames: { id: string; edges: readonly Edge[]; at: number }[] = [
+			{ id: root, edges: adj.get(root) ?? [], at: 0 },
+		];
+		color.set(root, 1);
+		stack.push(root);
+		while (frames.length > 0) {
+			const frame = frames[frames.length - 1]!;
+			if (frame.at >= frame.edges.length) {
+				frames.pop();
+				color.set(frame.id, 2);
+				stack.pop();
+				stackEdges.pop();
+				continue;
+			}
+			const edge = frame.edges[frame.at++]!;
 			const state = color.get(edge.to) ?? 0;
 			if (state === 1) {
 				const at = stack.indexOf(edge.to);
@@ -763,13 +997,12 @@ function cycleWarnings(tasks: readonly PlanTask[], waits: readonly Edge[]): Plan
 						[...stackEdges.slice(at), edge].map((one) => one.line),
 					);
 			} else if (state === 0) {
+				color.set(edge.to, 1);
+				stack.push(edge.to);
 				stackEdges.push(edge);
-				visit(edge.to);
-				stackEdges.pop();
+				frames.push({ id: edge.to, edges: adj.get(edge.to) ?? [], at: 0 });
 			}
 		}
-		stack.pop();
-		color.set(id, 2);
 	};
 	for (const task of tasks) if ((color.get(task.id) ?? 0) === 0) visit(task.id);
 	return out;
@@ -837,7 +1070,9 @@ export function planCitations<R extends { readonly name: string } = { readonly n
 export function openWorkBadges(plan: Plan | null | undefined): Record<string, string> {
 	const out: Record<string, string> = {};
 	for (const row of plan?.openWork ?? []) {
-		for (const id of row.ids ?? []) {
+		// The folder row is a mapping, not work; parenthesized ids are dependencies, not the row's work.
+		if (/^open-work folders$/i.test(String(row.who ?? "").trim())) continue;
+		for (const id of idsIn(String(row.text ?? "").replace(/\([^)]*\)/g, " "))) {
 			if (!(id in out)) out[id] = row.who;
 		}
 	}
@@ -1142,7 +1377,8 @@ export type TaskState =
 	| { readonly kind: "open"; readonly folder: string | null }
 	| { readonly kind: "development"; readonly folder: string | null }
 	| { readonly kind: "done"; readonly folder: string }
-	| { readonly kind: "archived-unticked"; readonly folder: string; readonly unticked: number };
+	| { readonly kind: "archived-unticked"; readonly folder: string; readonly unticked: number }
+	| { readonly kind: "archived-no-tasks"; readonly folder: string };
 
 /** One change folder `planTaskStates` looks at: its name, whether archived, and its checkbox counts. */
 export type FolderState = {
@@ -1167,26 +1403,44 @@ function foldedId(text: string): string {
 		.replace(/^-+|-+$/g, "");
 }
 
-/** Whether a worktree is named for one of `names` (its folder, branch or the changes it is for). */
-function worktreeNames(worktree: WorktreeState, names: readonly string[]): boolean {
-	const wanted = names.map(foldedId).filter((name) => name !== "");
-	if (wanted.length === 0) return false;
+/** Whether `shorter` lies inside `longer` on whole dash-separated words. */
+function withinWords(shorter: string, longer: string): boolean {
+	const s = foldedId(shorter);
+	const l = foldedId(longer);
+	return s !== "" && s !== l && `-${l}-`.includes(`-${s}-`);
+}
+
+/** One name a worktree may be named for: a task id or a change folder, folded for comparison. */
+type NameTarget = { key: string };
+
+/** Whether `place` names the current task or folder, with the longest matching name winning as in `working.ts`. */
+function placeMatches(place: string, current: readonly string[], targets: readonly NameTarget[]): boolean {
+	const hay = `-${place}-`;
+	const hits = targets.filter((target) => /[0-9-]/.test(target.key) && hay.includes(`-${target.key}-`));
+	if (hits.length === 0) return false;
+	const kept = hits.filter((hit) => !hits.some((other) => other !== hit && withinWords(hit.key, other.key)));
+	return kept.some((hit) => current.includes(hit.key));
+}
+
+/** Whether a worktree is for a task with ids `current` (its task id and folder) and `folderKey`. */
+function worktreeFor(
+	worktree: WorktreeState,
+	current: readonly string[],
+	folderKey: string,
+	targets: readonly NameTarget[],
+): boolean {
 	const folder = String(worktree.worktree ?? "");
 	if (folder === "") return false;
-	if ((worktree.changes ?? []).some((name) => wanted.includes(foldedId(name)))) return true;
+	if (folderKey !== "" && (worktree.changes ?? []).some((name) => foldedId(name) === folderKey)) return true;
 	const places = [
 		folder,
 		String(worktree.branch ?? "")
 			.split("/")
 			.at(-1) ?? "",
-	].map(foldedId);
-	return places.some(
-		(place) =>
-			place !== "" &&
-			wanted.some(
-				(id) => place === id || place.startsWith(`${id}-`) || place.endsWith(`-${id}`) || place.includes(`-${id}-`),
-			),
-	);
+	]
+		.map(foldedId)
+		.filter((p) => p !== "");
+	return places.some((place) => placeMatches(place, current, targets));
 }
 
 /**
@@ -1209,43 +1463,83 @@ export function planTaskStates(
 	const exceptions = new Map<string, string>();
 	const openListed = new Set<string>();
 	for (const row of plan?.openWork ?? []) {
-		for (const id of row.ids ?? []) openListed.add(id);
-		if (!/^open-work folders$/i.test(String(row.who ?? "").trim())) continue;
-		for (const item of row.folders ?? []) {
-			for (const id of item.ids ?? []) {
-				if (!exceptions.has(id) && byName.has(item.name)) exceptions.set(id, item.name);
+		if (/^open-work folders$/i.test(String(row.who ?? "").trim())) {
+			for (const item of row.folders ?? []) {
+				for (const id of item.ids ?? []) {
+					openListed.add(id);
+					if (!exceptions.has(id) && byName.has(item.name)) exceptions.set(id, item.name);
+				}
 			}
+			continue;
 		}
+		for (const id of row.ids ?? []) openListed.add(id);
 	}
+	const tasks = (plan?.milestones ?? []).flatMap((milestone) => milestone.tasks ?? []);
+	const rawFolders = new Map<string, string>();
+	for (const task of tasks) {
+		const match = matchChangeIn(task.id, index);
+		if (match !== null) rawFolders.set(task.id, match.name);
+	}
+	const claimants = new Map<string, string[]>();
+	for (const [id, folder] of rawFolders) {
+		const list = claimants.get(folder);
+		if (list) list.push(id);
+		else claimants.set(folder, [id]);
+	}
+	const beaten = (id: string, folder: string): boolean => {
+		const list = claimants.get(folder) ?? [];
+		return list.some((other) => other !== id && withinWords(id, other));
+	};
+	const targets: NameTarget[] = [];
+	const seenTargets = new Set<string>();
+	const addTarget = (raw: string): void => {
+		const key = foldedId(raw);
+		if (key === "" || seenTargets.has(key)) return;
+		seenTargets.add(key);
+		targets.push({ key });
+	};
+	for (const task of tasks) addTarget(task.id);
+	for (const folder of folders) addTarget(folder.name);
 	const states: Record<string, TaskState> = {};
-	for (const milestone of plan?.milestones ?? []) {
-		for (const task of milestone.tasks ?? []) {
-			const id = task.id;
-			const match = matchChangeIn(id, index);
-			const folder = match !== null ? byName.get(match.name) : undefined;
-			const exception = folder === undefined ? exceptions.get(id) : undefined;
-			const resolved = folder ?? (exception === undefined ? undefined : byName.get(exception));
-			const folderName = resolved?.name ?? null;
-			const working = worktrees.some((worktree) => worktreeNames(worktree, [id, folderName ?? ""]));
-			if (resolved !== undefined) {
-				if (resolved.archived) {
+	for (const task of tasks) {
+		const id = task.id;
+		const matched = rawFolders.get(id);
+		const fromId = matched !== undefined && !beaten(id, matched) ? byName.get(matched) : undefined;
+		const exceptionName = exceptions.get(id);
+		const exceptionFolder = exceptionName === undefined ? undefined : byName.get(exceptionName);
+		// An explicit open-folder exception wins over an id match (especially an archived folder of the id).
+		const resolved =
+			exceptionFolder !== undefined && !exceptionFolder.archived
+				? exceptionFolder
+				: fromId !== undefined
+					? fromId
+					: exceptionFolder;
+		const folderName = resolved?.name ?? null;
+		const folderKey = folderName === null ? "" : foldedId(folderName);
+		const current = [foldedId(id), folderKey].filter((name) => name !== "");
+		const working = worktrees.some((worktree) => worktreeFor(worktree, current, folderKey, targets));
+		if (resolved !== undefined) {
+			if (resolved.archived) {
+				if (resolved.total <= 0) {
+					states[id] = { kind: "archived-no-tasks", folder: resolved.name };
+				} else {
 					const unticked = Math.max(0, resolved.total - resolved.done);
 					states[id] =
 						unticked > 0
 							? { kind: "archived-unticked", folder: resolved.name, unticked }
 							: { kind: "done", folder: resolved.name };
-				} else {
-					states[id] = working
-						? { kind: "development", folder: resolved.name }
-						: { kind: "open", folder: resolved.name };
 				}
-			} else if (working) {
-				states[id] = { kind: "development", folder: null };
-			} else if (openListed.has(id)) {
-				states[id] = { kind: "open", folder: null };
 			} else {
-				states[id] = { kind: "no-folder" };
+				states[id] = working
+					? { kind: "development", folder: resolved.name }
+					: { kind: "open", folder: resolved.name };
 			}
+		} else if (working) {
+			states[id] = { kind: "development", folder: null };
+		} else if (openListed.has(id)) {
+			states[id] = { kind: "open", folder: null };
+		} else {
+			states[id] = { kind: "no-folder" };
 		}
 	}
 	return states;

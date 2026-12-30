@@ -455,6 +455,59 @@ Prose before the table.
 		assert.deepEqual(plan.states, { P1: "Open", P2: "Done" });
 	});
 
+	it("does not warn for date or encoding bold bullets under Decisions", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** Task.
+
+## Decisions
+
+- **2026-01-05** picked sqlite.
+- **UTF-8** everywhere.
+`;
+		assert.deepEqual(parsePlan(text).warnings, []);
+	});
+
+	it("warns on a duplicate task id", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** First.
+- **P1-A1** Second.
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(plan.warnings, [
+			{
+				line: lineOf(text, "- **P1-A1** Second"),
+				reason: `duplicate task id P1-A1 (first on line ${lineOf(text, "- **P1-A1** First")})`,
+			},
+		]);
+	});
+
+	it("reads a UTF-8 BOM before ## Milestones", () => {
+		const text = `﻿# Plan
+
+## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** Task.
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(
+			plan.milestones.map((milestone) => milestone.id),
+			["P1"],
+		);
+		assert.deepEqual(
+			plan.milestones[0]?.tasks.map((task) => task.id),
+			["P1-A1"],
+		);
+		assert.deepEqual(plan.warnings, []);
+	});
+
 	it("reports a table without its rule", () => {
 		const text = `## Status
 
@@ -536,6 +589,23 @@ describe("linksIn, idsIn and dropTrailingLinks", () => {
 		]);
 	});
 
+	it("caps huge ranges and reads long bracket and digit text quickly", () => {
+		const started = Date.now();
+		assert.deepEqual(idsIn("P1-A1..A99999999"), ["P1-A1..A99999999"]);
+		const brackets = "[".repeat(200_000);
+		assert.deepEqual(linksIn(brackets), []);
+		assert.equal(dropTrailingLinks(brackets), brackets);
+		const digits = "9".repeat(100_000);
+		assert.deepEqual(idsIn(digits), [digits]);
+		parsePlan(`## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** ${brackets}
+`);
+		assert.ok(Date.now() - started < 3000, `took ${Date.now() - started}ms`);
+	});
+
 	it("drops only links trailing a line", () => {
 		assert.equal(
 			dropTrailingLinks("Ready: verify the setting. [deploy](openspec/specs/deploy/spec.md)"),
@@ -579,6 +649,34 @@ describe("citedBy and openWorkBadges", () => {
 		assert.deepEqual(openWorkBadges(plan), { "P4-D1": "Owner, step", "OS-0": "Someone else" });
 		assert.equal(openWorkBadges(plan)["P4-D9"], undefined);
 		assert.deepEqual(openWorkBadges(parsePlan("")), {});
+	});
+
+	it("skips the folder row and parenthesized dependency ids for badges", () => {
+		const shown = parsePlan(`## Milestones
+- **P4 — Data.**
+- **P5 — Live.**
+
+**P4 tasks**
+- **P4-D1** Data.
+- **P4-D2** Remove.
+- **P4-D9** More.
+
+**P5 tasks**
+- **P5-L1** Live.
+
+## Open work
+
+| Next step by | Items |
+|---|---|
+| Open-work folders | P4-D9 [p4-d9](openspec/changes/p4-d9/) |
+| Time or evidence | P4-D2 (needs P4-D1 installed); P5-L1 checks |
+`);
+		assert.deepEqual(openWorkBadges(shown), {
+			"P4-D2": "Time or evidence",
+			"P5-L1": "Time or evidence",
+		});
+		assert.equal(openWorkBadges(shown)["P4-D9"], undefined);
+		assert.equal(openWorkBadges(shown)["P4-D1"], undefined);
 	});
 });
 
@@ -749,8 +847,8 @@ describe("planEdges", () => {
 				["P1-A2", "P1-A1", "Depends on: P1-A1"],
 				["P1-A3", "P1-A1", "Depends on: P1-A1"],
 				["P1-A3", "P1-A2", "Depends on: P1-A2"],
-				["P1-A3", "P4-ZQ9", "Depends on: P4-ZQ9"],
 				["P1-A3", "P4-QR20", "Depends on: P4-QR20"],
+				["P1-A3", "P4-ZQ9", "Depends on: P4-ZQ9"],
 				["P1-A3", "P6-C4d", "Depends on: P6-C4d"],
 			],
 		);
@@ -788,6 +886,132 @@ describe("planEdges", () => {
 		]);
 		// Phrase-derived unknown ids stay silent: P1-A4 names only unknown ids by phrase, so it has no warning.
 		assert.ok(!plan.warnings.some((warning) => warning.reason.includes("P1-A4")));
+	});
+
+	it("finds a cycle in a 6000-long chain without overflowing the stack", () => {
+		const count = 6000;
+		const lines = ["## Milestones", "- **P1 — One.**", "", "**P1 tasks**"];
+		for (let i = 0; i < count; i++) {
+			const next = i === count - 1 ? 0 : i + 1;
+			lines.push(`- **P1-A${i}** Task. Depends on: P1-A${next}.`);
+		}
+		const plan = parsePlan(lines.join("\n"));
+		const cycle = plan.warnings.find((warning) => warning.reason.startsWith("dependency cycle:"));
+		assert.ok(cycle !== undefined);
+		assert.match(cycle.reason, /^dependency cycle: P1-A0 → P1-A1 → /);
+		assert.match(cycle.reason, /P1-A5999 → P1-A0$/);
+	});
+
+	it("does not read prose after a separator as an id, and ignores mid-sentence labels", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** First.
+- **P1-A3** Third. Depends on: P1-A1, then test it.
+- **P1-A4** Fourth. Depends on: P1-A1; checked on a phone.
+- **P1-A5** Fifth. Read the Depends on: lines of a file.
+`;
+		const plan = parsePlan(text);
+		const tasks = plan.milestones[0]!.tasks;
+		assert.deepEqual(
+			tasks.find((task) => task.id === "P1-A3")?.dependsOn.map((dep) => dep.id),
+			["P1-A1"],
+		);
+		assert.match(tasks.find((task) => task.id === "P1-A3")?.text ?? "", /then test it\./);
+		assert.deepEqual(
+			tasks.find((task) => task.id === "P1-A4")?.dependsOn.map((dep) => dep.id),
+			["P1-A1"],
+		);
+		assert.match(tasks.find((task) => task.id === "P1-A4")?.text ?? "", /checked on a phone\./);
+		assert.deepEqual(tasks.find((task) => task.id === "P1-A5")?.dependsOn, []);
+		assert.equal(tasks.find((task) => task.id === "P1-A5")?.text, "Fifth. Read the Depends on: lines of a file.");
+		assert.deepEqual(plan.warnings, []);
+	});
+
+	it("reads a Depends on field wrapped onto continuation lines", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** First.
+- **P1-A3** Third.
+- **P1-A2** Second. Depends on: P1-A1,
+  P1-A3.
+- **P1-A4** Fourth. Depends on:
+  P1-A2.
+`;
+		const plan = parsePlan(text);
+		const tasks = plan.milestones[0]!.tasks;
+		const second = tasks.find((task) => task.id === "P1-A2")!;
+		assert.equal(second.text, "Second.");
+		assert.deepEqual(
+			second.dependsOn.map((dep) => dep.id),
+			["P1-A1", "P1-A3"],
+		);
+		assert.equal(second.dependsOn[0]?.line, lineOf(text, "- **P1-A2**"));
+		assert.equal(second.dependsOn[1]?.line, lineOf(text, "  P1-A3."));
+		const fourth = tasks.find((task) => task.id === "P1-A4")!;
+		assert.equal(fourth.text, "Fourth.");
+		assert.deepEqual(
+			fourth.dependsOn.map((dep) => dep.id),
+			["P1-A2"],
+		);
+		assert.equal(fourth.dependsOn[0]?.line, lineOf(text, "  P1-A2."));
+		assert.deepEqual(plan.warnings, []);
+	});
+
+	it("reads bold, labeled and backticked Depends on ids, and warns on a broken one", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** First.
+- **P1-A2** A. Depends on: **P1-A1**.
+- **P1-A3** B. **Depends on:** P1-A1
+- **P1-A4** C. Depends on: \`P1-A1\`.
+- **P1-A5** D. Depends on: **P1-A1
+`;
+		const plan = parsePlan(text);
+		const tasks = plan.milestones[0]!.tasks;
+		assert.deepEqual(
+			tasks.map((task) => [task.id, task.dependsOn.map((dep) => dep.id), task.text]),
+			[
+				["P1-A1", [], "First."],
+				["P1-A2", ["P1-A1"], "A."],
+				["P1-A3", ["P1-A1"], "B."],
+				["P1-A4", ["P1-A1"], "C."],
+				["P1-A5", [], "D. Depends on: **P1-A1"],
+			],
+		);
+		assert.deepEqual(plan.warnings, [{ line: lineOf(text, "- **P1-A5**"), reason: "Depends on: names no task id" }]);
+	});
+
+	it("expands ranges in Depends on as in Open work", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** A.
+- **P1-A2** B.
+- **P1-A3** C.
+- **P1-A4** D. Depends on: P1-A1..A3.
+`;
+		const plan = parsePlan(text);
+		const fourth = plan.milestones[0]!.tasks.find((task) => task.id === "P1-A4")!;
+		assert.deepEqual(
+			fourth.dependsOn.map((dep) => dep.id),
+			["P1-A1", "P1-A2", "P1-A3"],
+		);
+		assert.deepEqual(
+			planEdges(plan).waits.map((edge) => [edge.from, edge.to]),
+			[
+				["P1-A4", "P1-A1"],
+				["P1-A4", "P1-A2"],
+				["P1-A4", "P1-A3"],
+			],
+		);
+		assert.deepEqual(plan.warnings, []);
 	});
 
 	it("is empty for an empty plan", () => {
@@ -1022,7 +1246,8 @@ describe("planTaskStates", () => {
 - **P1-R5** Exception folder.
 - **P1-R6** Exception folder archived.
 - **P1-W1** Worktree with no folder.
-- **P1-M1** Own folder named by id, though the row names another.
+- **P1-A7** Archived with no task list.
+- **P1-M1** Exception to an open folder.
 
 **P2 tasks**
 - **P2-A1** In a Done milestone but still open.
@@ -1047,6 +1272,7 @@ describe("planTaskStates", () => {
 		{ name: "runtime-platform", archived: false, done: 2, total: 5 },
 		{ name: "p1-m1", archived: false, done: 0, total: 1 },
 		{ name: "other-folder", archived: false, done: 0, total: 1 },
+		{ name: "2026-01-04-p1-a7", archived: true, done: 0, total: 0 },
 		{ name: "p2-a1", archived: false, done: 0, total: 1 },
 		{ name: "2026-01-01-p1-a3", archived: true, done: 2, total: 2 },
 		{ name: "2026-01-02-p1-a4", archived: true, done: 1, total: 4 },
@@ -1069,23 +1295,24 @@ describe("planTaskStates", () => {
 			"P1-R5": { kind: "open", folder: "runtime-platform" },
 			"P1-R6": { kind: "archived-unticked", folder: "2026-01-01-shared-old", unticked: 2 },
 			"P1-W1": { kind: "development", folder: null },
-			"P1-M1": { kind: "open", folder: "p1-m1" },
+			"P1-A7": { kind: "archived-no-tasks", folder: "2026-01-04-p1-a7" },
+			"P1-M1": { kind: "open", folder: "other-folder" },
 			"P2-A1": { kind: "open", folder: "p2-a1" },
 		});
 	});
 
-	it("keeps the hand-written Status out of a task state and matches folders by id first", () => {
+	it("keeps the hand-written Status out of a task state and lets an explicit open exception win", () => {
 		// P2 is Done in Status but its task has an active folder, so the task is open.
 		assert.equal(states["P2-A1"]?.kind, "open");
-		// P1-M1's id names p1-m1; the Open-work folders row names other-folder, which does not override it.
-		assert.deepEqual(states["P1-M1"], { kind: "open", folder: "p1-m1" });
+		// P1-M1's id names p1-m1 too, but the Open-work folders row names the open other-folder, which wins.
+		assert.deepEqual(states["P1-M1"], { kind: "open", folder: "other-folder" });
 		// Without worktrees the development task is open.
 		const noWorktrees = planTaskStates(parsePlan(text), folders, []);
 		assert.deepEqual(noWorktrees["P1-A2"], { kind: "open", folder: "p1-a2-build" });
 		assert.deepEqual(noWorktrees["P1-W1"], { kind: "no-folder" });
 	});
 
-	it("treats an archived folder with no boxes at all as done", () => {
+	it("does not call an archived folder with no task list done", () => {
 		const plan = parsePlan(`## Milestones
 - **P1 — One.**
 
@@ -1093,8 +1320,73 @@ describe("planTaskStates", () => {
 - **P1-A1** Task.
 `);
 		assert.deepEqual(planTaskStates(plan, [{ name: "2026-01-01-p1-a1", archived: true, done: 0, total: 0 }]), {
-			"P1-A1": { kind: "done", folder: "2026-01-01-p1-a1" },
+			"P1-A1": { kind: "archived-no-tasks", folder: "2026-01-01-p1-a1" },
 		});
+	});
+
+	it("lets an explicit open-folder exception win over an archived folder the id matches", () => {
+		const plan = parsePlan(`## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A2** Task.
+
+## Open work
+
+| Next step by | Items |
+|---|---|
+| Open-work folders | P1-A2 [newname](openspec/changes/newname/) |
+`);
+		const folded = planTaskStates(plan, [
+			{ name: "newname", archived: false, done: 0, total: 3 },
+			{ name: "2026-01-01-p1-a2-old", archived: true, done: 2, total: 2 },
+		]);
+		assert.deepEqual(folded["P1-A2"], { kind: "open", folder: "newname" });
+	});
+
+	it("maps only the ids before a folder link, not ids mentioned after it", () => {
+		const plan = parsePlan(`## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A2** Task.
+- **P1-A3** Other.
+
+## Open work
+
+| Next step by | Items |
+|---|---|
+| Open-work folders | P1-A2 [newname](openspec/changes/newname/) after P1-A3 |
+`);
+		const row = plan.openWork[0]!;
+		assert.deepEqual(row.folders, [{ ids: ["P1-A2"], name: "newname" }]);
+		const states = planTaskStates(plan, [{ name: "newname", archived: false, done: 0, total: 3 }]);
+		assert.deepEqual(states["P1-A2"], { kind: "open", folder: "newname" });
+		assert.deepEqual(states["P1-A3"], { kind: "no-folder" });
+	});
+
+	it("gives a folder to the longest matching task id, including in worktree names", () => {
+		const plan = parsePlan(`## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** Short.
+- **P1-A1-b** Long.
+`);
+		const folders = [{ name: "p1-a1-b", archived: false, done: 0, total: 2 }];
+		const states = planTaskStates(plan, folders, [{ worktree: "repo-p1-a1-b", branch: "p1-a1-b", changes: [] }]);
+		assert.deepEqual(states["P1-A1"], { kind: "no-folder" });
+		assert.deepEqual(states["P1-A1-b"], { kind: "development", folder: "p1-a1-b" });
+		// In the other order in the plan too: the longer id still wins.
+		const reversed = parsePlan(`## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1-b** Long.
+- **P1-A1** Short.
+`);
+		assert.deepEqual(planTaskStates(reversed, folders, [])["P1-A1"], { kind: "no-folder" });
+		assert.deepEqual(planTaskStates(reversed, folders, [])["P1-A1-b"], { kind: "open", folder: "p1-a1-b" });
 	});
 });
 

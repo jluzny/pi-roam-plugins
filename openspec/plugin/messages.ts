@@ -149,6 +149,7 @@ export const messages = openspecPlugin.messages({
 		taskState_done: "done",
 		taskState_archived: (count: number) => `archived, ${count} ${count === 1 ? "box" : "boxes"} unticked`,
 		taskState_noFolder: "no folder",
+		taskState_archivedNoTasks: "archived, no task list",
 		warningLine: (line: number) => `Line ${line}`,
 		requirements: (count: number) => `Requirements ${count}`,
 		purpose: "Purpose",

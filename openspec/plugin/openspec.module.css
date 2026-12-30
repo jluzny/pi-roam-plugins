@@ -1082,11 +1082,14 @@
 }
 
 .planId {
-	flex: none;
+	flex: 0 1 auto;
+	min-inline-size: 0;
+	max-inline-size: 100%;
 	font: var(--semantic-typography-code-secondary);
 	font-weight: 600;
 	color: var(--semantic-color-text-primary);
-	white-space: nowrap;
+	white-space: normal;
+	overflow-wrap: anywhere;
 }
 
 .planRowMain,
@@ -1569,7 +1572,8 @@ span.chip {
 	color: var(--semantic-color-text-primary);
 }
 
-.planTag[data-kind="archived-unticked"] {
+.planTag[data-kind="archived-unticked"],
+.planTag[data-kind="archived-no-tasks"] {
 	background: var(--semantic-color-background-fill-secondary-warning);
 	color: var(--semantic-color-text-on-secondary-fill-warning);
 }

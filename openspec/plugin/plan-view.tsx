@@ -953,7 +953,9 @@ function TaskStateTag({ state }: { readonly state: TaskState | undefined }): Rea
 					? t("taskState_done")
 					: state.kind === "archived-unticked"
 						? t("taskState_archived", state.unticked)
-						: t("taskState_noFolder");
+						: state.kind === "archived-no-tasks"
+							? t("taskState_archivedNoTasks")
+							: t("taskState_noFolder");
 	return (
 		<span className={styles.planTag} data-kind={state.kind} data-openspec-task-state={state.kind}>
 			{label}

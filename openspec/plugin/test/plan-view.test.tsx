@@ -430,6 +430,7 @@ describe("project view: plan", () => {
 - **P1-A4** Archived unticked.
 - **P1-A5** Open work no folder.
 - **P1-A6** No folder.
+- **P1-A7** Archived with no task list.
 
 ## Open work
 
@@ -439,7 +440,11 @@ describe("project view: plan", () => {
 `;
 		const stateProject = project({
 			changes: [change("p1-a1", 0, 2), change("p1-a2-build", 1, 3)],
-			archived: [archived("2026-01-01-p1-a3", "p1-a3", 2, 2), archived("2026-01-02-p1-a4", "p1-a4", 1, 4)],
+			archived: [
+				archived("2026-01-01-p1-a3", "p1-a3", 2, 2),
+				archived("2026-01-02-p1-a4", "p1-a4", 1, 4),
+				archived("2026-01-03-p1-a7", "p1-a7", 0, 0),
+			],
 			checkouts: [
 				{
 					folder: `${ROOT}/wt-p1-a2-build`,
@@ -472,6 +477,7 @@ describe("project view: plan", () => {
 		await expectState("P1-A4", "archived-unticked", /archived, 3 boxes unticked/);
 		await expectState("P1-A5", "open", /^open$/);
 		await expectState("P1-A6", "no-folder", /no folder/);
+		await expectState("P1-A7", "archived-no-tasks", /archived, no task list/);
 		await click(on, '[data-openspec-task="P1-A4"]');
 		await waitFor(() => assert.ok(document.querySelector('[data-openspec-task-page="P1-A4"]')));
 		const pageTag = document.querySelector('[data-openspec-task-page="P1-A4"] [data-openspec-task-state]');

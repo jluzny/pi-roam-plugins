@@ -42,6 +42,7 @@ const PLAN = `# PLAN — Demo
 
 **P2 tasks**
 - **P2-B1** Wait for first task. needs P1-A1 [ship](openspec/specs/ship/spec.md)
+- **HARBOR-9-BRIEF-WRITER-WITH-A-VERY-LONG-IDENTIFIER** A long id that must wrap, not widen the page.
 
 ## Status
 | Milestone | State |
