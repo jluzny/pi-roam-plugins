@@ -152,6 +152,23 @@ it("one session probes in a lane; if it fails, both wait", async () => {
 	assert.equal(afterB.state, "waiting");
 });
 
+it("starts its timer by itself after a restart with no pause held", async () => {
+	setUsage(async () => ({ kind: "open" }));
+	const { session } = await makeSession(world, "Work", [failure(LIMIT_SECONDS(1)), say("Continuing.")]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	const row = await waitRow(world, session, (r) => r != null);
+	assert.ok(row !== null);
+	await restartWorld(world);
+	// Nothing holds Pause (nor any other object of the plugin) since the restart.
+	await sleep(2_200);
+	const entries = await entriesOf<{ kind?: string }>(world, world.owner, session);
+	assert.ok(
+		entries.some((entry) => entry.kind === ResumeNote.kind),
+		"the timer resumed on its own after the restart",
+	);
+	assert.ok(entries.some((entry) => JSON.stringify(entry).includes("Continuing.")));
+});
+
 it("stops a resume whose look was waiting when it is cancelled, switched off or archived", async () => {
 	setEnv("PI_AUTO_RESUME_MINUTE_MS", "1");
 	setEnv("PI_AUTO_RESUME_SECOND_MS", "1");
