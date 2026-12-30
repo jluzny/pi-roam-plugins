@@ -13,7 +13,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
-import { Pause, ResumeNote } from "../plugin/contract.ts";
+import { Pause, Reports, ResumeNote } from "../plugin/contract.ts";
 
 const SLOW_WORKER = fileURLToPath(new URL("./slow-worker/", import.meta.url));
 
@@ -199,6 +199,52 @@ it("recovers a row the server restarted in the middle of a go, resuming once", a
 	assert.equal(JSON.stringify(entries).split("Continuing.").length - 1, 1, "one continued answer");
 });
 
+it("does not resume when a row is cancelled in the gap after it is claimed", async () => {
+	setUsage(async () => ({ kind: "open" }));
+	const limit =
+		"429 GoUsageLimitError: You have reached your monthly usage limit. Limit: monthly, resets_in_seconds: 3.";
+	const { session } = await makeSession(world, "Work", [failure(limit), say("Continuing.")]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	const row = await waitRow(world, session, (r) => r != null);
+	assert.ok(row !== null);
+	const others = await makeSession(world, "Others", []);
+	const worker = await world.t.client({ kind: "worker", session: others.session }, context);
+	await Promise.all(
+		Array.from({ length: 500 }, (_, index) =>
+			worker.root(async (ctx) => {
+				const reports = await ctx.get(Reports, {});
+				await reports.failed(
+					{
+						conversation: `${index + 2}` as never,
+						task: 1,
+						first: 0,
+						byPerson: false,
+						provider: row.provider,
+						model: row.model,
+						failedAt: row.failedAt,
+						resetAt: row.resetAt,
+					},
+					ctx,
+				);
+			}, context),
+		),
+	);
+	await waitRow(world, session, (r) => r != null && r.state !== "waiting");
+	await world.t.host.root(async (ctx) => {
+		const ref = await ctx.get(Pause, { session, conversation: row.conversation });
+		await withTicks(ref, "send")!.cancel(ctx);
+	}, context);
+	await waitRow(world, session, (r) => r === null);
+	await sleep(1500);
+	const entries = await entriesOf<{ kind?: string }>(world, world.owner, session);
+	assert.equal(
+		entries.some((entry) => entry.kind === ResumeNote.kind),
+		false,
+		"the cancelled claim placed no note",
+	);
+	assert.equal(JSON.stringify(entries).includes("Continuing."), false, "the cancelled claim ran nothing");
+});
+
 it("puts a row back to waiting when its resume call is aborted", async () => {
 	await stopWorld(world);
 	world = await startWorld([SLOW_WORKER]);
@@ -308,19 +354,21 @@ it("stops a resume whose look was waiting when it is cancelled, switched off or 
 		assert.ok(waiting !== null, `${scenario.name}: the row is waiting while the look is blocked`);
 		await scenario.stop(made.session, made.workspace);
 		release.resolve();
+		await sleep(1200);
+		assert.equal(await rowOf(world, made.session), null, `${scenario.name}: the waiting row is dropped`);
 		if (scenario.name === "archiving") {
-			await sleep(1200);
-			assert.equal(await rowOf(world, made.session), null, "archiving: the waiting row is dropped");
-		} else {
-			await sleep(1200);
-			const entries = await entriesOf<{ kind?: string }>(world, world.owner, made.session);
-			assert.equal(
-				entries.some((entry) => entry.kind === ResumeNote.kind),
-				false,
-				`${scenario.name}: no note`,
+			await (await thingsStore(world.t.host, context)).setArchived(
+				{ parent: world.home, workspace: made.workspace, archived: false },
+				context,
 			);
-			assert.equal(JSON.stringify(entries).includes("Continuing."), false, `${scenario.name}: no continued run`);
 		}
+		const entries = await entriesOf<{ kind?: string }>(world, world.owner, made.session);
+		assert.equal(
+			entries.some((entry) => entry.kind === ResumeNote.kind),
+			false,
+			`${scenario.name}: no note`,
+		);
+		assert.equal(JSON.stringify(entries).includes("Continuing."), false, `${scenario.name}: no continued run`);
 		if (scenario.name === "switching off") {
 			await setSwitch(world, world.owner, true);
 			assert.equal(await switchOn(world), true);

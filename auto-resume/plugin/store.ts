@@ -144,6 +144,19 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				found.controller.abort(new Error("auto-resume: the resume was cancelled"));
 			}
 		};
+		/** Registers a call before the row is claimed, so cancel, switch-off and archive can abort the whole gap. */
+		const beginFlight = (session: SessionId, conversation: ConversationKey) => {
+			const key = flightKey(session, conversation);
+			const controller = new AbortController();
+			inFlight.set(key, { session, controller });
+			return {
+				controller,
+				release: () => {
+					const current = inFlight.get(key);
+					if (current?.controller === controller) inFlight.delete(key);
+				},
+			};
+		};
 
 		const timings = () => timingFromEnv();
 		const wake = () => {
@@ -266,10 +279,11 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			| { readonly kind: "aborted"; readonly error: unknown };
 
 		/** Holds the session's worker, then asks it to resume `row`; tells a hold that failed from a lost answer. */
-		const attemptGo = async (row: PausedRow, ctx: Ctx<PiRoamPrincipal>): Promise<Attempt> => {
-			const key = flightKey(row.session, row.conversation);
-			const controller = new AbortController();
-			inFlight.set(key, { session: row.session, controller });
+		const attemptGo = async (
+			row: PausedRow,
+			controller: AbortController,
+			ctx: Ctx<PiRoamPrincipal>,
+		): Promise<Attempt> => {
 			const timeout = timeoutFromEnv("PI_AUTO_RESUME_GO_MS", GO_TIMEOUT_MS);
 			const timeoutSignal = AbortSignal.timeout(timeout);
 			const signal =
@@ -282,50 +296,42 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				kind: "aborted",
 				error: error ?? ctx.abortSignal?.reason ?? new Error("auto-resume: the resume call was aborted"),
 			});
-			try {
-				const holding = ctx.get(Resume, { session: row.session }, { readyTimeout: timeout });
-				const held = await awaitWithContext(holding, waiting).then(
-					(worker) => ({ ok: true as const, worker }),
-					(error: unknown) => {
-						if (ctx.abortSignal?.aborted === true) return { ok: false as const, error };
-						return { ok: false as const, error };
-					},
+			const holding = ctx.get(Resume, { session: row.session }, { readyTimeout: timeout });
+			const held = await awaitWithContext(holding, waiting).then(
+				(worker) => ({ ok: true as const, worker }),
+				(error: unknown) => ({ ok: false as const, error }),
+			);
+			if (!held.ok) {
+				void holding.then(
+					(ref) => ref.release(),
+					() => {},
 				);
-				if (!held.ok) {
-					void holding.then(
-						(ref) => ref.release(),
-						() => {},
-					);
-					if (ctx.abortSignal?.aborted === true) return aborted(held.error);
+				if (ctx.abortSignal?.aborted === true) return aborted(held.error);
+				return { kind: "unreached" };
+			}
+			try {
+				if (signal.aborted) {
+					if (ctx.abortSignal?.aborted === true) return aborted(ctx.abortSignal.reason);
 					return { kind: "unreached" };
 				}
 				try {
-					if (signal.aborted) {
-						if (ctx.abortSignal?.aborted === true) return aborted(ctx.abortSignal.reason);
-						return { kind: "unreached" };
-					}
-					try {
-						const outcome = await held.worker.go(
-							{
-								conversation: row.conversation,
-								task: row.task,
-								provider: row.provider,
-								model: row.model,
-								from: row.failedAt,
-							},
-							calling,
-						);
-						return { kind: "outcome", outcome };
-					} catch (error) {
-						if (ctx.abortSignal?.aborted === true) return aborted(error);
-						return { kind: "lost" };
-					}
-				} finally {
-					held.worker.release();
+					const outcome = await held.worker.go(
+						{
+							conversation: row.conversation,
+							task: row.task,
+							provider: row.provider,
+							model: row.model,
+							from: row.failedAt,
+						},
+						calling,
+					);
+					return { kind: "outcome", outcome };
+				} catch (error) {
+					if (ctx.abortSignal?.aborted === true) return aborted(error);
+					return { kind: "lost" };
 				}
 			} finally {
-				const current = inFlight.get(key);
-				if (current?.controller === controller) inFlight.delete(key);
+				held.worker.release();
 			}
 		};
 
@@ -459,26 +465,32 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					await dropRow(first, ctx);
 					continue;
 				}
-				const claimed = await claimRow(first, false, ctx);
-				if (claimed === null) continue;
-				const attempted = epochNow();
-				laneAt.set(laneKey, attempted);
-				const laneUntil = epochOf(attempted + interval);
-				for (const other of laneRows.slice(1)) {
-					if (other.nextAt <= attempted) await replaceRow(other, { ...other, nextAt: laneUntil }, ctx);
-				}
-				const result = await attemptGo(claimed.row, ctx);
-				if (result.kind === "aborted") {
-					await asServer((root) => restoreLost(claimed, true, root), background);
-					throw result.error;
-				}
-				if (result.kind === "outcome") {
-					if (result.outcome === "sent") await keepClaim(claimed, ctx);
-					else await dropRow(claimed.row, ctx);
-				} else if (result.kind === "unreached") {
-					await restoreUnreached(claimed, true, ctx);
-				} else {
-					await restoreLost(claimed, true, ctx);
+				const flight = beginFlight(first.session, first.conversation);
+				try {
+					const claimed = await claimRow(first, false, ctx);
+					if (claimed === null) continue;
+					const attempted = epochNow();
+					laneAt.set(laneKey, attempted);
+					const laneUntil = epochOf(attempted + interval);
+					for (const other of laneRows.slice(1)) {
+						if (other.nextAt <= attempted) await replaceRow(other, { ...other, nextAt: laneUntil }, ctx);
+					}
+					if (flight.controller.signal.aborted) continue;
+					const result = await attemptGo(claimed.row, flight.controller, ctx);
+					if (result.kind === "aborted") {
+						await asServer((root) => restoreLost(claimed, true, root), background);
+						throw result.error;
+					}
+					if (result.kind === "outcome") {
+						if (result.outcome === "sent") await keepClaim(claimed, ctx);
+						else await dropRow(claimed.row, ctx);
+					} else if (result.kind === "unreached") {
+						await restoreUnreached(claimed, true, ctx);
+					} else {
+						await restoreLost(claimed, true, ctx);
+					}
+				} finally {
+					flight.release();
 				}
 			}
 			const latest = await self.tx((tx) => allRows(tx), ctx);
@@ -590,28 +602,34 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 			resumeNow: ({ session, conversation }, ctx) =>
 				asServer(async (root) => {
-					const row = await self.tx((tx) => tx.get(table, keyOf({ session, conversation })), root);
-					if (row === undefined || row.state === "sent" || row.state === "sending") return null;
-					const claimed = await claimRow(row, true, root);
-					if (claimed === null) return null;
-					const result = await attemptGo(claimed.row, root);
-					if (result.kind === "aborted") {
-						await asServer((cleanup) => restoreLost(claimed, false, cleanup), background);
-						throw result.error;
+					const flight = beginFlight(session, conversation);
+					try {
+						const row = await self.tx((tx) => tx.get(table, keyOf({ session, conversation })), root);
+						if (row === undefined || row.state === "sent" || row.state === "sending") return null;
+						const claimed = await claimRow(row, true, root);
+						if (claimed === null) return null;
+						if (flight.controller.signal.aborted) return null;
+						const result = await attemptGo(claimed.row, flight.controller, root);
+						if (result.kind === "aborted") {
+							await asServer((cleanup) => restoreLost(claimed, false, cleanup), background);
+							throw result.error;
+						}
+						if (result.kind !== "outcome") {
+							if (result.kind === "unreached") await restoreUnreached(claimed, false, root);
+							else await restoreLost(claimed, false, root);
+							throw new Error("auto-resume: the resume call failed");
+						}
+						if (result.outcome === "sent") {
+							await keepClaim(claimed, root);
+							wake();
+						} else {
+							await dropRow(claimed.row, root);
+							wake();
+						}
+						return null;
+					} finally {
+						flight.release();
 					}
-					if (result.kind !== "outcome") {
-						if (result.kind === "unreached") await restoreUnreached(claimed, false, root);
-						else await restoreLost(claimed, false, root);
-						throw new Error("auto-resume: the resume call failed");
-					}
-					if (result.outcome === "sent") {
-						await keepClaim(claimed, root);
-						wake();
-					} else {
-						await dropRow(claimed.row, root);
-						wake();
-					}
-					return null;
 				}, ctx),
 			cancel: ({ session, conversation }, ctx) =>
 				asServer(async (root) => {
@@ -624,11 +642,11 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 			set: ({ on }, ctx) =>
 				asServer(async (root) => {
-					if (!on) abortFlights(() => true);
 					await kept.change((draft) => {
 						draft.on = on;
 					}, root);
 					if (!on) {
+						abortFlights(() => true);
 						await clearRows(root);
 						schedule.dueAt(Number.POSITIVE_INFINITY);
 					} else wake();
