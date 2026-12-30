@@ -173,6 +173,23 @@ for (const [name, viewport, colorScheme] of [
 			await b.wait(`document.querySelector("[data-auto-resume-chip]")?.innerText.includes("Stopped after 8 tries")`);
 			await b.screenshot(join(SHOTS, `auto-resume-${name}-stopped.png`));
 
+			// 3b. A dropped connection: the chip says "Trying again at ...", and the muted line names the connection.
+			setEnv("PI_AUTO_RESUME_MINUTE_MS", "60000");
+			setEnv("PI_AUTO_RESUME_SECOND_MS", "1");
+			const troubleSession = await makeSession(world, "Connection", ["!error the link closed", "Continuing."]);
+			await page.open(`/w/${store.pi}/${home}/${troubleSession.workspace}`);
+			await sendAsPerson(world, world.owner, troubleSession.session, "Try the connection.");
+			const troubleRow = await waitRow(world, troubleSession.session, (r) => r != null && r.resetAt === 0);
+			assert.ok(troubleRow !== null);
+			await b.wait(`document.querySelector("[data-auto-resume-chip]")?.innerText.includes("Trying again at ")`);
+			await b.screenshot(join(SHOTS, `auto-resume-${name}-connection-waiting.png`));
+			await b.click("[data-auto-resume-now]");
+			await b.wait(`document.querySelector("[data-auto-resume-chip]") === null`);
+			await b.wait(`document.querySelector("[data-auto-resume-note]") !== null`);
+			const connectionNote = await b.text("[data-auto-resume-note]");
+			assert.match(connectionNote, /Resumed after a connection problem, paused /);
+			await b.screenshot(join(SHOTS, `auto-resume-${name}-connection-resumed.png`));
+
 			// 4. The one switch in Settings, with one line per connected provider for an editor.
 			const byKind = await connectProviders(world, ["anthropic", "opencode-go", "openai-codex", "openai"]);
 			const claude = byKind.get("pi.providers.anthropic")!;

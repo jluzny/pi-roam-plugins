@@ -5,6 +5,7 @@ import {
 	arr,
 	bool,
 	EpochMs,
+	evolve,
 	int,
 	lit,
 	method,
@@ -108,8 +109,8 @@ export const PausedRow = obj({
 });
 export type PausedRow = Static<typeof PausedRow>;
 
-/** A failed run as its worker reports it. */
-export const FailureReport = obj({
+/** A failed run as its worker reports it, up to version 1 of the reports contract. */
+const FailureReportV1 = obj({
 	conversation: ConversationKey,
 	task: int({ min: 1 }),
 	first: int({ min: 0 }),
@@ -120,7 +121,25 @@ export const FailureReport = obj({
 	resetAt: opt(EpochMs),
 	/** What the error text was: a usage limit or an overload; absent in older test reports means limit. */
 	verdict: opt(oneOf("limit", "overload")),
-	/** True when this is auto-resume's own automatic continue failing again at a limit or overload with no work done. */
+	/** True when this is auto-resume's own automatic continue failing again with no work done. */
+	silent: opt(bool()),
+});
+
+/** A failed run as its worker reports it. */
+export const FailureReport = obj({
+	conversation: ConversationKey,
+	task: int({ min: 1 }),
+	first: int({ min: 0 }),
+	byPerson: bool(),
+	provider: ProviderId,
+	model: ModelId,
+	failedAt: EpochMs,
+	resetAt: opt(EpochMs),
+	/** What the error text was: a limit, an overload or server/connection trouble; absent means limit. */
+	verdict: opt(oneOf("limit", "overload", "trouble")),
+	/** For trouble: whether the connection failed or the provider had a server error. */
+	cause: opt(oneOf("connection", "server")),
+	/** True when this is auto-resume's own automatic continue failing again with no work done. */
 	silent: opt(bool()),
 });
 export type FailureReport = Static<typeof FailureReport>;
@@ -128,6 +147,16 @@ export type FailureReport = Static<typeof FailureReport>;
 /** How a call to resume a conversation's failed run went. */
 export const ResumeOutcome = oneOf("sent", "superseded", "model", "notready");
 export type ResumeOutcome = Static<typeof ResumeOutcome>;
+
+/** What a worker's `go` was asked, up to version 1 of the resume contract. */
+const GoArgsV1 = obj({
+	conversation: ConversationKey,
+	task: int({ min: 1 }),
+	provider: ProviderId,
+	model: ModelId,
+	from: EpochMs,
+	automatic: opt(bool()),
+});
 
 /** What a worker's `go` is asked: whose failed task, which lane, when the work stopped, and whether the timer sent it. */
 export const GoArgs = obj({
@@ -137,33 +166,42 @@ export const GoArgs = obj({
 	model: ModelId,
 	from: EpochMs,
 	automatic: opt(bool()),
+	/** For a trouble row: whether the connection failed or the provider had a server error. */
+	cause: opt(oneOf("connection", "server")),
 });
 export type GoArgs = Static<typeof GoArgs>;
 
 /** The note a resumed conversation carries, without an author: see `worker.ts`. */
-export const NoteData = obj({ from: EpochMs, now: EpochMs, automatic: opt(bool()) });
+export const NoteData = obj({
+	from: EpochMs,
+	now: EpochMs,
+	automatic: opt(bool()),
+	cause: opt(oneOf("connection", "server")),
+});
 export type NoteData = Static<typeof NoteData>;
 export const ResumeNote = autoResumePlugin.entry<NoteData>("note");
 
 /** Workers report failed runs; the session comes from the caller's identity. */
-export const Reports = autoResumePlugin.remote("reports", {
+const ReportsV1 = autoResumePlugin.remote("reports", {
 	version: 1,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
 	state: {},
-	methods: { failed: method(FailureReport, nul()) },
+	methods: { failed: method(FailureReportV1, nul()) },
 });
+export const Reports = evolve(ReportsV1, (e) => e.args("failed", FailureReport));
 
 /** The server resumes a session's conversation on its worker; holding it starts a stopped worker. */
-export const Resume = autoResumePlugin.remote("resume", {
+const ResumeV1 = autoResumePlugin.remote("resume", {
 	version: 1,
 	params: { session: SessionId },
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),
 	state: {},
-	methods: { go: method(GoArgs, ResumeOutcome) },
+	methods: { go: method(GoArgsV1, ResumeOutcome) },
 });
+export const Resume = evolve(ResumeV1, (e) => e.args("go", GoArgs));
 
 /** A conversation's pause for its page: the row, and the two acts of a holder of Send. */
 export const Pause = autoResumePlugin.remote("pause", {

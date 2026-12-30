@@ -101,7 +101,7 @@ async function waitRow(conversation: ConversationKey = "1" as ConversationKey, a
 }
 
 /** Asks the server's worker to resume the row's failed run. */
-function go(row: PausedRow): Promise<ResumeOutcome> {
+function go(row: PausedRow, cause?: "connection" | "server"): Promise<ResumeOutcome> {
 	// The server's call to the session's worker: the worker host runs the call as the server (its trusted base).
 	return h.host.root(
 		async (ctx) => {
@@ -113,6 +113,7 @@ function go(row: PausedRow): Promise<ResumeOutcome> {
 					provider: row.provider,
 					model: row.model,
 					from: row.failedAt,
+					...(cause === undefined ? {} : { cause }),
 				},
 				ctx,
 			);
@@ -478,4 +479,93 @@ it("classifies the previous failure at its own time when the reset has passed", 
 	} as never;
 	const end = { kind: "unanswered", taskId: 1, first: 10, last: 30 } as never;
 	assert.equal(await quietRepeat(end, api, "limit", "radius", context), true);
+});
+
+it("tells the agent truthfully about a dropped connection and to check a tool call before repeating it", async () => {
+	h.respond([failure("the link closed")]);
+	await h.ask("Connection dropped.", context);
+	const row = await waitRow();
+	assert.equal(row.state, "waiting");
+	h.respond([say("Continuing.")]);
+	assert.equal(await go(row, "connection"), "sent");
+	const deadline = Date.now() + 8_000;
+	let notes: readonly { data?: unknown; model?: readonly { content?: unknown }[] }[] = [];
+	while (Date.now() < deadline) {
+		notes = (await entries()).filter((entry) => entry.kind === ResumeNote.kind);
+		if (notes.length > 0 && JSON.stringify(await entries()).includes("Continuing.")) break;
+		await sleep(50);
+	}
+	assert.equal(notes.length, 1);
+	assert.equal((notes[0]!.data as { readonly cause?: unknown }).cause, "connection");
+	const content = notes[0]!.model?.[0]?.content;
+	const words =
+		typeof content === "string"
+			? content
+			: Array.isArray(content)
+				? content.flatMap((part) => (part.type === "text" && "text" in part ? [part.text] : [])).join("\n")
+				: "";
+	assert.match(words ?? "", /because the connection to the model provider failed; it is now /);
+	assert.match(
+		words ?? "",
+		/Anything you read before the pause may be out of date: check it again before acting on it\./,
+	);
+	assert.match(words ?? "", /A tool call that was under way may or may not have run: check before repeating it\./);
+	assert.doesNotMatch(words ?? "", /reached a limit/);
+});
+
+it("tells the agent truthfully about a server error", async () => {
+	h.respond([failure("bad gateway")]);
+	await h.ask("Server error.", context);
+	const row = await waitRow();
+	assert.equal(row.state, "waiting");
+	h.respond([say("Continuing.")]);
+	assert.equal(await go(row, "server"), "sent");
+	const deadline = Date.now() + 8_000;
+	let notes: readonly { data?: unknown; model?: readonly { content?: unknown }[] }[] = [];
+	while (Date.now() < deadline) {
+		notes = (await entries()).filter((entry) => entry.kind === ResumeNote.kind);
+		if (notes.length > 0 && JSON.stringify(await entries()).includes("Continuing.")) break;
+		await sleep(50);
+	}
+	assert.equal(notes.length, 1);
+	assert.equal((notes[0]!.data as { readonly cause?: unknown }).cause, "server");
+	const content = notes[0]!.model?.[0]?.content;
+	const words =
+		typeof content === "string"
+			? content
+			: Array.isArray(content)
+				? content.flatMap((part) => (part.type === "text" && "text" in part ? [part.text] : [])).join("\n")
+				: "";
+	assert.match(words ?? "", /because the model provider had a server error; it is now /);
+	assert.match(words ?? "", /A tool call that was under way may or may not have run: check before repeating it\./);
+	assert.doesNotMatch(words ?? "", /reached a limit/);
+});
+
+it("keeps a trouble retry quiet only when the previous failure was trouble too", async () => {
+	const scenarios: readonly (readonly [string, "limit" | "overload" | "trouble", boolean])[] = [
+		["the link closed", "trouble", true],
+		[GO_LIMIT, "trouble", false],
+		["the link closed", "limit", false],
+		["HTTP 529 from the gateway", "overload", true],
+		["HTTP 529 from the gateway", "trouble", false],
+	];
+	for (const [previousText, verdict, quiet] of scenarios) {
+		const failedAt = Date.now() - 60_000;
+		const prior = {
+			id: 10,
+			model: [{ role: "assistant", stopReason: "error", errorMessage: previousText, timestamp: failedAt }],
+		};
+		const note = { id: 20, kind: ResumeNote.kind, data: { from: failedAt, now: failedAt, automatic: true } };
+		const api = {
+			entries: async (query: { readonly maxEntryId?: number }) => ({
+				items: query.maxEntryId === 19 ? [prior] : [note],
+			}),
+		} as never;
+		const end = { kind: "unanswered", taskId: 1, first: 10, last: 30 } as never;
+		assert.equal(
+			await quietRepeat(end, api, verdict, "anthropic", context),
+			quiet,
+			`${previousText} then ${verdict}`,
+		);
+	}
 });

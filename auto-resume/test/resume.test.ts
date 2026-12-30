@@ -548,3 +548,101 @@ it("stops a resume whose look was waiting when it is cancelled, switched off or 
 
 void within;
 void (null as unknown as SessionId);
+
+it("resumes after a dropped connection without reading usage and says so truthfully", async () => {
+	let reads = 0;
+	setUsage(async () => {
+		reads++;
+		return { kind: "closed" };
+	});
+	const { session } = await makeSession(world, "Work", [failure("the link closed"), say("Continuing.")]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	const row = await waitRow(world, session, (r) => r != null);
+	assert.ok(row !== null);
+	assert.equal(row.state, "waiting");
+	assert.equal(row.resetAt, 0);
+	const sent = await waitRow(world, session, (r) => r?.state === "sent");
+	assert.ok(sent !== null);
+	assert.equal(sent.attempts, 1);
+	assert.equal(reads, 0, "a connection failure needs no usage read");
+	const deadline = Date.now() + 8_000;
+	let entries: readonly { kind?: string; data?: unknown }[] = [];
+	while (Date.now() < deadline) {
+		entries = await entriesOf(world, world.owner, session);
+		if (entries.some((entry) => entry.kind === ResumeNote.kind) && JSON.stringify(entries).includes("Continuing."))
+			break;
+		await sleep(50);
+	}
+	const note = entries.find((entry) => entry.kind === ResumeNote.kind) as
+		| { readonly data?: { readonly cause?: unknown }; readonly model?: readonly { readonly content?: unknown }[] }
+		| undefined;
+	assert.ok(note !== undefined, "the note was placed");
+	assert.equal(note.data?.cause, "connection");
+	const content = note.model?.[0]?.content;
+	const words =
+		typeof content === "string"
+			? content
+			: Array.isArray(content)
+				? content.flatMap((part) => (part.type === "text" && "text" in part ? [part.text] : [])).join("\n")
+				: "";
+	assert.match(words ?? "", /because the connection to the model provider failed/);
+	assert.match(words ?? "", /A tool call that was under way may or may not have run: check before repeating it\./);
+	assert.equal(reads, 0, "no usage endpoint was contacted");
+});
+
+it("resumes after a server error", async () => {
+	let reads = 0;
+	setUsage(async () => {
+		reads++;
+		return { kind: "closed" };
+	});
+	const { session } = await makeSession(world, "Work", [failure("bad gateway"), say("Continuing.")]);
+	await sendAsPerson(world, world.owner, session, "Do the work.");
+	const sent = await waitRow(world, session, (r) => r?.state === "sent");
+	assert.ok(sent !== null);
+	assert.equal(reads, 0);
+	const deadline = Date.now() + 8_000;
+	let entries: readonly { kind?: string; data?: unknown }[] = [];
+	while (Date.now() < deadline) {
+		entries = await entriesOf(world, world.owner, session);
+		if (entries.some((entry) => entry.kind === ResumeNote.kind)) break;
+		await sleep(50);
+	}
+	const note = entries.find((entry) => entry.kind === ResumeNote.kind) as
+		| { readonly data?: { readonly cause?: unknown } }
+		| undefined;
+	assert.equal(note?.data?.cause, "server");
+});
+
+it("keeps a lane of dropped connections calm: one session probes while the others wait", async () => {
+	setEnv("PI_AUTO_RESUME_MINUTE_MS", "500");
+	setEnv("PI_AUTO_RESUME_SECOND_MS", "50");
+	const dropped = "the link closed";
+	const provider = await makeFakeProvider(world, [
+		failure(dropped),
+		failure(dropped),
+		failure(dropped),
+		failure(dropped),
+		say("Continuing."),
+	]);
+	const a = await makeSessionWith(world, "A", provider);
+	const b = await makeSessionWith(world, "B", provider);
+	const c = await makeSessionWith(world, "C", provider);
+	for (const made of [a, b, c]) await sendAsPerson(world, world.owner, made.session, "Do the work.");
+	const rows = await Promise.all(
+		[a, b, c].map((made) => waitRow(world, made.session, (r) => r !== null && r.state === "waiting")),
+	);
+	assert.ok(rows.every((row) => row !== null && row.attempts === 0));
+	const first = rows[0]!;
+	// The oldest failure probes once; the other two stay untouched until the lane's minute has passed.
+	const probed = await waitRow(world, a.session, (r) => r !== null && r.task !== first.task);
+	assert.ok(probed !== null);
+	const bRow = await rowOf(world, b.session);
+	const cRow = await rowOf(world, c.session);
+	assert.equal(bRow?.attempts, 0, "B has not been probed yet");
+	assert.equal(cRow?.attempts, 0, "C has not been probed yet");
+	assert.equal(bRow?.state, "waiting");
+	assert.equal(cRow?.state, "waiting");
+	assert.ok((bRow?.nextAt ?? 0) > epochNow(), "B is delayed until the lane is free");
+	assert.ok((cRow?.nextAt ?? 0) > epochNow(), "C is delayed until the lane is free");
+});

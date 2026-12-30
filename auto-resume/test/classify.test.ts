@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
-import { classify, statedReset } from "../plugin/classify.ts";
+import { classify, statedReset, troubleCause } from "../plugin/classify.ts";
 
 const NOW = epochOf(Date.parse("2026-01-01T00:00:00Z"));
 const HOUR = 60 * 60 * 1000;
@@ -143,5 +143,83 @@ describe("a stated reset", () => {
 		assert.equal(statedReset(`{"resets_at":${plus(-1000)}}`, NOW), undefined);
 		assert.equal(statedReset(`{"resets_at":"${new Date(NOW - HOUR).toISOString()}"}`, NOW), undefined);
 		assert.equal(statedReset(`{"resets_at":${plus(40 * DAY)}}`, NOW), undefined);
+	});
+});
+
+describe("server errors and dropped connections", () => {
+	const TROUBLE: readonly (readonly [string, "connection" | "server"])[] = [
+		["503 : Radius organization config lookup failed", "server"],
+		["the link closed", "connection"],
+		["terminated: Stream closed with error code NGHTTP2_INTERNAL_ERROR (ERR_HTTP2_STREAM_ERROR)", "connection"],
+		["Stream ended without finish_reason", "connection"],
+		['504: {"type":"server_error","message":"Upstream request failed: Endpoint timed out."}', "server"],
+		[
+			'503: {"status":503,"code":"usage_window_unavailable","message":"Hermes usage checks are temporarily unavailable. Please try again in a moment."}',
+			"server",
+		],
+		["HTTP 500 internal error", "server"],
+		["502 bad gateway", "server"],
+		["520 from the edge", "server"],
+		["524 gateway timeout", "server"],
+		['{"type":"api_error","message":"Unable to complete this request right now."}', "server"],
+		["read ECONNRESET", "connection"],
+		["connect ETIMEDOUT 203.0.113.10:443", "connection"],
+		["getaddrinfo EAI_AGAIN api.example.test", "connection"],
+		["getaddrinfo ENOTFOUND api.example.test", "connection"],
+		["connect ECONNREFUSED 127.0.0.1:443", "connection"],
+		["Error: socket hang up", "connection"],
+		["TypeError: fetch failed", "connection"],
+		["Error: premature close", "connection"],
+	];
+	for (const [text, cause] of TROUBLE) {
+		it(`resumes: ${text}`, () => {
+			const answer = classify(text, "anthropic", NOW);
+			assert.deepEqual(answer, { verdict: "trouble" }, text);
+			assert.equal(troubleCause(text), cause, text);
+		});
+	}
+
+	it("keeps 529 an overload as today", () => {
+		assert.deepEqual(classify("529 overloaded_error", "anthropic", NOW), { verdict: "overload" });
+	});
+
+	it("never resumes a 4xx, policy, context, TLS, cancellation or an unclear text", () => {
+		for (const text of [
+			"HTTP 400 bad request",
+			"HTTP 401 unauthorized",
+			"HTTP 402 payment required",
+			"HTTP 403 forbidden",
+			"HTTP 404 not found",
+			"HTTP 413 payload too large",
+			"HTTP 422 unprocessable entity",
+			"400 context_length_exceeded: maximum context length is 128000 tokens",
+			"This prompt is too long for the model's context window",
+			"blocked by our content policy",
+			"content_filter triggered",
+			"invalid_request_error: invalid request",
+			"request failed: unable to verify the first certificate",
+			"Error: self-signed certificate in certificate chain",
+			"CERT_HAS_EXPIRED",
+			"ERR_TLS_CERT_ALTNAME_INVALID",
+			"Request was aborted",
+			"Operation was aborted by user",
+			"cancelled by the user",
+			"something unexpected broke",
+			"HTTP 525",
+		] as const)
+			assert.equal(classify(text, "anthropic", NOW).verdict, "never", text);
+	});
+
+	it("takes status numbers only as standalone statuses", () => {
+		for (const text of [
+			"req_503 failed",
+			"id-500 failed",
+			"request 5030 bytes",
+			"about 1,504 items",
+			"count 503,000 rows",
+			"version 1.503",
+			"code 4290",
+		] as const)
+			assert.equal(classify(text, "anthropic", NOW).verdict, "never", text);
 	});
 });

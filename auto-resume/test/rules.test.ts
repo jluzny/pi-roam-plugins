@@ -332,3 +332,55 @@ describe("sending, lanes and the timer", () => {
 		});
 	});
 });
+
+describe("a trouble report", () => {
+	const report = (over: Record<string, unknown> = {}) => ({
+		conversation: "1" as never,
+		task: 11,
+		first: 3,
+		byPerson: false,
+		provider: "p" as never,
+		model: "m" as never,
+		failedAt: NOW,
+		verdict: "trouble" as const,
+		...over,
+	});
+
+	it("waits 1, 5, 15, 30 then 60 minutes and stops at 8", () => {
+		const fresh = onReport(undefined, report() as never, NOW, "s1" as never, T);
+		assert.equal(fresh.sendAt, at(NOW + 1 * MIN));
+		for (const [attempts, wait] of [
+			[1, 5],
+			[2, 15],
+			[3, 30],
+			[4, 60],
+			[7, 60],
+		] as const) {
+			const prev = base({ attempts, failedAt: at(NOW - MIN) });
+			const next = onReport(prev, report({ failedAt: at(NOW - MIN) }) as never, NOW, "s1" as never, T);
+			assert.equal(next.sendAt, at(NOW + wait * MIN), `attempt ${attempts}`);
+			assert.equal(next.attempts, attempts);
+		}
+		const blocked = onReport(base({ attempts: MAX_ATTEMPTS }), report() as never, NOW, "s1" as never, T);
+		assert.equal(blocked.state, "blocked");
+		// The waits of 8 automatic tries cover 1 + 5 + 15 + 30 + 60 + 60 + 60 + 60 minutes.
+		assert.equal(
+			[1, 5, 15, 30, 60, 60, 60, 60].reduce((a, b) => a + b, 0),
+			291,
+		);
+	});
+
+	it("ignores a reset time and keeps no usage window", () => {
+		const reset = at(NOW + 4 * 60 * MIN);
+		const row = onReport(undefined, report({ resetAt: reset }) as never, NOW, "s1" as never, T);
+		assert.equal(row.resetAt, 0);
+		assert.equal(row.sendAt, at(NOW + 1 * MIN));
+	});
+
+	it("keeps limits and overloads on 5, 15, 30 then 60 minutes", () => {
+		for (const verdict of ["limit", "overload"] as const) {
+			const fresh = onReport(undefined, report({ verdict }) as never, NOW, "s1" as never, T);
+			assert.equal(fresh.sendAt, at(NOW + 5 * MIN), verdict);
+		}
+	});
+});

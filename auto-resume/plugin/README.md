@@ -1,7 +1,9 @@
 # Auto-resume
 
-When a usage limit stops a session's main agent, it waits until that limit's window is open again and continues the
-work. One switch in Pi's Settings, **Resume after usage limits**, covers the whole Pi; it is on once installed.
+When a usage limit, an overload, a server error or a dropped connection stops a session's main agent, it waits and
+continues the work: a limit once that limit's window is open again, an overload or trouble after a growing wait. One
+switch in Pi's Settings, **Resume after limits, overloads, server errors and dropped connections**, covers the whole
+Pi; it is on once installed and has no other settings.
 
 ## For people
 
@@ -9,8 +11,10 @@ work. One switch in Pi's Settings, **Resume after usage limits**, covers the who
   not today), **Trying again at 23:10** when no reset time is known, or **Stopped after 8 tries**. When a worker can't
   be reached for about a day, the chip says **Couldn't resume**. **Resume now** skips the wait; **Cancel** drops the
   pause.
-- When it continues, the transcript shows a muted line, **Resumed after a limit, paused 22:52–02:00**, and the agent
-  is told when work stopped and to check anything it read before pausing again.
+- When it continues, the transcript shows a muted line, **Resumed after a limit, paused 22:52–02:00** (or **Resumed
+  after a connection problem** / **Resumed after a server error**), and the agent is told truthfully what happened and
+  to check anything it read before pausing again. After a server error or dropped connection it is also told that a
+  tool call under way may or may not have run, to check before repeating it.
 - Pi's Settings → **Auto-resume** has the one switch. Turning it off drops every waiting pause. Under it, a person who
   may edit the setting sees one line per connected provider the plugin reads, e.g. **Claude: 5-hour limit 43% used,
   resets 02:00; weekly 61% used, resets 4 Jan; Opus weekly 40% used, resets 4 Jan**, or **Claude: can't be read
@@ -37,11 +41,15 @@ work. One switch in Pi's Settings, **Resume after usage limits**, covers the who
 
 ## What it does
 
-The plugin's worker reports a run that ended in a usage limit or an overload. The server keeps one row per paused
-conversation and wakes at the row's next look or send time. It reads the provider's usage when it can, so a window that
-opens early is noticed at the next hourly look, and it sends one resume per provider and model every minute, oldest
-failure first. Each resume is a `continue` after a note, never a new person's message, so the failed run's first entry
-stays the same.
+The plugin's worker reports a run that ended in a usage limit, an overload, or trouble (a server error or a dropped
+connection; 5xx responses, `api_error`, stream drops and network failures, after Pi's own retries). The server keeps one
+row per paused conversation and wakes at the row's next look or send time. Limits and overloads wait 5, 15, 30, then
+60 minutes; trouble waits 1, 5, 15, 30, then 60 minutes. All stop after 8 automatic tries. A trouble row needs no usage
+read. For limits and overloads the plugin reads the provider's usage when it can, so a window that opens early is
+noticed at the next hourly look. It sends one resume per provider and model every minute, oldest failure first, which
+keeps a machine without network calm when every session fails together; with many sessions in one lane the tries take
+longer to use up, but each session still gets only its 8. Each resume is a `continue` after a note, never a new
+person's message, so the failed run's first entry stays the same.
 
 It knows these sign-in providers' usage endpoints:
 
@@ -59,19 +67,19 @@ interval retries (5, 15, 30, then 60 minutes). An unknown Claude kind at 100% or
 spent window; a window marked blocked without a usable percent counts as spent and never as open. An answer where no
 window has a usable percent is **no known limits in the answer** in Settings and unknown for resumes, never open.
 
-When **Alerts** is installed and on, a usage limit alerts once instead of once per retry. The first failure's alert
-adds **Paused until 02:00** when the error text states a reset time. An automatic retry that fails again without doing
-any work is silent only when it fails the same way as the failure just announced (limit after limit, or overload after
-overload); a retry that hits the other kind alerts. A resumed run that worked, a person's Resume now (also when an
-earlier automatic note was left), and a retry whose reset is more than an hour later than the announced one all alert.
-A second non-person run hitting the same limit of the same provider and model with the same stated reset while the row
-waits does not alert again; another model's limit, another kind of failure, or a limit with no stated reset does. When
-auto-resume gives up (after 8 tries or a worker out of reach) one alert says **Stopped: couldn't resume; needs you**. A
-finished run after a resume gets the normal **Finished** alert, and any failure for another reason alerts as it does
-without auto-resume, except that an overload give-up sends only the Stopped alert. With Alerts absent or off, or with
-auto-resume switched off, alerts are unchanged. Auto-resume imports Alerts' contract file by relative path (bundled as
-its own copy; the contract binds by name and version), so it needs no npm dependency and Alerts stays optional at
-runtime.
+When **Alerts** is installed and on, a usage limit alerts once instead of once per retry; overloads, server errors and
+dropped connections alert as today. **Paused until 02:00** is added only for a limit, when the error text states a
+reset time. An automatic retry that fails again without doing any work is silent only when it fails the same kind as
+the failure just announced (limit after limit, overload after overload, trouble after trouble); a retry that hits
+another kind alerts. A resumed run that worked, a person's Resume now (also when an earlier automatic note was left),
+and a retry whose reset is more than an hour later than the announced one all alert. A second non-person run hitting the
+same limit of the same provider and model with the same stated reset while the row waits does not alert again; another
+model's limit, another kind of failure, or a limit with no stated reset does. When auto-resume gives up (after 8 tries
+or a worker out of reach) one alert says **Stopped: couldn't resume; needs you**. A finished run after a resume gets the
+normal **Finished** alert, and any failure for another reason alerts as it does without auto-resume, except that an
+overload or trouble give-up sends only the Stopped alert. With Alerts absent or off, or with auto-resume switched off,
+alerts are unchanged. Auto-resume imports Alerts' contract file by relative path (bundled as its own copy; the
+contract binds by name and version), so it needs no npm dependency and Alerts stays optional at runtime.
 
 Alerts records an event key before its lookups and the run key only just before pushing, and never retries a push
 that failed; auto-resume follows that. If a lookup fails, the run key stays open and the worker's own alert arrives. If
@@ -84,11 +92,16 @@ For other providers, and when an endpoint does not answer, a stated reset in the
 Radius's text). Otherwise it waits 5, 15, 30, then 60 minutes. While an endpoint reports a window still closed without its own reset, a
 reset stated in the error text that is still ahead is kept, looked at hourly, and counts no attempt (a change from the
 first design, which would have spent the attempts and blocked after about six hours). Billing, credit and
-authentication errors are never resumed; nor is a provider with a custom base URL contacted for usage.
+authentication errors are never resumed; nor is a provider with a custom base URL contacted for usage. Other 4xx
+responses, context-length and content-policy errors, invalid requests, TLS certificate errors and runs cancelled or
+aborted by a person are never resumed; an unclear text is never resumed.
 
-Each row keeps only identifiers, times and a count: no error text, prompt, key or token. It survives a server restart.
-A session archived or removed drops its rows. After 8 automatic tries the row stops and says so. A worker that can't
-be reached for about a day (150 consecutive unreachable or not-ready tries) also stops, and the chip says **Couldn't
+Each row keeps only identifiers, times and a count: no error text, prompt, key or token. Its failure's kind (limit,
+overload, or which kind of trouble) is kept in a second table beside it, so the paused table's stored rows from the
+previous version still load and rolling back leaves new rows readable (old rows without a kind count as a limit). It
+survives a server restart. A session archived or removed drops its rows. After 8 automatic tries the row stops and says
+so: a limit's or overload's 8 tries cover 5 h 50 min of waits, and trouble's cover 4 h 51 min. A worker that can't be
+reached for about a day (150 consecutive unreachable or not-ready tries) also stops, and the chip says **Couldn't
 resume** with **Resume now** available.
 
 ## What it does not do
@@ -103,7 +116,9 @@ resume** with **Resume now** available.
   text. Signing OpenCode Go in under Model providers (after removing its `models.json` entry and switching sessions
   to its model), with no configuration, reads normally.
 - It does not resume billing, credit or spend-limit errors, or a Radius membership credit unless the text states a
-  reset.
+  reset. It does not resume a run that ended for another reason than a model error (`interrupted`, `restart_limit`,
+  `faulted`, `orphaned`, `aborted`, `reset`, `no_model`, `nothing_to_answer`, `turn_limit`): Pi retries a host stop
+  itself a few times and then leaves the run failed, and a person's stop stays stopped.
 - A failure is missed if the worker or server stops between the run ending and its report.
 - Another Pi on the same subscription is not coordinated with this one.
 

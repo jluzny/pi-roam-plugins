@@ -5,8 +5,12 @@ import { type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
 /** A stated reset further ahead than this is not believed: a monthly one can't exceed 31 days. */
 export const RESET_AHEAD_MS = 32 * 24 * 60 * 60 * 1000;
 
-/** What a failed run's text says: a limit to wait out, an overload to retry, or nothing to resume for. */
-export type Verdict = "limit" | "overload" | "never";
+/** What a failed run's text says: a limit to wait out, an overload to retry, a server or connection trouble to retry
+ * on fixed intervals, or nothing to resume for. */
+export type Verdict = "limit" | "overload" | "trouble" | "never";
+
+/** Which kind of trouble a failed run's text describes. */
+export type TroubleCause = "connection" | "server";
 
 /** The classification: the verdict and, for a limit whose text states one, its reset time. */
 export type Classification = { readonly verdict: Verdict; readonly resetAt?: EpochMs };
@@ -44,14 +48,126 @@ const NEVER = [
 	"spend limit",
 	"enforced_spend_limit_reached",
 	"subscription_sharing_workplace_individual_usage_limit_exceeded",
+	"context too long",
+	"context_length_exceeded",
+	"maximum context",
+	"prompt is too long",
+	"input is too long",
+	"too many tokens",
+	"content policy",
+	"content_policy",
+	"content filter",
+	"content_filter",
+	"content filtering",
+	"policy violation",
+	"violates our usage polic",
+	"safety system",
+	"safety block",
+	"blocked by safety",
+	"moderation",
+	"invalid request",
+	"invalid_request",
+	"bad request",
+	"certificate",
+	"self signed",
+	"self-signed",
+	"self_signed",
+	"cert_",
+	"err_tls",
+	"tls_cert",
+	"unable to verify",
+	"unable_to_verify",
+	"issuer_cert",
+	"depth_zero",
+	"ssl routines",
+	"sslv3",
+	"cancelled",
+	"canceled",
+	"aborted by",
+	"request was aborted",
+	"request aborted",
+	"operation was aborted",
+	"abort was called",
+	"user aborted",
+];
+
+/** Standalone HTTP statuses that are a server error worth retrying. 529 is an overload (checked before). */
+const SERVER_STATUSES = [500, 502, 503, 504, 520, 524] as const;
+
+/** Standalone HTTP statuses that mean a client or permission problem: never retried. */
+const NEVER_STATUSES = [400, 401, 402, 403, 404, 413, 422] as const;
+
+/** Texts that describe a server-side error. */
+const SERVER_TEXT = [
+	"server_error",
+	"server error",
+	"internal server error",
+	"internal error",
+	"bad gateway",
+	"service unavailable",
+	"gateway timeout",
+	"upstream request failed",
+	"temporarily unavailable",
+];
+
+/** Texts that describe a dropped or failed connection. */
+const CONNECTION_TEXT = [
+	"econnreset",
+	"etimedout",
+	"eai_again",
+	"enotfound",
+	"econnrefused",
+	"getaddrinfo",
+	"socket hang up",
+	"fetch failed",
+	"premature close",
+	"the link closed",
+	"nghttp2_internal_error",
+	"err_http2_stream_error",
+	"stream closed with error code",
+	"stream ended without finish_reason",
+	"ended without finish_reason",
+	"connection reset",
+	"connection refused",
+	"connection closed",
+	"connection lost",
+	"connection aborted",
+	"network error",
+	"other side closed",
+	"upstream connect",
+	"reset before headers",
+	"epipe",
+	"timed out",
+	"timeout",
+	"terminated:",
 ];
 
 /** Texts that mean the request was throttled or a quota is spent. */
 const LIMITS = [/usage limit/i, /rate[ _-]limit/i, /too many requests/i, /quota (?:exceeded|exhausted)/i];
 
-/** A status code as a number of its own: not inside a word, identifier or comma-grouped number. */
+/** A status code as a standalone number: not inside a word, identifier, decimal or grouped number. */
 function status(text: string, code: number): boolean {
-	return new RegExp(`(?<![a-z0-9_,])${code}(?![a-z0-9_])`, "i").test(text);
+	return new RegExp(`(?<![a-z0-9_.,-])${code}(?![a-z0-9_]|,\\d|\\.\\d)`, "i").test(text);
+}
+
+/** Whether `text` carries `api_error` as a word of its own. */
+function apiError(text: string): boolean {
+	return /(?<![a-z0-9_])api_error(?![a-z0-9_])/i.test(text);
+}
+
+/** Whether `text` describes a server-side server error. */
+function serverTrouble(text: string): boolean {
+	return SERVER_STATUSES.some((code) => status(text, code)) || apiError(text) || hasAny(text, SERVER_TEXT);
+}
+
+/** Whether `text` describes a dropped connection or failed request transport. */
+function connectionTrouble(text: string): boolean {
+	return hasAny(text, CONNECTION_TEXT);
+}
+
+/** Which kind of trouble `text` describes (a server error if it has one, else a connection failure). */
+export function troubleCause(text: string): TroubleCause {
+	return serverTrouble(text) ? "server" : "connection";
 }
 
 /** A billing problem, not a mere link or path to a billing page in another error's text. */
@@ -176,5 +292,7 @@ export function classify(text: string, provider: string, now: EpochMs): Classifi
 	if (text.toLowerCase().includes("at capacity") || text.toLowerCase().includes("overloaded") || status(text, 529))
 		return { verdict: "overload" };
 	if (LIMITS.some((pattern) => pattern.test(text)) || status(text, 429)) return limit();
+	if (NEVER_STATUSES.some((code) => status(text, code))) return { verdict: "never" };
+	if (serverTrouble(text) || connectionTrouble(text)) return { verdict: "trouble" };
 	return { verdict: "never" };
 }
