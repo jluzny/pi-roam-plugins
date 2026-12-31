@@ -205,6 +205,10 @@
 	color: var(--semantic-color-text-primary);
 }
 
+.row[data-task-status="in_progress"] .text {
+	font-weight: 500;
+}
+
 .row[data-task-status="cancelled"] .text {
 	color: var(--semantic-color-text-secondary);
 	text-decoration: line-through;

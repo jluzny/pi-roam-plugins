@@ -302,7 +302,30 @@ for (const look of LOOKS) {
 				styles.pending,
 				"a cancelled task is muted",
 			);
-			assert.equal(styles.weight, styles.pendingWeight, "an in-progress task keeps normal weight");
+			assert.equal(styles.weight, "500", "an in-progress task uses the medium weight");
+			assert.equal(styles.pendingWeight, "400", "plain rows keep the normal weight");
+			assert.ok(
+				Number(styles.weight) > Number(styles.pendingWeight),
+				"an in-progress task is stronger than plain rows",
+			);
+			const font = await b.evaluate<{
+				readonly w400: number;
+				readonly w500: number;
+				readonly family: string;
+			}>(`(() => {
+				const cs = getComputedStyle(document.querySelector('[data-task-item="t5"] [data-task-text]'));
+				const ctx = document.createElement("canvas").getContext("2d");
+				const sample = "Write the booking walkthrough";
+				ctx.font = \`400 \${cs.fontSize} \${cs.fontFamily}\`;
+				const w400 = ctx.measureText(sample).width;
+				ctx.font = \`500 \${cs.fontSize} \${cs.fontFamily}\`;
+				const w500 = ctx.measureText(sample).width;
+				return { w400, w500, family: cs.fontFamily };
+			})()`);
+			assert.ok(
+				Math.abs(font.w500 - font.w400) > 0.01,
+				`500 renders differently from 400 (${font.w400}px vs ${font.w500}px in ${font.family})`,
+			);
 			assert.notEqual(styles.blocked, styles.high, "blocked uses the warning colour, not the quiet tag's");
 			assert.notEqual(styles.blockedBackground, "rgba(0, 0, 0, 0)");
 
@@ -401,10 +424,10 @@ for (const look of LOOKS) {
 			);
 			assert.equal(
 				await b.evaluate<boolean>(
-					`getComputedStyle(document.querySelector('[data-task-item="t3"] [data-task-text]')).fontWeight === getComputedStyle(document.querySelector('[data-task-item="t5"] [data-task-text]')).fontWeight`,
+					`Number(getComputedStyle(document.querySelector('[data-task-item="t3"] [data-task-text]')).fontWeight) === 500 && Number(getComputedStyle(document.querySelector('[data-task-item="t5"] [data-task-text]')).fontWeight) === 400`,
 				),
 				true,
-				"an in-progress task keeps normal weight while the agent works",
+				"an in-progress task keeps its medium weight while the agent works",
 			);
 			await frame(b);
 			await b.screenshot(join(SHOTS, `tasks-${look.name}-working.png`));
