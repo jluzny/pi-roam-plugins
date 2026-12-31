@@ -4,7 +4,7 @@
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import type { Project } from "./contract.ts";
-import { changeIndex, matchChangeIn } from "./plan.ts";
+import { changeIndex, matchChangeIn } from "./plan/index.ts";
 import type { Worker, WorkState } from "./working-context.ts";
 
 /** An agent as the page read it: its session and conversation, its name, run and where it works. */

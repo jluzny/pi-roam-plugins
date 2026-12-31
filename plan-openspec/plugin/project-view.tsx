@@ -21,7 +21,7 @@ import { useLoad } from "./load.ts";
 import { messages } from "./messages.ts";
 import styles from "./openspec.module.css";
 import { ArchivedCard, ChangeCard, type PinToggle } from "./parts.tsx";
-import { parseSpec } from "./plan.ts";
+import { parseSpec } from "./plan/index.ts";
 import {
 	CitedBy,
 	type PlanFacts,
@@ -31,7 +31,7 @@ import {
 	PlanStrip,
 	usePlan,
 	usePlanFacts,
-} from "./plan-view.tsx";
+} from "./plan-view/index.tsx";
 import { type ListName, type SpotValue, START } from "./spot.ts";
 import { titleOf } from "./title.ts";
 import { useTrail } from "./trail.ts";

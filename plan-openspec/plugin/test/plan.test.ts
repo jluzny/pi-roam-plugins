@@ -2,12 +2,13 @@
 // progress modes, link classification and spec parsing, and the example in PLAN-SPEC.md read as documented.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Marked } from "../marked.esm.js";
+import { planTokens } from "../plan/grammar.ts";
 import {
 	archiveBase,
 	changeIndex,
@@ -19,21 +20,20 @@ import {
 	matchChangeIn,
 	openWorkBadges,
 	type Plan,
-	type PlanLexer,
 	parsePlan as parsePlanMarked,
 	parseSpec,
 	planCitations,
 	planEdges,
+	planErrorText,
 	planProgress,
 	planTaskStates,
 	resolveLinkPath,
 	warningParts,
-} from "../plan.ts";
+} from "../plan/index.ts";
 import { type planCheckJson, runCli, summaryLine, USAGE } from "../plan-check.ts";
 
 /** The plan tests read with the vendored marked the plan-check command uses. */
-const lexPlan: PlanLexer = (source) => new new Marked().Lexer().blockTokens(source);
-const parsePlan = (text: string | null | undefined): Plan => parsePlanMarked(text, lexPlan);
+const parsePlan = (text: string | null | undefined): Plan => parsePlanMarked(text, Marked);
 
 /** The 1-based line of `needle` in `text`, an independent check of parsePlan's line numbers. */
 function lineOf(text: string, needle: string): number {
@@ -144,6 +144,67 @@ describe("parsePlan", () => {
 			["OS-0"],
 		);
 		assert.equal(osrs.tasks[0]!.line, lineOf(PLAN, "- **OS-0**"));
+	});
+
+	it("keeps a task open through one-space-indented lines that look like other Markdown", () => {
+		for (const odd of [" - sub", " # x", " > x", " ***", " 2) x"]) {
+			const text = `## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** First.
+${odd}
+  Depends on: P1-A2.
+- **P1-A2** Second.
+`;
+			const plan = parsePlan(text);
+			const tasks = plan.milestones[0]?.tasks ?? [];
+			assert.deepEqual(
+				tasks.map((task) => task.id),
+				["P1-A1", "P1-A2"],
+				odd,
+			);
+			assert.deepEqual(tasks[0]?.dependsOn, [{ id: "P1-A2", line: lineOf(text, "  Depends on: P1-A2.") }], odd);
+			assert.deepEqual(plan.warnings, [], odd);
+		}
+	});
+
+	it("gives a pipe table only its consecutive rows so it cannot swallow a task block or a warning", () => {
+		const text = `## Milestones
+- **P1 — One.**
+- **P2 — Two.**
+
+| a |
+|---|
+| 1 |
+**P1 tasks**
+- **P1-A1** One.
+| b |
+|---|
+| 2 |
+**P2 tasks**
+- **P2-A1** Two.
+
+| c |
+|---|
+| 3 |
+**P1 task**
+- **P1-A2** Three.
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(
+			plan.milestones.map((milestone) => [milestone.id, milestone.tasks.map((task) => task.id)]),
+			[
+				["P1", ["P1-A1"]],
+				["P2", ["P2-A1"]],
+			],
+		);
+		assert.deepEqual(plan.warnings, [
+			{
+				line: lineOf(text, "**P1 task**"),
+				reason: "task block heading reads **ID tasks** or **ID slices**",
+			},
+		]);
 	});
 
 	it("reads the Status table into a normalized state and the raw status text", () => {
@@ -322,6 +383,94 @@ Unindented prose ends the task.
 			plan.milestones[0]?.tasks.map((task) => task.text),
 			["First line. Indented continuation.", "Next task."],
 		);
+	});
+});
+
+describe("plan grammar", () => {
+	it("returns tokens whose raw joins back to the source on random plans, without crashing", () => {
+		const pieces = [
+			"",
+			"prose line",
+			" one space",
+			" - sub",
+			" # x",
+			" > x",
+			" ***",
+			" 2) x",
+			"  more text",
+			"  Depends on: P1-A1.",
+			"- **P1-A1** Task",
+			"- **P1-A2** Task Depends on: P1-A1.",
+			"- **P1 — One.**",
+			"- **P2 - Bad.** x",
+			"  - **P1-A3** nested",
+			"**P1 tasks**",
+			"**P1 task**",
+			"**P2 slices**",
+			"| Milestone | State |",
+			"|---|---|",
+			"| P1 | Open |",
+			"| P1 |",
+			"| a \\| b | c |",
+			"| a |\n|---|\n| 1 |\n**P1 tasks**",
+			"| a |\n|---|\n| 1 |\n**P2 tasks**",
+			"| a |\n|---|\n| 1 |\n**P1 task**",
+			"- <!--",
+			"```",
+			"  ```js",
+			"~~~",
+			"<div>",
+			"<!-- note -->",
+			"<!--",
+			"-->",
+			"## Status",
+			"### Sub",
+			"    four",
+			"\ttab",
+		];
+		let seed = 20261231;
+		const random = (): number => {
+			seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+			return seed / 0x7fffffff;
+		};
+		const pick = (): string => pieces[Math.floor(random() * pieces.length)] ?? "";
+		for (let doc = 0; doc < 150; doc++) {
+			const lines = ["# Plan", "## Milestones"];
+			const count = Math.floor(random() * 28);
+			for (let at = 0; at < count; at++) lines.push(pick());
+			const source = lines.join("\n");
+			const tokens = planTokens(source, Marked);
+			assert.equal(tokens.map((token) => token.raw).join(""), source);
+			parsePlan(source);
+		}
+	});
+
+	it("reads hostile inputs within the time limits", () => {
+		const head = "## Milestones\n- **P1 — One.**\n\n**P1 tasks**\n- **P1-A1** a\n";
+		const inputs: [string, string][] = [
+			["nested list", head + Array.from({ length: 3000 }, (_, at) => `${" ".repeat(at)}- x`).join("\n")],
+			["continuations", `${head}${"  more text\n".repeat(20000)}`],
+			["prose", `${head}${"prose\n".repeat(20000)}`],
+			["quotes", `${head}${">".repeat(60000)}`],
+			["spaces after bullet", `${head}- ${" ".repeat(100000)}`],
+			["tabs after bullet", `${head}- ${" \t".repeat(50000)}`],
+			["list-marked open comments", `${head}${"- <!--\n".repeat(20000)}`],
+			[
+				"large plan",
+				`## Milestones\n${Array.from(
+					{ length: 1500 },
+					(_, at) =>
+						`- **P${at + 1} — Milestone ${at + 1}.** Purpose.\n\n**P${at + 1} tasks**\n- **P${at + 1}-A1** Task text with some detail and words.`,
+				).join("\n\n")}\n`,
+			],
+		];
+		for (const [name, source] of inputs) {
+			const started = performance.now();
+			const plan = parsePlan(source);
+			const elapsed = performance.now() - started;
+			assert.ok(plan.milestones.length > 0, name);
+			assert.ok(elapsed < 2000, `${name} took ${elapsed.toFixed(0)} ms`);
+		}
 	});
 });
 
@@ -585,6 +734,72 @@ Another note below.
 		);
 		assert.deepEqual(plan.sections, ["Milestones", "Status"]);
 		assert.deepEqual(plan.states, { P1: "Open" });
+		assert.deepEqual(plan.warnings, [
+			{
+				line: lineOf(text, "<!-- todo"),
+				reason: "HTML comment is never closed; lines below it are read",
+			},
+		]);
+	});
+
+	it("warns on a list-marked open comment when a later --> is outside its list item", () => {
+		const text = "- <!--\n## Milestones\n-->\n";
+		const plan = parsePlan(text);
+		assert.deepEqual(plan.warnings, [{ line: 1, reason: "HTML comment is never closed; lines below it are read" }]);
+		assert.deepEqual(plan.sections, ["Milestones"]);
+	});
+
+	it("warns on every list-marked open comment and keeps it out of task text", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** Task.
+  - <!-- a
+  <!-- b
+- <!-- c
+- <!-- d
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(
+			plan.milestones[0]?.tasks.map((task) => [task.id, task.text]),
+			[["P1-A1", "Task."]],
+		);
+		assert.deepEqual(
+			plan.warnings.map((warning) => [warning.line, warning.reason]),
+			["  - <!-- a", "  <!-- b", "- <!-- c", "- <!-- d"].map((needle) => [
+				lineOf(text, needle),
+				"HTML comment is never closed; lines below it are read",
+			]),
+		);
+	});
+
+	it("skips an indented HTML line that follows no task without a stray-line warning", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+  <br>
+  more
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(plan.warnings, [
+			{
+				line: lineOf(text, "  more"),
+				reason: "indented line follows no task (a blank line or prose ends a task)",
+			},
+		]);
+	});
+
+	it("warns on an unclosed comment right after other HTML", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+<div>
+text
+<!-- todo
+`;
+		const plan = parsePlan(text);
 		assert.deepEqual(plan.warnings, [
 			{
 				line: lineOf(text, "<!-- todo"),
@@ -2236,17 +2451,24 @@ describe("plan-check", () => {
 		assert.ok(help.out.includes(USAGE));
 	});
 
-	it("reports a plan too deeply nested for marked as a readable error", () => {
+	it("reads a deeply nested plan instead of failing", () => {
 		const { dir, path } = tempPlan(`## Milestones\n- **P1 — One.**\n\n${">".repeat(3000)}\n`);
 		try {
 			const result = cli([path]);
-			assert.equal(result.code, 2);
-			assert.equal(result.out, "");
-			assert.match(result.err, /PLAN\.md is nested too deeply to read/);
-			assert.doesNotMatch(result.err, /RangeError|Maximum call stack|at String\.replace/);
+			assert.equal(result.code, 0);
+			assert.equal(result.err, "");
+			assert.equal(result.out, "1 milestone, 0 tasks, 0 dependencies\n");
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+
+	it("turns a lexer stack error into a readable error", () => {
+		assert.equal(
+			planErrorText(new RangeError("Maximum call stack size exceeded")),
+			"PLAN.md is nested too deeply to read",
+		);
+		assert.equal(planErrorText(new Error("boom")), "PLAN.md could not be read: boom");
 	});
 	it("prints the same data as JSON for before and after comparison", () => {
 		const { dir, path } = tempPlan(BAD);
@@ -2285,7 +2507,21 @@ describe("plan-check", () => {
 		writeFileSync(plan, CLEAN);
 		const plugin = fileURLToPath(new URL("../", import.meta.url));
 		try {
-			for (const name of ["plan.ts", "plan-check.ts", "plan-check", "marked.esm.js"]) {
+			mkdirSync(join(dir, "plan"));
+			for (const name of [
+				"index.ts",
+				"types.ts",
+				"ids.ts",
+				"grammar.ts",
+				"links.ts",
+				"dependencies.ts",
+				"open-work.ts",
+				"task-states.ts",
+				"parse.ts",
+			]) {
+				copyFileSync(join(plugin, "plan", name), join(dir, "plan", name));
+			}
+			for (const name of ["plan-check.ts", "plan-check", "marked.esm.js"]) {
 				copyFileSync(join(plugin, name), join(dir, name));
 			}
 			const result = spawnSync(process.execPath, [join(dir, "plan-check"), plan], {

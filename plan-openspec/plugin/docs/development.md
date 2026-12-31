@@ -18,7 +18,7 @@ The files, how to test, and what to know before changing the code.
 | `working.ts`, `working-here.tsx`, `working-view.tsx` | Which change each agent is on, the page's reading of it, and the Now strip, marks and Agents lists. |
 | `web.tsx`, `session.tsx`, `app.tsx` | The page parts: pane, message box area, Plan & OpenSpec page. |
 | `project-view.tsx`, `change-view.tsx`, `parts.tsx` | The lists and a change's page. |
-| `plan.ts`, `plan-check.ts`, `plan-check` | PLAN.md parsing with marked's block tokens, states and warnings; the `plan-check` command and its launcher. |
+| `plan/`, `plan-check.ts`, `plan-check` | PLAN.md parsing with marked's block tokens, states and warnings, split by responsibility (`ids`, `grammar`, `links`, `dependencies`, `open-work`, `task-states`, `parse`); the `plan-check` command and its launcher. |
 | `marked.esm.js`, `marked.LICENSE`, `marked.esm.d.ts` | marked 18.3.0 (MIT), copied for plain-Node `plan-check`; the page and server get marked from Pi Roam. |
 | `PLAN-SPEC.md`, `skills/plan-md/SKILL.md` | The full PLAN.md format and the short skill agents follow for it. |
 

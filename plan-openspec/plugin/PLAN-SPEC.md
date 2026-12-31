@@ -174,6 +174,10 @@ Normal prose never warns; only lines that look like plan content do:
 - **Duplicates:** a task id written twice (the second line's warning names the first line).
 
 A UTF-8 BOM before the file and fenced code blocks do not hide the plan; code inside fences is not read as tasks.
+Lines that start with `<` (HTML markup or a comment) are skipped too: they are not task text or a stray indented line, and an
+HTML comment that is never closed warns. An open comment right after other HTML warns as well. Put a blank line or prose
+between a bullet and a table in `## Status` or `## Open work`: pipe lines right below a bullet are still read as rows, but
+may also warn that the table has no `|---|` rule.
 
 ## `plan-check` in a terminal
 
@@ -188,6 +192,8 @@ It exits 0 when clean, 1 when the plan has problems, and 2 on a wrong command li
 `plan-check --json PLAN.md` prints the same data as JSON (milestones, tasks, dependencies, warnings) for before and after
 comparison.
 
-It runs with plain Node 26.15.1 or newer from four files side by side, with no installed packages and no build step:
-`plan-check`, `plan-check.ts`, `plan.ts` and `marked.esm.js` in this plugin's folder. Copy them into one folder on `PATH`
-(for example `~/.local/bin`), with `plan-check` executable; keep `marked.LICENSE` beside them (marked 18.3.0, MIT).
+It runs with plain Node 26.15.1 or newer from files side by side, with no installed packages and no build step:
+`plan-check`, `plan-check.ts`, `marked.esm.js` and the `plan/` folder (`index.ts`, `types.ts`, `ids.ts`, `grammar.ts`,
+`links.ts`, `dependencies.ts`, `open-work.ts`, `task-states.ts`, `parse.ts`) in this plugin's folder. Copy them into one
+folder on `PATH` (for example `~/.local/bin`), keeping `plan/` beside `plan-check.ts`, with `plan-check` executable;
+keep `marked.LICENSE` beside them (marked 18.3.0, MIT).

@@ -2,8 +2,8 @@
 // file beside it. Pure, with no React, so the page and its tests agree on one answer.
 
 import type { Project } from "./contract.ts";
-import type { ClassifiedLink } from "./plan.ts";
-import { classifyLink } from "./plan.ts";
+import type { ClassifiedLink } from "./plan/index.ts";
+import { classifyLink } from "./plan/index.ts";
 import type { SpotValue } from "./spot.ts";
 
 /** Where a local link goes: a place in the project's view, or a file to open beside it. */
