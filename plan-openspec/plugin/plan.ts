@@ -458,13 +458,17 @@ function tableRowsAt(
 	return { rows, missingRuleAt };
 }
 
-/** The one state word the pills and bars compare: `Done`, `Open`, `Not started`, or the text without its period. */
-function normalizeState(value: string | null | undefined): string {
+/**
+ * The short label a milestone's pill and bar read: `Done`, `Open` or `Not started`, or a very short one-word custom
+ * state such as `Blocked`. Anything else is not a pill and stays only on the milestone's page.
+ */
+function stateLabel(value: string | null | undefined): string {
 	const text = String(value ?? "").trim();
 	if (/^not started\b/i.test(text)) return "Not started";
 	if (/^done\b/i.test(text)) return "Done";
 	if (/^open\b/i.test(text)) return "Open";
-	return text.replace(/\.$/, "");
+	const word = text.replace(/\.$/, "");
+	return /^[A-Za-z0-9][A-Za-z0-9-]{0,11}$/.test(word) ? word : "";
 }
 
 /** The ID-like tokens of running text, in order, with their offsets; trailing `.` and `-` are left out. */
@@ -1081,8 +1085,13 @@ export function parsePlan(text: string | null | undefined, lex: PlanLexer): Plan
 				warnings.push({ line: row.line, reason: `Status row's first cell isn't a milestone id: ${id}` });
 				continue;
 			}
-			states[id] = normalizeState(cells[1] ?? "");
-			statusText[id] = String(cells[1] ?? "").trim();
+			const text = String(cells[1] ?? "").trim();
+			const label = stateLabel(text);
+			if (text !== "" && label === "") {
+				warnings.push({ line: row.line, reason: "Status state should start with Done, Open or Not started" });
+			}
+			if (label !== "") states[id] = label;
+			statusText[id] = text;
 		}
 	}
 

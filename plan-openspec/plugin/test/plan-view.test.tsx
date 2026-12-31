@@ -258,6 +258,49 @@ describe("project view: plan", () => {
 		await waitFor(() => assert.ok(document.querySelector("[data-openspec-plan-progress]")));
 	});
 
+	it("shows a short custom state as a pill but not a long Status paragraph", async () => {
+		const on = await open();
+		const statusPlan = `# PLAN — Statuses
+
+## Milestones
+- **P1 — Long status.**
+- **P2 — Short status.**
+- **P3 — Standard state.**
+
+## Status
+
+| Milestone | State |
+|---|---|
+| P1 | Closed for docks (archived; old ships) and lamps (waiting) |
+| P2 | Blocked. |
+| P3 | Done: wrapped up. |
+`;
+		on.render(
+			<Harness
+				initial={{ list: "plan" }}
+				methods={methodsFor({ ...TEXTS, [PLAN_PATH]: statusPlan })}
+				project={project()}
+				went={() => {}}
+			/>,
+		);
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-milestone="P1"]')));
+		const row = (id: string) => document.querySelector(`[data-openspec-milestone="${id}"]`);
+		assert.equal(row("P1")?.querySelector("[data-openspec-milestone-state]"), null, "a long paragraph has no pill");
+		assert.equal(row("P2")?.querySelector("[data-openspec-milestone-state]")?.textContent, "Blocked");
+		assert.equal(row("P3")?.querySelector("[data-openspec-milestone-state]")?.textContent, "Done");
+		assert.match(
+			document.querySelector("[data-openspec-plan-warnings]")?.textContent ?? "",
+			/Status state should start with Done, Open or Not started/,
+		);
+		await click(on, '[data-openspec-milestone="P1"]');
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-milestone-page="P1"]')));
+		assert.equal(document.querySelector('[data-openspec-milestone-page="P1"] [data-openspec-milestone-state]'), null);
+		assert.equal(
+			document.querySelector("[data-openspec-status-text]")?.textContent,
+			"Closed for docks (archived; old ships) and lamps (waiting)",
+		);
+	});
+
 	it("opens a milestone, a task with its dependencies and citations, and opens cited specs", async () => {
 		const on = await open();
 		on.render(<Harness initial={{ list: "plan" }} project={project()} went={() => {}} />);

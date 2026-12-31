@@ -1002,11 +1002,11 @@ function TaskStateTag({ state }: { readonly state: TaskState | undefined }): Rea
 }
 
 function StateTag({ state }: { readonly state: string }) {
-	const { t } = useMessages(messages);
+	if (state === "") return null;
 	const kind = /^done\b/i.test(state) ? "done" : /^open\b/i.test(state) ? "open" : "other";
 	return (
-		<span className={styles.planState} data-kind={kind}>
-			{state === "" ? t("noState") : state}
+		<span className={styles.planState} data-kind={kind} data-openspec-milestone-state="">
+			{state}
 		</span>
 	);
 }

@@ -152,7 +152,6 @@ describe("parsePlan", () => {
 			P3: "Done",
 			P4: "Open",
 			P6: "Not started",
-			P7: "Waiting on vendor",
 		});
 		assert.deepEqual(plan.statusText, {
 			P0: "Done 2026-11-20: the setup ran.",
@@ -161,6 +160,32 @@ describe("parsePlan", () => {
 			P6: "Not started; no live run.",
 			P7: "Waiting on vendor.",
 		});
+	});
+
+	it("shows a short custom state as a pill but not a long Status paragraph, and warns on that line", () => {
+		const text = `## Milestones
+- **P1 — Long status.**
+- **P2 — Short status.**
+- **P3 — Standard state.**
+
+## Status
+
+| Milestone | State |
+|---|---|
+| P1 | Closed for docks (archived; old ships) and lamps (waiting) |
+| P2 | Blocked. |
+| P3 | Done: wrapped up. |
+`;
+		const parsed = parsePlan(text);
+		assert.deepEqual(parsed.states, { P2: "Blocked", P3: "Done" });
+		assert.deepEqual(parsed.statusText, {
+			P1: "Closed for docks (archived; old ships) and lamps (waiting)",
+			P2: "Blocked.",
+			P3: "Done: wrapped up.",
+		});
+		assert.deepEqual(parsed.warnings, [
+			{ line: lineOf(text, "| P1 |"), reason: "Status state should start with Done, Open or Not started" },
+		]);
 	});
 
 	it("reads Open work rows with ids, ranges and folder pairings", () => {
@@ -2162,6 +2187,32 @@ describe("plan-check", () => {
 			assert.match(lines[1] ?? "", /:6: dependency cycle: P1-A1 → P1-A2 → P1-A1$/);
 			assert.match(lines[2] ?? "", /:7: task P1-A2: Depends on names unknown task P9-Z9$/);
 			assert.equal(lines[3], "1 milestone, 2 tasks, 2 dependencies");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("exits 1 and warns on a Status state that is a long paragraph", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+## Status
+
+| Milestone | State |
+|---|---|
+| P1 | Closed for docks (archived; old ships) and lamps (waiting) |
+`;
+		const { dir, path } = tempPlan(text);
+		try {
+			const result = cli([path]);
+			assert.equal(result.code, 1);
+			assert.equal(result.err, "");
+			assert.equal(
+				result.out,
+				`${path}:${lineOf(text, "| P1 |")}: Status state should start with Done, Open or Not started
+1 milestone, 0 tasks, 0 dependencies
+`,
+			);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

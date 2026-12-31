@@ -115,7 +115,6 @@ export const messages = openspecPlugin.messages({
 		noPlan: "This project has no PLAN.md.",
 		planItemGone: (item: string) => `${item} is not in PLAN.md.`,
 		doneLabel: "done",
-		noState: "—",
 		dash: "—",
 		taskCount: (count: number) => (count === 1 ? "1 task" : `${count} tasks`),
 		milestoneDoneLabel: (id: string) => `${id}: done`,

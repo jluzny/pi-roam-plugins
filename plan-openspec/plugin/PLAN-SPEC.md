@@ -63,8 +63,10 @@ are not shown in the overview.
 **Status**
 
 - A table with its `|---|` rule: milestone ID, then state. The header row's labels do not matter.
-- Any state text works. One starting with `Done`, `Open` or `Not started` shows that word as a label. Only `Done` gives
-  a full bar; every other milestone's bar counts its change folders.
+- A state starts with `Done`, `Open` or `Not started`, which shows as that word in the milestone's pill. A single short
+  word (at most 12 letters, digits or dashes, such as `Blocked`) also shows as a pill. Any other text is not a pill:
+  it stays on the milestone's page and warns that the state should start with `Done`, `Open` or `Not started`. Only
+  `Done` gives a full bar; every other milestone's bar counts its change folders.
 
 **Open work**
 
@@ -165,8 +167,8 @@ Normal prose never warns; only lines that look like plan content do:
   no task above it.
 - **Misplaced tasks:** a task whose id starts with another declared milestone's id (`P7-QW` in the `P8` block) is
   listed; the line is read, but in the wrong milestone.
-- **Tables:** a row with too few cells, a Status row whose first cell isn't a milestone id, and a table with no `|---|`
-  rule under its header.
+- **Tables:** a row with too few cells, a Status row whose first cell isn't a milestone id, a Status state that doesn't
+  start with `Done`, `Open` or `Not started` and isn't one short word, and a table with no `|---|` rule under its header.
 - **Dependencies:** an unknown id, a field with no readable id, a `Depends on:` label outside a field position that
   still names an id, or a cycle in `Depends on:` (see above).
 - **Duplicates:** a task id written twice (the second line's warning names the first line).

@@ -26,7 +26,7 @@ The full format is at https://github.com/jluzny/pi-roam-plugins/blob/main/plan-o
 ```
 
 - A task ID starts with a letter or digit and uses only letters, digits, `.` and `-`. Indented lines continue the task above; a blank line ends it.
-- `## Status` is a pipe table with a `|---|---|` rule: milestone ID, then milestone state text (for example `Open`, `Done`).
+- `## Status` is a pipe table with a `|---|---|` rule: milestone ID, then a milestone state starting with `Done`, `Open` or `Not started` (a single short word such as `Blocked` also works as a pill).
 - `## Open work` is a pipe table with a rule: who moves next, then what. The `Open-work folders` row maps task IDs before a change link to a differently named folder, for example `P1-A2 [example-name](openspec/changes/example-name/)`.
 - Do not add a status field, status column or progress note to a task; the pane computes task states (below).
 
