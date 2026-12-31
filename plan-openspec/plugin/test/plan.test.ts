@@ -2277,7 +2277,10 @@ it("types a parsed plan as Plan", () => {
 it("ships a self-contained plan-md skill with the public spec URL", () => {
 	const skill = readFileSync(new URL("../skills/plan-md/SKILL.md", import.meta.url), "utf8");
 	assert.match(skill, /^---\nname: plan-md\ndescription: .+\n---\n/);
-	assert.match(skill, /https:\/\/github\.com\/jluzny\/pi-roam-plugins\/blob\/main\/openspec\/plugin\/PLAN-SPEC\.md/);
+	assert.match(
+		skill,
+		/https:\/\/github\.com\/jluzny\/pi-roam-plugins\/blob\/main\/plan-openspec\/plugin\/PLAN-SPEC\.md/,
+	);
 	assert.match(skill, /plan-check PLAN\.md/);
 	assert.match(skill, /Never rename or reuse a task ID/);
 	assert.match(skill, /Do not add a status field/);

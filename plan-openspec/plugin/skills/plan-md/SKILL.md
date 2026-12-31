@@ -6,7 +6,7 @@ description: Read or edit a project's PLAN.md plan safely - its format, Depends 
 # Editing a PLAN.md plan
 
 Use this skill when you read or edit a project's `PLAN.md`, or add or update its milestones, tasks, dependencies or Open work.
-The full format is at https://github.com/jluzny/pi-roam-plugins/blob/main/openspec/plugin/PLAN-SPEC.md. This is the short working guide.
+The full format is at https://github.com/jluzny/pi-roam-plugins/blob/main/plan-openspec/plugin/PLAN-SPEC.md. This is the short working guide.
 
 ## Format in brief
 

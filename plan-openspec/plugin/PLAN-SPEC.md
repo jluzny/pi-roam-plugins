@@ -106,7 +106,7 @@ prose, not an ID.
 Add these lines to a project's `AGENTS.md` so plan edits follow the skill and are checked:
 
 ```text
-Before editing PLAN.md, read the plan-md skill (if it is not installed: https://github.com/jluzny/pi-roam-plugins/blob/main/openspec/plugin/skills/plan-md/SKILL.md).
+Before editing PLAN.md, read the plan-md skill (if it is not installed: https://github.com/jluzny/pi-roam-plugins/blob/main/plan-openspec/plugin/skills/plan-md/SKILL.md).
 After editing PLAN.md, run `plan-check PLAN.md` and fix what it reports.
 ```
 

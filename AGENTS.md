@@ -43,7 +43,7 @@ Ordinary folders, linked to their upstream's history. Keep their `LICENSE` (the 
 | `tasks/plugin/` | <https://github.com/shariqriazz/pi-roam-power-pack> `plugins/tasks/` (name stays `powerpack.tasks`) |
 | `web-tools/plugin/` | <https://github.com/irfansofyana/my-pi-roam> `plugins/web-tools/` (name stays `web-tools`) |
 | `compaction/` | <https://github.com/jan-bures/pi-roam-plugins> `compaction/` |
-| `openspec/plugin/` | <https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins> `openspec-view/` (plugin name is `local.plan-openspec`) |
+| `plan-openspec/plugin/` | <https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins> `openspec-view/` (plugin name is `local.plan-openspec`) |
 
 - From upstream: `scripts/upstream.sh alerts|compaction|openspec|tasks|web-tools`, on a clean tree; then resolve, check and test.
 - Never squash or rebase away the link and upstream merge commits: they are the next update's base.

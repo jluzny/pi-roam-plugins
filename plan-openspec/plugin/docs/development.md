@@ -24,10 +24,10 @@ The files, how to test, and what to know before changing the code.
 
 ## Tests
 
-From the repository's root: `./scripts/test.sh openspec/plugin/test/<file>`, and `npm run test:browser` for the page.
+From the repository's root: `./scripts/test.sh plan-openspec/plugin/test/<file>`, and `npm run test:browser` for the page.
 
 The tests run the real `openspec` and `git` on a repository they make, so both must be installed. Page tests run
-with `node --import @earendil-works/pi-roam/v1/testing/page --test`; the browser test in `openspec/test/` needs
+with `node --import @earendil-works/pi-roam/v1/testing/page --test`; the browser test in `plan-openspec/test/` needs
 `PI_ROAM_BROWSER_TESTS=1` and a Chromium, and runs through the repository's `heavy.sh`.
 
 For whoever changes the code:

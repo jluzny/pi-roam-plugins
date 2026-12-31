@@ -10,9 +10,9 @@
 		},
 		{
 			"includes": [
-				"openspec/plugin/marked.esm.js",
-				"openspec/plugin/marked.esm.d.ts",
-				"openspec/plugin/marked.LICENSE"
+				"plan-openspec/plugin/marked.esm.js",
+				"plan-openspec/plugin/marked.esm.d.ts",
+				"plan-openspec/plugin/marked.LICENSE"
 			],
 			"formatter": {
 				"enabled": false

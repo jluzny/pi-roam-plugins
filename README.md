@@ -29,10 +29,10 @@ A session stopped by a usage limit or a dropped connection goes on by itself.
 </td>
 </tr>
 <tr>
-<td width="300"><a href="openspec/plugin/README.md"><img src="docs/images/openspec.png" width="280" alt="A change with 1 of 3 tasks done"></a></td>
+<td width="300"><a href="plan-openspec/plugin/README.md"><img src="docs/images/plan-openspec.png" width="280" alt="A change with 1 of 3 tasks done"></a></td>
 <td>
 
-**[Plan & OpenSpec](openspec/plugin/README.md)**
+**[Plan & OpenSpec](plan-openspec/plugin/README.md)**
 
 A project's plan beside the chat: what is done, what is next and who is working on it.
 

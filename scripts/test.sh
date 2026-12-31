@@ -18,9 +18,9 @@ auto-resume/test/rules.test.ts
 auto-resume/test/usage.test.ts
 maki-memory/test/memory.test.ts
 mnemosyne/test/memory.test.ts
-openspec/plugin/test/plain.test.ts
-openspec/plugin/test/plan.test.ts
-openspec/plugin/test/working.test.ts
+plan-openspec/plugin/test/plain.test.ts
+plan-openspec/plugin/test/plan.test.ts
+plan-openspec/plugin/test/working.test.ts
 switcher/test/order.test.ts
 web-tools/plugin/test/providers.test.ts"
 
@@ -103,7 +103,7 @@ if [ "$unit_only" = 1 ]; then
 fi
 if [ "$browser_only" = 1 ]; then
 	[ -z "$ts$tsx$browser" ] || { echo "test.sh: --browser takes no files" >&2; usage >&2; exit 2; }
-	for f in */test/browser.test.ts openspec/plugin/test/browser.test.ts tasks/plugin/test/browser.test.ts web-tools/plugin/test/browser.test.ts; do
+	for f in */test/browser.test.ts plan-openspec/plugin/test/browser.test.ts tasks/plugin/test/browser.test.ts web-tools/plugin/test/browser.test.ts; do
 		[ -f "$f" ] || continue
 		run @earendil-works/pi-roam/v1/testing/register "$f" "${f%%/*}" "$@"
 	done
