@@ -332,6 +332,117 @@ describe("working here: renders", () => {
 		assert.equal(new Set(tokens).size, 1, "the children stayed mounted");
 	});
 
+	it("updates when a main agent moves from outside the project into it with the same state", async () => {
+		const { pageStandIns, standIn, standInValue } = await import("@earendil-works/pi-roam/v1/testing/page");
+		const { AgentKind, SessionWorkspace } = await import("@earendil-works/pi-roam/v1/sessions");
+		const { WorkingHere } = await import("../working-here.tsx");
+		const { useWorking } = await import("../working-context.ts");
+		const { WorkingSessions } = await import("../contract.ts");
+
+		const LIVE = "session-live" as unknown as SessionId;
+		const SUB = "sub" as unknown as ConversationKey;
+		const selections = [{ selection: { name: WorkingSessions.name }, workspace: PI_WORKSPACE, rows: [LIVE] }];
+		const tree: StandInPlace = {
+			workspace: PI_WORKSPACE,
+			kind: Pi.name,
+			name: "Root",
+			children: [
+				{
+					...sessionPlace(LIVE as unknown as WorkspaceId, 1, SessionWorkspace.name, "Quay work"),
+					things: agentThing("agent-live", AgentKind.name, "Quay work"),
+				},
+			],
+		};
+		const talkRow = (
+			conversation: ConversationKey,
+			name: string,
+			location: { readonly machine: MachineId; readonly folder: string } | null,
+		): ConversationInfo =>
+			({
+				conversation,
+				name,
+				model: null,
+				location,
+				run: { kind: "busy" },
+				lastActivityAt: 100,
+			}) as unknown as ConversationInfo;
+		const outside = [
+			talkRow(MAIN, "main", null),
+			talkRow(SUB, "dock-3-sign-checker", { machine: MACHINE, folder: ROOT }),
+		];
+		const inside = [
+			talkRow(MAIN, "main", { machine: MACHINE, folder: ROOT }),
+			talkRow(SUB, "dock-3-sign-checker", { machine: MACHINE, folder: ROOT }),
+		];
+		const talk = standInValue({ rows: outside, moreAfter: false });
+		const main = standInValue<ConversationKey | null>(MAIN);
+		const none = standInValue(null);
+		const empty = standInValue({ rows: [], moreAfter: false });
+		const method = async () => null;
+		const agentStandIn: StandIn = standIn(
+			AgentKind,
+			({ self }) =>
+				({
+					conversations: talk.watch(self),
+					model: none.watch(self),
+					location: none.watch(self),
+					settings: empty.watch(self),
+					main: main.watch(self),
+					subagents: empty.watch(self),
+					archivedSubagents: empty.watch(self),
+					setModel: method,
+					moveLocation: method,
+					setCompaction: method,
+					setMain: method,
+					addAgent: method,
+					setTools: method,
+					archiveAgent: method,
+				}) as never,
+		);
+
+		page = await pageStandIns(
+			{
+				as: { person: "anna" as unknown as PersonId, name: "Anna", owner: true },
+				tree,
+				selections,
+				serve: [agentStandIn],
+			},
+			context,
+		);
+
+		function Probe(): ReactNode {
+			const { workers } = useWorking();
+			return (
+				<p data-probe="">
+					{workers
+						.map(
+							(one) =>
+								`${one.key}|${one.state}|${one.inProject === false ? "outside" : "inside"}|${one.changes.join(",")}`,
+						)
+						.join(";")}
+				</p>
+			);
+		}
+
+		page.render(
+			<WorkingHere machine={MACHINE} folder={ROOT} read={project()}>
+				<Probe />
+			</WorkingHere>,
+		);
+		const before = `${LIVE}/main|working|outside|;${LIVE}/sub|working|inside|dock-3-sign`;
+		await waitFor(() => {
+			const now = document.querySelector("[data-probe]")?.textContent ?? "";
+			assert.ok(now === before, `probe reads "${now}" errors ${JSON.stringify(page?.errors.map(String))}`);
+		}, WAIT);
+
+		talk.set({ rows: inside, moreAfter: false });
+		const after = `${LIVE}/main|working|inside|;${LIVE}/sub|working|inside|dock-3-sign`;
+		await waitFor(() => {
+			const now = document.querySelector("[data-probe]")?.textContent ?? "";
+			assert.ok(now === after, `probe reads "${now}"`);
+		}, WAIT);
+	});
+
 	it("does not re-render a WorkingContext consumer while a conversation's activity changes", async () => {
 		const { pageStandIns, standIn, standInValue } = await import("@earendil-works/pi-roam/v1/testing/page");
 		const { AgentKind, SessionWorkspace } = await import("@earendil-works/pi-roam/v1/sessions");
