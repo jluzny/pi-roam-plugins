@@ -1,4 +1,4 @@
-// Who works on what in a real page: the Now strip at the top of the Plan, the mark on a task row and a change card,
+// Who works on what in a real page: the Agents strip at the top of the Plan, the mark on a task row and a change card,
 // the agent lists, Open to a subagent's question, answering and withdrawing it, a second reader, and Implement in a
 // new session. Invented names and data only (the seed is in working-seed.ts). Every assertion takes booleans and strings
 // (never a DOM node) and every page wait has a deadline of its own.
@@ -301,7 +301,7 @@ for (const [look, viewport, colorScheme] of [
 			const held = seed.keys.heldMain;
 			const askingPath = seed.paths.asking;
 
-			// The pane beside the asking session's chat: the Plan with the Now strip.
+			// The pane beside the asking session's chat: the Plan with the Agents strip.
 			await page.open(askingPath);
 			await shows(b, "[data-coding-session]");
 			await shows(b, "[data-composer-field]");
@@ -310,6 +310,11 @@ for (const [look, viewport, colorScheme] of [
 			await toList(b, "plan");
 			await shows(b, "[data-openspec-plan]");
 			await shows(b, "[data-openspec-now]");
+			await eventually(
+				b,
+				"the strip is titled Agents",
+				`document.querySelector("[data-openspec-now] h3")?.textContent === "Agents"`,
+			);
 			await eventually(
 				b,
 				"four agents needing a person in the strip",

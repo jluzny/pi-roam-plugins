@@ -44,9 +44,9 @@ An agent is put on a change by where it works or by its name:
   Only where one hit lies inside another on whole dash-separated words do they compete: the change the checkout is for
   wins, else the longer name.
 - PLAN.md task ids count as things an agent can be on by the same rules, with a worktree's folder or branch as well as
-  the names above, matched case-folded on whole dash-separated words. With no change folder yet, the Now chip shows the
-  task id and opens its page in the Plan, the task row in its milestone carries the mark, and the task's page lists the
-  agents. Once a change folder (or one the task id is a prefix of) exists, it is the same mark, never two. A name that is
+  the names above, matched case-folded on whole dash-separated words. With no change folder yet, the task chip in the
+  Agents strip shows the task id and opens its page in the Plan, the task row in its milestone carries the mark, and
+  the task's page lists the agents. Once a change folder (or one the task id is a prefix of) exists, it is the same mark, never two. A name that is
   a task id's prefix (`harbor-9-brie` for `HARBOR-9-BRIEF`), or a bare milestone (`HARBOR-9`), does not match it.
 
 **Name sessions and subagents `<change>-<role>` or `<task>-<role>`** — for example `harbor-7-developer`,

@@ -1,4 +1,4 @@
-// The views of who works on what, on page stand-ins with invented agents: the Now strip on the Plan, the badges of a
+// The views of who works on what, on page stand-ins with invented agents: the Agents strip on the Plan, the badges of a
 // change card, the agent lists, and "Implement in a new session" in a change's menu.
 //
 // No assertion passes a DOM node as actual or expected: a failing one makes node:assert inspect the whole jsdom and
@@ -193,7 +193,7 @@ async function settled(): Promise<void> {
 	await untilPresent(`[data-ready="${at}"]`);
 }
 
-describe("working view: Now", () => {
+describe("working view: Agents", () => {
 	it("draws nothing without a provider, or when every agent is idle", async () => {
 		const on = await open();
 		on.render(framed(<WorkNow go={() => {}} tasksOf={() => []} />));
@@ -239,6 +239,7 @@ describe("working view: Now", () => {
 		);
 		await untilPresent("[data-openspec-now]");
 		const strip = visible("[data-openspec-now]");
+		assert.equal(document.querySelector("[data-openspec-now] h3")?.textContent, "Agents");
 		assert.equal(strip.includes("Needs you 1 · Failed 1 · Working 1"), true);
 		assert.equal(strip.includes("Idle"), false);
 		const lines = [...document.querySelectorAll("[data-openspec-now] [data-openspec-worker]")];
@@ -522,7 +523,7 @@ describe("working view: a plan task without a change folder", () => {
 			}),
 		]);
 
-	it("shows the task id on the Now chip, the task row's badge and the task page's agents", async () => {
+	it("shows the task id on the task chip in the Agents strip, the task row's badge and the task page's agents", async () => {
 		const on = await open();
 		on.render(
 			<WorkingContext.Provider value={agents("H8-BRIEF-20")}>

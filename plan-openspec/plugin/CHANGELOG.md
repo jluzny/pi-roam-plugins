@@ -6,7 +6,7 @@ Made on 2026-12-22. The version number is still 0.1.0.
 
 ### Added
 
-- Who is working on what: a "Now" strip on top of the Plan (agents needing you first, then working, each with its task
+- Who is working on what: an "Agents" strip on top of the Plan (agents needing you first, then working, each with its task
   chips and Open), a mark with the agent's name or count on the task rows and change cards they work on, and an Agents
   list on a task's and a change's page, idle agents included, each with Open to its chat or subagent tab. An agent is put
   on a change by its name (a subagent's own, then its session's, or a main agent's session name) or by its worktree; a
@@ -15,7 +15,7 @@ Made on 2026-12-22. The version number is still 0.1.0.
   change wins, else the longer.
 - An agent can also be on a PLAN.md task whose change folder isn't written yet: task ids match by the same name
   rules (a subagent's name, its session's name, a worktree's folder or branch), case-folded on whole dash-separated
-  words. The Now chip shows the task id and opens its page in the Plan, the task row carries the mark, the task's page
+  words. The task chip in the Agents strip shows the task id and opens its page in the Plan, the task row carries the mark, the task's page
   lists its agents; once the change folder exists it is the same mark, never two.
 - "Implement in a new session" in a change's More steps menu starts a session in the same project with the request in its
   message box, not sent, and the change pinned.

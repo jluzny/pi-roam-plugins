@@ -1,4 +1,4 @@
-// The marks of who works on what: the strip on top of the Plan ("Now"), the mark on a task row or a change card, and
+// The marks of who works on what: the strip on top of the Plan ("Agents"), the mark on a task row or a change card, and
 // the list of agents on a task's or change's page. What they show comes from `WorkingContext` (`working-context.ts`);
 // without a provider nobody works, and each draws nothing.
 

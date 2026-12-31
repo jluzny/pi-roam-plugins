@@ -157,7 +157,7 @@ export const messages = openspecPlugin.messages({
 		wholeFile: "Whole file",
 		tasksTitle: "Tasks",
 		noTasksInMilestone: "No task lines in PLAN.md.",
-		now: "Now",
+		now: "Agents",
 		needsYouCount: (count: number) => `Needs you ${count}`,
 		failedCount: (count: number) => `Failed ${count}`,
 		workingCount: (count: number) => `Working ${count}`,

@@ -15,7 +15,7 @@ The files, how to test, and what to know before changing the code.
 | `run.ts` | Run `openspec`, `git` and `stat` with a time limit and no shell. |
 | `actions.ts` | The text the buttons put in the message box. |
 | `start.ts`, `waiting.ts` | Starting a session for a change, and the questions waiting for a person. |
-| `working.ts`, `working-here.tsx`, `working-view.tsx` | Which change each agent is on, the page's reading of it, and the Now strip, marks and Agents lists. |
+| `working.ts`, `working-here.tsx`, `working-view.tsx` | Which change each agent is on, the page's reading of it, and the Agents strip, marks and lists. |
 | `web.tsx`, `session.tsx`, `app.tsx` | The page parts: pane, message box area, Plan & OpenSpec page. |
 | `project-view.tsx`, `change-view.tsx`, `parts.tsx` | The lists and a change's page. |
 | `plan/`, `plan-check.ts`, `plan-check` | PLAN.md parsing with marked's block tokens, states and warnings, split by responsibility (`ids`, `grammar`, `links`, `dependencies`, `open-work`, `task-states`, `parse`); the `plan-check` command and its launcher. |
