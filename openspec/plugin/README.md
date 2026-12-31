@@ -1,8 +1,8 @@
-# OpenSpec
+# Plan & OpenSpec
 
 See a project's plan and its progress beside the chat, and ask the agent for the next step with one press.
 
-![The change "Booking calendar" beside its chat: 2 of 5 tasks done, one agent working on it](docs/screenshot.png)
+![The change "P2 b1 ship" beside its chat: 1 of 3 tasks done](docs/screenshot.png)
 
 [OpenSpec](https://github.com/Fission-AI/OpenSpec) plans work in files inside your project. Each change has a proposal,
 specs, a design and a task list, and moves to an archive when it is done. This plugin shows those files; the agent does
@@ -33,13 +33,13 @@ npm install -g @fission-ai/openspec
 
 ## Use it
 
-1. In a session, press **+** and choose **OpenSpec**, or press Ctrl+Alt+O.
+1. In a session, press **+** and choose **Plan & OpenSpec**, or press Ctrl+Alt+O.
 2. Open a change to read it and see its tasks.
 3. Press its main button. That is **Finish the plan** while files are missing, **Implement** while tasks are open, and
    **Archive** once every task is ticked.
 4. Read the request in the message box and send it.
 
-**OpenSpec** in the sidebar shows every project.
+**Plan & OpenSpec** in the sidebar shows every project.
 
 To see an agent on its change or task, name its session or subagent after it: `harbor-7-developer`, `harbor-7-reviewer`.
 

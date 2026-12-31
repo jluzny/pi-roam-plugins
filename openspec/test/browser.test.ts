@@ -486,6 +486,8 @@ for (const [look, viewport, colorScheme] of [
 
 			// 2: and from the OpenSpec page too.
 			await page.open("/?app=superdao.openspec.app");
+			await shows(b, "[data-openspec-app] h1", 20_000);
+			assert.equal(await b.text("[data-openspec-app] h1"), "Plan & OpenSpec", "the app page names the plugin");
 			await shows(b, '[data-openspec-listed="quay"]', 20_000);
 			await click(b, '[data-openspec-listed="quay"] [data-openspec-change="dock-2-gate"]');
 			await shows(b, '[data-openspec-open="dock-2-gate"]');

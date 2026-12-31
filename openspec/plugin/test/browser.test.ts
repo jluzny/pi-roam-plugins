@@ -290,6 +290,7 @@ for (const [look, viewport, colorScheme] of [
 			await b.wait(`document.querySelector("[data-coding-session]") !== null`);
 			await b.wait(`document.querySelector("[data-composer-field]") !== null`);
 			await b.wait(`document.querySelector("[data-coding-add]") !== null`);
+			assert.equal(await b.text("[data-openspec-rail]"), "Plan & OpenSpec", "the sidebar names the plugin");
 
 			// Open the pane from the session area's "+" menu.
 			await b.click("[data-coding-add]");

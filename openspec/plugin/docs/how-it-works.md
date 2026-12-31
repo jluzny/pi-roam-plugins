@@ -1,4 +1,4 @@
-# How OpenSpec works inside
+# How Plan & OpenSpec works inside
 
 Which projects, copies and agents the plugin shows, how it reads them, and what it keeps. For agents and for people who
 want to know why the page shows what it shows.
@@ -63,7 +63,7 @@ named after it (`HARBOR-7 Developer`, `HARBOR-9 Brief`) marks it too.
 | Archive | `/opsx-archive <change>` when there, else the request written out in words |
 | New change | `/opsx-propose` when there, else the request written out in words |
 
-On the OpenSpec page, a button starts a new session in the project instead; its **Implement** always writes the request
+On the Plan & OpenSpec page, a button starts a new session in the project instead; its **Implement** always writes the request
 out in words (the command says nothing of `AGENTS.md`) and pins the change. **Implement in a new session** in the pane's
 More steps menu does the same. Nothing is ever sent for you.
 
@@ -80,7 +80,7 @@ store's folder.
 flowchart LR
   F["openspec/ folders in the project and its worktrees"] --> R["Read on the server with openspec and git"]
   R --> S["One shared copy, updated when files change"]
-  S --> P["Pane, pinned changes, progress button, OpenSpec page"]
+  S --> P["Pane, pinned changes, progress button, Plan & OpenSpec page"]
   P -->|"a button"| B["Request in the message box; you press Send"]
 ```
 
@@ -97,5 +97,5 @@ Agents get no tools: they use the `openspec` command and the project's files the
 The plugin keeps two things in Pi Roam's database: which changes are pinned to which chat, and the list of folders to look
 in. It calls no outside service. It runs `openspec` with telemetry off, and `git` with read commands only.
 
-The one setting is the list of folders on the OpenSpec page (at most 50). There are no keys and no other environment variables. Each program it runs is stopped after 20 seconds, and only people who may write to a chat can pin in it.
+The one setting is the list of folders on the Plan & OpenSpec page (at most 50). There are no keys and no other environment variables. Each program it runs is stopped after 20 seconds, and only people who may write to a chat can pin in it.
 Timing overrides in milliseconds (mainly for tests): `PI_OPENSPEC_QUIET_MS`, `PI_OPENSPEC_LATEST_MS`, `PI_OPENSPEC_RETRY_MS`, `PI_OPENSPEC_REWATCH_MS`.

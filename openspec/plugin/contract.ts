@@ -268,7 +268,7 @@ export const FoldersKind = openspecPlugin.thing("folders", {
 		read: { label: messages.message("tickRead"), for: "people", gives: ["folders"], atLeast: admin },
 		edit: { label: messages.message("tickEdit"), for: "people", gives: ["read", "setFolders"], atLeast: admin },
 	},
-	seed: { name: "OpenSpec projects", input: {} },
+	seed: { name: "Plan & OpenSpec projects", input: {} },
 });
 
 /** Where projects are looked for until somebody says otherwise. */

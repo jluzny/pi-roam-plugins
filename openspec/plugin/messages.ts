@@ -4,11 +4,11 @@ import { openspecPlugin } from "./plugin.ts";
 
 export const messages = openspecPlugin.messages({
 	en: {
-		title: "OpenSpec",
-		openPane: "Open OpenSpec",
+		title: "Plan & OpenSpec",
+		openPane: "Open Plan & OpenSpec",
 		copyFile: "Copy the file",
-		app: "OpenSpec",
-		foldersTitle: "OpenSpec projects",
+		app: "Plan & OpenSpec",
+		foldersTitle: "Plan & OpenSpec projects",
 		tickRead: "See where projects are looked for",
 		tickEdit: "Choose where projects are looked for",
 		unreachable: "This machine can't be reached now.",
@@ -78,7 +78,7 @@ export const messages = openspecPlugin.messages({
 		inBox: "The command is in the message box. Press Send when you are ready.",
 		buttonOne: (done: number, total: number) => `${done}/${total}`,
 		buttonMany: (count: number) => (count === 1 ? "1 change" : `${count} changes`),
-		buttonLabel: (what: string) => `OpenSpec: ${what}`,
+		buttonLabel: (what: string) => `Plan & OpenSpec: ${what}`,
 		tooManyPins: (max: number) => `At most ${max} changes can be pinned to a chat.`,
 		mayNotPin: "Only people who may write to this chat can pin changes to it.",
 		all: "All",

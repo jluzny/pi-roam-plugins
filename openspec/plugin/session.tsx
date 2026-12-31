@@ -44,7 +44,7 @@ import { WorkingHere } from "./working-here.tsx";
 
 const READ = ["read"] as const;
 
-/** Opens the OpenSpec pane beside the session shown, at its start or where it was. */
+/** Opens the Plan & OpenSpec pane beside the session shown, at its start or where it was. */
 export const OpenOpenSpec: Command = {
 	id: openspecPlugin.id("open-pane"),
 	title: messages.message("openPane"),
@@ -53,7 +53,7 @@ export const OpenOpenSpec: Command = {
 };
 
 /**
- * The pane's command (`Open OpenSpec`): mounted by the session's area with the pane's opener, so it works whether the
+ * The pane's command (`Open Plan & OpenSpec`): mounted by the session's area with the pane's opener, so it works whether the
  * project has changes or none, and from whichever view the session shows.
  */
 export function PlanningCommands({ open }: SideCommandsProps<PaneSpot | undefined>) {

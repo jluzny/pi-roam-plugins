@@ -29,10 +29,10 @@ A session stopped by a usage limit or a dropped connection goes on by itself.
 </td>
 </tr>
 <tr>
-<td width="300"><a href="openspec/plugin/README.md"><img src="docs/images/openspec.png" width="280" alt="A change with 2 of 5 tasks done"></a></td>
+<td width="300"><a href="openspec/plugin/README.md"><img src="docs/images/openspec.png" width="280" alt="A change with 1 of 3 tasks done"></a></td>
 <td>
 
-**[OpenSpec](openspec/plugin/README.md)**
+**[Plan & OpenSpec](openspec/plugin/README.md)**
 
 A project's plan beside the chat: what is done, what is next and who is working on it.
 
@@ -126,7 +126,7 @@ Several of these are other people's work, some with changes made here:
 
 - **Alerts** and **Early compaction** by [Jan Bureš](https://github.com/jan-bures/pi-roam-plugins). This repository began
   as a fork of his.
-- **OpenSpec** by [Superdao and T3 Labs](https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins)
+- **Plan & OpenSpec** (from OpenSpec) by [Superdao and T3 Labs](https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins)
 - **Task list** by [Shariq Riaz](https://github.com/shariqriazz/pi-roam-power-pack)
 - **Web tools** by [Irfan Sofyana Putra](https://github.com/irfansofyana/my-pi-roam)
 - **Maki memory** is a port of the memory plugin in Tony Solomonik's [maki](https://github.com/tontinton/maki).
