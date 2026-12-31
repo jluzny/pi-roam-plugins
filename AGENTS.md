@@ -15,8 +15,8 @@ folders, and any apply delivers every pending edit in all of them, so finish and
   `~/.pi/agent/auth.json`, Pi's vault). Test with fakes.
 - Memory is short: run anything heavy (test servers, Chromium, models) as `./heavy.sh <command>`, which queues it
   (`HEAVY_TIMEOUT` seconds, 420 by default). Plain `tsc` and `biome` need no lock.
-- `heavy.sh` caps each run in its own systemd user scope (`HEAVY_MEMORY`, default `4G`, no swap); without a
-  systemd user manager it prints a note and runs uncapped.
+- `heavy.sh` caps each run in its own systemd user scope (`HEAVY_MEMORY`, default `4G`, no swap, OOM score
+  1000 so it is killed first if the machine runs out); without a systemd user manager it prints a note and runs uncapped.
 
 ## Third-party plugins
 Decide before adding one (owner, 2026-12-29). The Pi's `pi.json` `plugins.sources` is the one list of what it loads, each
