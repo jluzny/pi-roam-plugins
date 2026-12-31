@@ -2,7 +2,6 @@
 // Part of plan/: pure, with no I/O and no React.
 
 import {
-	blockLines,
 	fenceClosed,
 	fenceOpening,
 	type PlanLexer,
@@ -71,33 +70,30 @@ export function parsePlan(text: string | null | undefined, lex: PlanLexer): Plan
 	const milestoneSection = sectionAt(lines, headings, "Milestones");
 	const milestoneBody = milestoneSection?.body ?? null;
 	const milestoneFirst = milestoneSection?.first ?? 0;
-	const allLines = blockLines(spans, lines, skipped);
-	const inMilestone = (lineNo: number): boolean =>
-		milestoneBody !== null && lineNo >= milestoneFirst + 1 && lineNo <= milestoneFirst + milestoneBody.length;
 	if (milestoneBody) {
-		for (const entry of allLines) {
-			if (!inMilestone(entry.line)) continue;
-			const line = entry.text;
-			const lineNo = entry.line;
-			const milestone = entry.itemStart ? milestoneOf(line) : null;
-			if (milestone !== null) {
-				const made: Milestone = {
-					id: milestone.id,
-					title: milestone.title,
-					purpose: milestone.purpose,
-					links: linksIn(milestone.purpose),
+		for (let at = 0; at < milestoneBody.length; at++) {
+			if (skipped.has(milestoneFirst + at)) continue;
+			const line = milestoneBody[at] ?? "";
+			const lineNo = milestoneFirst + at + 1;
+			const match = /^- \*\*([A-Z0-9]+) — (.+?)\.\*\*\s*(.*)$/.exec(line);
+			if (match) {
+				const milestone: Milestone = {
+					id: match[1] ?? "",
+					title: (match[2] ?? "").trim(),
+					purpose: (match[3] ?? "").trim(),
+					links: linksIn(match[3]),
 					tasks: [],
 				};
-				milestones.push(made);
-				byId.set(made.id, made);
+				milestones.push(milestone);
+				byId.set(milestone.id, milestone);
 				continue;
 			}
 			// A line that looks like a milestone bullet but doesn't parse is reported, never silently dropped.
-			const indented = indentedBoldBullet(line);
-			const checking = line.startsWith("- **") ? line : indented;
+			const indented = /^\s+- \*\*/.test(line) ? line.trim() : null;
+			const checking = /^- \*\*/.test(line) ? line : indented !== null && /^- \*\*/.test(indented) ? indented : null;
 			if (checking !== null) {
-				const bold = splitBoldBullet(checking)?.bold ?? "";
-				if (bold.includes("—") || hasSpacedHyphen(bold)) {
+				const bold = /^- \*\*([^*\n]+)\*\*/.exec(checking)?.[1]?.trim() ?? "";
+				if (bold.includes("—") || /\s-\s/.test(bold)) {
 					let reason = "milestone line isn't in the form - **ID — Title.**";
 					if (indented !== null) {
 						reason = "milestone bullet is indented; milestones start at the first column";
@@ -105,15 +101,15 @@ export function parsePlan(text: string | null | undefined, lex: PlanLexer): Plan
 						reason = "milestone line needs an em dash (—) with one space on each side: - **ID — Title.**";
 					} else if (!bold.includes(" — ")) {
 						reason = "milestone line needs one space on each side of its em dash: - **ID — Title.**";
-					} else if (!hasMilestoneIdPrefix(bold)) {
+					} else if (!/^[A-Z][A-Z0-9]* — /.test(bold)) {
 						reason = "milestone id must be capital letters and digits: - **ID — Title.**";
-					} else if (!bold.endsWith(".")) {
+					} else if (!/\.$/.test(bold)) {
 						reason = "milestone line's period goes inside the bold: - **ID — Title.**";
 					}
 					warnings.push({ line: lineNo, reason });
 					warnedLines.add(lineNo);
 				}
-			} else if (isNonBoldMilestone(line)) {
+			} else if (/^- [A-Z][A-Z0-9]* — /.test(line)) {
 				warnings.push({
 					line: lineNo,
 					reason: "milestone line needs its id and title in bold: - **ID — Title.**",
@@ -154,18 +150,19 @@ export function parsePlan(text: string | null | undefined, lex: PlanLexer): Plan
 			}
 			pending = null;
 		};
-		for (const entry of allLines) {
-			if (!inMilestone(entry.line)) continue;
-			const line = entry.text;
-			const lineNo = entry.line;
-			const heading = blockHeadingName(line, false);
-			if (heading !== null) {
+		for (let at = 0; at < milestoneBody.length; at++) {
+			if (skipped.has(milestoneFirst + at)) continue;
+			const line = milestoneBody[at] ?? "";
+			const lineNo = milestoneFirst + at + 1;
+			const heading = /^\s*\*\*([^\s*]+)\s+(?:tasks|slices)\*\*/.exec(line);
+			if (heading) {
 				finish();
-				const found = byId.get(heading) ?? null;
+				const name = heading[1] ?? "";
+				const found = byId.get(name) ?? null;
 				if (found === null) {
 					warnings.push({
 						line: lineNo,
-						reason: `task block **${heading} tasks** names no milestone; its bullets are skipped`,
+						reason: `task block **${name} tasks** names no milestone; its bullets are skipped`,
 					});
 					warnedLines.add(lineNo);
 				}
@@ -173,7 +170,7 @@ export function parsePlan(text: string | null | undefined, lex: PlanLexer): Plan
 				blockGone = found === null;
 				continue;
 			}
-			if (blockHeadingName(line, true) !== null) {
+			if (/^\s*\*\*([^\s*]+)\s+(?:tasks?|slices?)\*\*/i.test(line)) {
 				finish();
 				warnings.push({ line: lineNo, reason: "task block heading reads **ID tasks** or **ID slices**" });
 				warnedLines.add(lineNo);
@@ -181,19 +178,19 @@ export function parsePlan(text: string | null | undefined, lex: PlanLexer): Plan
 				blockGone = true;
 				continue;
 			}
-			if (isBlankLine(line)) {
+			if (/^\s*$/.test(line)) {
 				finish();
 				continue;
 			}
-			if (milestoneOf(line) !== null) {
+			if (/^- \*\*([A-Z0-9]+) — (.+?)\.\*\*\s*(.*)$/.test(line)) {
 				finish();
 				continue;
 			}
-			const indented = indentedBoldBullet(line);
-			if (indented !== null) {
+			if (/^\s+- \*\*/.test(line)) {
 				finish();
 				if (!warnedLines.has(lineNo)) {
-					const bold = splitBoldBullet(indented)?.bold ?? "";
+					const trimmed = line.trim();
+					const bold = /^- \*\*([^*\n]+)\*\*/.exec(trimmed)?.[1]?.trim() ?? "";
 					if (looksLikeTaskId(bold)) {
 						warnings.push({
 							line: lineNo,
@@ -204,10 +201,10 @@ export function parsePlan(text: string | null | undefined, lex: PlanLexer): Plan
 				}
 				continue;
 			}
-			const bullet = entry.itemStart ? splitBoldBullet(line) : null;
-			if (bullet !== null) {
+			const bullet = /^- \*\*([^*\n]+)\*\*\s*(.*)$/.exec(line);
+			if (bullet) {
 				finish();
-				const bold = bullet.bold;
+				const bold = (bullet[1] ?? "").trim();
 				if (!warnedLines.has(lineNo)) {
 					if (!TASK_ID.test(bold)) {
 						if (/[0-9-]/.test(bold)) {
@@ -234,12 +231,12 @@ export function parsePlan(text: string | null | undefined, lex: PlanLexer): Plan
 				pending = {
 					id: bold,
 					line: lineNo,
-					entries: [{ text: bullet.rest, line: lineNo }],
+					entries: [{ text: (bullet[2] ?? "").trim(), line: lineNo }],
 				};
 				continue;
 			}
-			if (hasLeadingWhitespace(line)) {
-				if (pending !== null && entry.inList && !entry.itemStart) {
+			if (/^\s+\S/.test(line)) {
+				if (pending !== null) {
 					pending.entries.push({ text: line.trim(), line: lineNo });
 					continue;
 				}
@@ -263,11 +260,12 @@ export function parsePlan(text: string | null | undefined, lex: PlanLexer): Plan
 		looksLikeTaskId(bold) && (parsedIds.has(bold) || declared.some((id) => bold === id || bold.startsWith(`${id}-`)));
 	// Task-like bullets outside `## Milestones` are plan content the reader leaves out.
 	if (milestoneBody) {
-		for (const entry of allLines) {
-			const lineNo = entry.line;
-			if (inMilestone(lineNo) || warnedLines.has(lineNo)) continue;
-			const parts = entry.itemStart ? splitBoldBullet(entry.text) : null;
-			const bold = parts?.spaced ? parts.bold : "";
+		const inSection = new Set<number>();
+		for (let at = 0; at < milestoneBody.length; at++) inSection.add(milestoneFirst + at + 1);
+		for (let i = 0; i < lines.length; i++) {
+			const lineNo = i + 1;
+			if (skipped.has(i) || inSection.has(lineNo) || warnedLines.has(lineNo)) continue;
+			const bold = /^- \*\*([^*\n]+)\*\*(?:\s|$)/.exec(lines[i] ?? "")?.[1]?.trim() ?? "";
 			if (outsideLooksTask(bold)) {
 				warnings.push({ line: lineNo, reason: `task bullet ${bold} is outside ## Milestones` });
 				warnedLines.add(lineNo);
@@ -410,117 +408,4 @@ export function parseSpec(md: string | null | undefined): ParsedSpec {
 	}
 
 	return { purpose, owns, requirements };
-}
-
-function isWhitespaceChar(char: string | undefined): boolean {
-	return char !== undefined && char.trim() === "";
-}
-
-function firstNonSpace(line: string): number {
-	let at = 0;
-	while (at < line.length && isWhitespaceChar(line[at])) at++;
-	return at;
-}
-
-function isBlankLine(line: string): boolean {
-	return line.trim() === "";
-}
-
-function hasLeadingWhitespace(line: string): boolean {
-	return line.length > 0 && isWhitespaceChar(line[0]) && line.trim() !== "";
-}
-
-function indentedBoldBullet(line: string): string | null {
-	const at = firstNonSpace(line);
-	if (at === 0 || !line.startsWith("- **", at)) return null;
-	return line.trim();
-}
-
-function splitBoldBullet(
-	line: string,
-): { readonly bold: string; readonly rest: string; readonly spaced: boolean } | null {
-	if (!line.startsWith("- **")) return null;
-	const after = line.slice(4);
-	const end = after.indexOf("*");
-	if (end <= 0 || !after.startsWith("**", end)) return null;
-	const rawRest = after.slice(end + 2);
-	return {
-		bold: after.slice(0, end).trim(),
-		rest: rawRest.trim(),
-		spaced: rawRest === "" || isWhitespaceChar(rawRest[0]),
-	};
-}
-
-function milestoneOf(line: string): { readonly id: string; readonly title: string; readonly purpose: string } | null {
-	if (!line.startsWith("- **")) return null;
-	const after = line.slice(4);
-	let at = 0;
-	while (at < after.length) {
-		const char = after[at] ?? "";
-		if (!((char >= "A" && char <= "Z") || (char >= "0" && char <= "9"))) break;
-		at++;
-	}
-	if (at === 0 || !after.startsWith(" — ", at)) return null;
-	const titleStart = at + 3;
-	const mark = after.indexOf(".**", titleStart + 1);
-	if (mark < 0) return null;
-	return {
-		id: after.slice(0, at),
-		title: after.slice(titleStart, mark).trim(),
-		purpose: after.slice(mark + 3).trim(),
-	};
-}
-
-function hasSpacedHyphen(bold: string): boolean {
-	for (let at = 1; at < bold.length - 1; at++) {
-		if (bold[at] === "-" && isWhitespaceChar(bold[at - 1]) && isWhitespaceChar(bold[at + 1])) return true;
-	}
-	return false;
-}
-
-function hasMilestoneIdPrefix(bold: string): boolean {
-	const first = bold[0] ?? "";
-	if (!(first >= "A" && first <= "Z")) return false;
-	let at = 1;
-	while (at < bold.length) {
-		const char = bold[at] ?? "";
-		if (!((char >= "A" && char <= "Z") || (char >= "0" && char <= "9"))) break;
-		at++;
-	}
-	return bold.startsWith(" — ", at);
-}
-
-function isNonBoldMilestone(line: string): boolean {
-	if (!line.startsWith("- ")) return false;
-	const rest = line.slice(2);
-	const first = rest[0] ?? "";
-	if (!(first >= "A" && first <= "Z")) return false;
-	let at = 1;
-	while (at < rest.length) {
-		const char = rest[at] ?? "";
-		if (!((char >= "A" && char <= "Z") || (char >= "0" && char <= "9"))) break;
-		at++;
-	}
-	return rest.startsWith(" — ", at);
-}
-
-function blockHeadingName(line: string, allowSingular: boolean): string | null {
-	let at = 0;
-	while (at < line.length && isWhitespaceChar(line[at])) at++;
-	if (!line.startsWith("**", at)) return null;
-	at += 2;
-	const start = at;
-	while (at < line.length && !isWhitespaceChar(line[at]) && line[at] !== "*") at++;
-	if (at === start) return null;
-	const name = line.slice(start, at);
-	let wordAt = at;
-	while (wordAt < line.length && isWhitespaceChar(line[wordAt])) wordAt++;
-	if (wordAt === at) return null;
-	const words = allowSingular ? ["tasks", "slices", "task", "slice"] : ["tasks", "slices"];
-	for (const word of words) {
-		const candidate = line.slice(wordAt, wordAt + word.length);
-		const same = allowSingular ? candidate.toLowerCase() === word : candidate === word;
-		if (same && line.startsWith("**", wordAt + word.length)) return name;
-	}
-	return null;
 }
