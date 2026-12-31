@@ -19,6 +19,7 @@ import {
 	type TaskPriority,
 	type TaskStatus,
 } from "../contract.ts";
+import styles from "../tasks.module.css";
 import tasksWeb, { countTasks, TasksHeaderPill, TasksSidePane } from "../web.tsx";
 
 const pi = ids.workspace("pi");
@@ -842,44 +843,74 @@ describe("powerpack.tasks session parts", () => {
 		assert.deepEqual(
 			lines.map((line) => line.getAttribute("data-task-agent")),
 			[
+				`${sessionId}/${conversation}`,
 				`${sessionId}/${subFailed}`,
 				`${sessionId}/${subWork}`,
 				`${sessionId}/${subWorkB}`,
-				`${sessionId}/${conversation}`,
 			],
 		);
 		assert.deepEqual(
 			lines.map((line) => line.getAttribute("data-state")),
-			["failed", "working", "working", "idle"],
+			["idle", "failed", "working", "working"],
 		);
 		assert.equal(
 			document.querySelector(`[data-task-agent="${sessionId}/${subIdle}"]`) === null,
 			true,
 			"finished subagents stay out",
 		);
-		const failedLine = lines[0]!;
-		assert.equal(failedLine.textContent?.includes("failed"), true);
-		assert.equal(failedLine.querySelector("[data-working]") === null, true);
-		assert.equal(failedLine.querySelector("[data-task-agent-dot]")?.closest('[aria-hidden="true"]') !== null, true);
-		assert.equal(failedLine.querySelector("[data-task-open-agent]")?.getAttribute("aria-label"), "Open reviewer");
-		const workLine = lines[1]!;
-		assert.equal(workLine.textContent?.includes("working"), true);
-		assert.equal(workLine.textContent?.includes("booking-calendar-developer"), true);
-		assert.equal(workLine.textContent?.includes("Write the user guide"), true);
-		assert.equal(workLine.querySelector("[data-working]") !== null, true);
-		assert.equal(workLine.querySelector("[data-working]")?.closest('[aria-hidden="true"]') !== null, true);
-		assert.equal(
-			workLine.querySelector("[data-task-open-agent]")?.getAttribute("aria-label"),
-			"Open booking-calendar-developer",
-		);
-		const mainLine = lines[3]!;
-		assert.equal(mainLine.textContent?.includes("idle"), true);
+		const mainLine = lines[0]!;
+		assert.equal(mainLine.classList.contains(styles.agentLine), true);
+		assert.equal(mainLine.classList.contains(styles.agentSub), false, "the main session is not nested under itself");
+		assert.equal(mainLine.textContent?.includes("idle"), true, "the idle word stays for screen readers");
+		assert.equal(mainLine.textContent?.includes("Subagent"), false);
 		assert.equal(mainLine.querySelector("[data-working]") === null, true);
+		assert.equal(mainLine.querySelector("[data-task-agent-mark]")?.getAttribute("title"), "idle");
+		const mainState = mainLine.querySelector("[data-task-agent-state]");
+		assert.equal(mainState?.textContent, "idle");
+		assert.equal(mainState?.classList.contains(styles.hidden), true, "the idle word is visually hidden");
 		assert.equal(
 			mainLine.querySelector("[data-task-open-agent]")?.getAttribute("aria-label"),
 			"Open Write the user guide",
 		);
 		assert.equal(mainLine.textContent?.split("Write the user guide").length, 2, "main names its session once");
+		const failedLine = lines[1]!;
+		assert.equal(failedLine.classList.contains(styles.agentSub), true, "a subagent is indented under the session");
+		assert.equal(
+			failedLine.textContent?.includes("Subagent"),
+			true,
+			"screen readers hear that the row is a subagent",
+		);
+		assert.equal(failedLine.textContent?.includes("failed"), true);
+		assert.equal(failedLine.textContent?.includes("Write the user guide"), false, "no repeated session name");
+		assert.equal(failedLine.querySelector("[data-working]") === null, true);
+		assert.equal(failedLine.querySelector("[data-task-agent-dot]")?.closest('[aria-hidden="true"]') !== null, true);
+		assert.equal(failedLine.querySelector("[data-task-agent-mark]")?.getAttribute("title"), "failed");
+		const failedState = failedLine.querySelector("[data-task-agent-state]");
+		assert.equal(failedState?.textContent, "failed");
+		assert.equal(failedState?.classList.contains(styles.agentFailed), true);
+		assert.equal(failedState?.classList.contains(styles.hidden), false, "the failed word stays visible");
+		const failedName = failedLine.querySelector("[data-task-agent-name]");
+		const failedOpen = failedLine.querySelector("[data-task-open-agent]");
+		assert.equal((failedName!.compareDocumentPosition(failedState!) & 4) !== 0, true, "failed comes after the name");
+		assert.equal((failedState!.compareDocumentPosition(failedOpen!) & 4) !== 0, true, "failed sits at the end");
+		assert.equal(failedOpen?.getAttribute("aria-label"), "Open reviewer");
+		const workLine = lines[2]!;
+		assert.equal(workLine.classList.contains(styles.agentSub), true);
+		assert.equal(workLine.textContent?.includes("Subagent"), true);
+		assert.equal(workLine.textContent?.includes("working"), true, "the working word stays for screen readers");
+		assert.equal(workLine.textContent?.includes("booking-calendar-developer"), true);
+		assert.equal(workLine.textContent?.includes("Write the user guide"), false, "no repeated session name");
+		assert.equal(workLine.querySelector("[data-working]") !== null, true);
+		assert.equal(workLine.querySelector("[data-working]")?.closest('[aria-hidden="true"]') !== null, true);
+		assert.equal(workLine.querySelector("[data-task-agent-mark]")?.getAttribute("title"), "working");
+		const workState = workLine.querySelector("[data-task-agent-state]");
+		assert.equal(workState?.textContent, "working");
+		assert.equal(workState?.classList.contains(styles.hidden), true, "the working word is visually hidden");
+		assert.equal(
+			workLine.querySelector("[data-task-open-agent]")?.getAttribute("aria-label"),
+			"Open booking-calendar-developer",
+		);
+		assert.equal(lines[3]?.textContent?.includes("booking-calendar-writer"), true);
 		assert.deepEqual(page.errors, []);
 	});
 

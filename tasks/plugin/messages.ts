@@ -28,6 +28,7 @@ export const messages = tasksPlugin.messages({
 		statusBlocked: "Blocked",
 		statusCancelled: "Cancelled",
 		agentsTitle: "Agents",
+		subagent: "Subagent",
 		agentWorking: "working",
 		agentIdle: "idle",
 		agentFailed: "failed",

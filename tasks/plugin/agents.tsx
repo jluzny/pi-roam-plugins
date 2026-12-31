@@ -31,9 +31,9 @@ export type SessionAgent = {
 const ORDER: Readonly<Record<AgentState, number>> = { failed: 0, working: 1, idle: 2 };
 
 /**
- * The session's agents as the Tasks pane lists them: its main agent always (idle or not), and its subagents only while
- * they work or failed. Archived subagents are not in the reported conversations; finished ones stay out so they do not
- * pile up. Sorted failed, working, idle, then by name.
+ * The session's agents as the Tasks pane lists them: its main agent first (idle or not), then its subagents under it,
+ * only while they work or failed. Archived subagents are not in the reported conversations; finished ones stay out so
+ * they do not pile up. Subagents sort failed, working, then by name.
  */
 export function sessionAgentsOf(
 	conversations: readonly ConversationInfo[],
@@ -56,18 +56,22 @@ export function sessionAgentsOf(
 			state,
 		});
 	}
-	return agents.sort(
-		(a, b) =>
-			ORDER[a.state] - ORDER[b.state] ||
-			a.name.localeCompare(b.name) ||
-			a.sessionName.localeCompare(b.sessionName) ||
-			a.key.localeCompare(b.key),
-	);
+	const main = agents.find((agent) => agent.main);
+	const subagents = agents
+		.filter((agent) => !agent.main)
+		.sort(
+			(a, b) =>
+				ORDER[a.state] - ORDER[b.state] ||
+				a.name.localeCompare(b.name) ||
+				a.sessionName.localeCompare(b.sessionName) ||
+				a.key.localeCompare(b.key),
+		);
+	return main === undefined ? subagents : [main, ...subagents];
 }
 
-function AgentMark({ state }: { readonly state: AgentState }): ReactNode {
+function AgentMark({ state, label }: { readonly state: AgentState; readonly label: string }): ReactNode {
 	return (
-		<span aria-hidden="true" className={styles.agentMark} data-state={state}>
+		<span aria-hidden="true" className={styles.agentMark} data-state={state} data-task-agent-mark="" title={label}>
 			{state === "working" ? <WorkingMark working /> : <span className={styles.agentDot} data-task-agent-dot="" />}
 		</span>
 	);
@@ -103,28 +107,36 @@ export function AgentsSection({ agents }: { readonly agents: readonly SessionAge
 			<ul className={styles.agentRows}>
 				{agents.map((agent) => {
 					const name = agent.name === "" ? t("unnamed") : agent.name;
+					const word = t(STATE_KEYS[agent.state]);
 					return (
-						<li className={styles.agentLine} data-state={agent.state} data-task-agent={agent.key} key={agent.key}>
-							<AgentMark state={agent.state} />
-							<span className={styles.agentState} data-state={agent.state}>
-								{t(STATE_KEYS[agent.state])}
+						<li
+							className={agent.main ? styles.agentLine : `${styles.agentLine} ${styles.agentSub}`}
+							data-state={agent.state}
+							data-task-agent={agent.key}
+							key={agent.key}
+						>
+							<AgentMark label={word} state={agent.state} />
+							{agent.main ? null : <span className={styles.hidden}>{t("subagent")}</span>}
+							<span className={styles.agentName} data-task-agent-name="">
+								{name}
 							</span>
-							<span className={styles.agentName}>{name}</span>
-							<span className={styles.agentEnd}>
-								{!agent.main && agent.sessionName !== "" ? (
-									<span className={styles.agentQuiet}>{agent.sessionName}</span>
-								) : null}
-								<Button
-									aria-label={t("openAgentNamed", name)}
-									className={styles.agentOpen}
-									data-task-open-agent={agent.key}
-									density="compact"
-									hierarchy="tertiary"
-									onClick={() => open(agent)}
-								>
-									{t("openAgent")}
-								</Button>
+							<span
+								className={agent.state === "failed" ? styles.agentFailed : styles.hidden}
+								data-state={agent.state}
+								data-task-agent-state=""
+							>
+								{word}
 							</span>
+							<Button
+								aria-label={t("openAgentNamed", name)}
+								className={styles.agentOpen}
+								data-task-open-agent={agent.key}
+								density="compact"
+								hierarchy="tertiary"
+								onClick={() => open(agent)}
+							>
+								{t("openAgent")}
+							</Button>
 						</li>
 					);
 				})}

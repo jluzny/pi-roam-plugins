@@ -219,7 +219,8 @@
 	text-decoration: line-through;
 }
 
-/* The Agents section, as a change's page lists its agents: a mark, the state word, the name, then where and Open. */
+/* The Agents section, as the switcher lists a session and its subagents: compact rows, the main session first, its
+ * subagents indented under it, and Open at the end. */
 
 .agents {
 	display: flex;
@@ -242,26 +243,33 @@
 .agentRows {
 	display: flex;
 	flex-direction: column;
+	gap: 2px;
 	min-inline-size: 0;
 	margin: 0;
 	padding: 0;
 	list-style: none;
 }
 
-.agentRows > li + li {
-	border-block-start: 1px solid var(--semantic-color-border-secondary);
-}
-
 .agentLine {
 	display: flex;
-	flex-wrap: wrap;
+	flex: none;
 	align-items: center;
-	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	gap: 10px;
 	box-sizing: border-box;
 	inline-size: 100%;
+	block-size: 32px;
 	min-inline-size: 0;
-	min-block-size: 2.25rem;
-	padding: var(--semantic-dimension-space-padding-x-small) 0;
+	padding-inline: 10px;
+	border-radius: var(--semantic-dimension-radius-small);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+/* Indented at the start only, like the switcher's subagents; a subagent's name and dot are quieter and smaller. */
+.agentSub {
+	block-size: 26px;
+	padding-inline: 20px 10px;
+	color: var(--semantic-color-text-secondary);
 }
 
 .agentMark {
@@ -280,54 +288,27 @@
 	background: var(--semantic-color-icon-secondary);
 }
 
+.agentSub .agentDot {
+	inline-size: 6px;
+	block-size: 6px;
+}
+
 .agentMark[data-state="failed"] .agentDot {
 	background: var(--semantic-color-text-negative);
 }
 
-.agentState {
-	flex: none;
-	font: var(--semantic-typography-ui-secondary);
-	color: var(--semantic-color-text-secondary);
-	overflow-wrap: anywhere;
-}
-
-.agentState[data-state="failed"] {
-	color: var(--semantic-color-text-negative);
-}
-
 .agentName {
-	flex: 0 1 auto;
+	flex: 1 1 0;
 	min-inline-size: 0;
-	max-inline-size: 100%;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font: var(--semantic-typography-ui-primary);
-	font-weight: 600;
-	color: var(--semantic-color-text-primary);
 }
 
-.agentQuiet {
-	flex: 0 1 auto;
-	min-inline-size: 0;
-	max-inline-size: 100%;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	font: var(--semantic-typography-ui-secondary);
-	color: var(--semantic-color-text-secondary);
-}
-
-/* The session name and Open stay together at the line's end, wrapping to the next line as one. */
-.agentEnd {
-	display: inline-flex;
-	flex: 0 1 auto;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
-	min-inline-size: 0;
-	max-inline-size: 100%;
-	margin-inline-start: auto;
+.agentFailed,
+.agentLine [data-task-agent-state][data-state="failed"] {
+	flex: none;
+	color: var(--semantic-color-text-negative);
 }
 
 .agentOpen {
@@ -335,6 +316,15 @@
 }
 
 @media (pointer: coarse) {
+	.agentLine {
+		block-size: auto;
+		min-block-size: 44px;
+	}
+
+	.agentSub {
+		min-block-size: 40px;
+	}
+
 	.agentOpen {
 		min-block-size: var(--semantic-dimension-size-x-large);
 	}

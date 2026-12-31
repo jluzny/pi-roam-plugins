@@ -464,40 +464,84 @@ for (const look of LOOKS) {
 			);
 			const agents = await b.evaluate<{
 				readonly heading: string;
+				readonly primary: string;
+				readonly secondary: string;
+				readonly negative: string;
+				readonly weight: string;
 				readonly lines: readonly {
 					readonly state: string | null;
 					readonly text: string;
 					readonly open: string | null;
 					readonly working: boolean;
 					readonly dot: boolean;
+					readonly title: string | null;
+					readonly stateWord: string | null;
+					readonly stateHidden: boolean;
+					readonly markWidth: number | null;
+					readonly markLeft: number | null;
+					readonly nameLeft: number | null;
+					readonly openRight: number | null;
+					readonly nameColor: string | null;
+					readonly nameWeight: string | null;
+					readonly borderTop: string;
 				}[];
 			}>(`(() => {
+				const probe = (style) => {
+					const span = document.createElement("span");
+					Object.assign(span.style, style);
+					document.body.append(span);
+					const computed = getComputedStyle(span);
+					const value = { color: computed.color, weight: computed.fontWeight };
+					span.remove();
+					return value;
+				};
+				const primary = probe({ color: "var(--semantic-color-text-primary)" }).color;
+				const secondary = probe({ color: "var(--semantic-color-text-secondary)" }).color;
+				const negative = probe({ color: "var(--semantic-color-text-negative)" }).color;
+				const weight = probe({ font: "var(--semantic-typography-ui-secondary)" }).weight;
 				const section = document.querySelector("[data-task-agents]");
 				return {
 					heading: section?.querySelector("h3")?.textContent ?? "",
-					lines: [...document.querySelectorAll("[data-task-agent]")].map((line) => ({
-						state: line.getAttribute("data-state"),
-						text: line.textContent ?? "",
-						open: line.querySelector("[data-task-open-agent]")?.getAttribute("aria-label") ?? null,
-						working: line.querySelector("[data-working]") !== null,
-						dot: line.querySelector("[data-task-agent-dot]") !== null,
-					})),
+					primary,
+					secondary,
+					negative,
+					weight,
+					lines: [...document.querySelectorAll("[data-task-agent]")].map((line) => {
+						const mark = line.querySelector("[data-task-agent-mark]");
+						const name = line.querySelector("[data-task-agent-name]");
+						const stateWord = line.querySelector("[data-task-agent-state]");
+						const openButton = line.querySelector("[data-task-open-agent]");
+						return {
+							state: line.getAttribute("data-state"),
+							text: line.textContent ?? "",
+							open: openButton?.getAttribute("aria-label") ?? null,
+							working: line.querySelector("[data-working]") !== null,
+							dot: line.querySelector("[data-task-agent-dot]") !== null,
+							title: mark?.getAttribute("title") ?? null,
+							stateWord: stateWord?.textContent ?? null,
+							stateHidden: stateWord !== null && getComputedStyle(stateWord).position === "absolute",
+							markWidth: mark === null ? null : mark.getBoundingClientRect().width,
+							markLeft: mark === null ? null : mark.getBoundingClientRect().left,
+							nameLeft: name === null ? null : name.getBoundingClientRect().left,
+							openRight: openButton === null ? null : openButton.getBoundingClientRect().right,
+							nameColor: name === null ? null : getComputedStyle(name).color,
+							nameWeight: name === null ? null : getComputedStyle(name).fontWeight,
+							borderTop: getComputedStyle(line).borderBlockStartWidth,
+						};
+					}),
 				};
 			})()`);
 			assert.equal(agents.heading, "Agents");
-			assert.equal(agents.lines.length, 2, "the working subagent and the main agent are listed, no finished ones");
-			const subLine = agents.lines[0];
-			const mainLine = agents.lines[1];
-			assert.equal(subLine?.state, "working");
-			assert.equal(subLine?.text.includes("working"), true);
-			assert.equal(subLine?.text.includes(SUBAGENT), true);
-			assert.equal(subLine?.text.includes("Write the user guide"), true);
-			assert.equal(subLine?.working, true, "a working subagent shows the spinning mark");
-			assert.equal(subLine?.dot, false);
-			assert.equal(subLine?.open, `Open ${SUBAGENT}`);
-			assert.equal(mainLine?.state, "idle");
-			assert.equal(mainLine?.text.includes("idle"), true);
+			assert.equal(agents.lines.length, 2, "the main session and the working subagent are listed, no finished ones");
+			const mainLine = agents.lines[0];
+			const subLine = agents.lines[1];
+			assert.equal(mainLine?.state, "idle", "the main session comes first");
+			assert.equal(mainLine?.text.includes("idle"), true, "the idle word stays for screen readers");
+			assert.equal(mainLine?.stateWord, "idle");
+			assert.equal(mainLine?.stateHidden, true, "the idle word is visually hidden");
+			assert.equal(mainLine?.title, "idle", "the dot carries the state as its tooltip");
 			assert.equal(mainLine?.text.includes("Write the user guide"), true);
+			assert.equal(mainLine?.text.includes("Subagent"), false);
 			assert.equal(
 				mainLine?.text.match(/Write the user guide/g)?.length,
 				1,
@@ -506,6 +550,69 @@ for (const look of LOOKS) {
 			assert.equal(mainLine?.working, false);
 			assert.equal(mainLine?.dot, true, "an idle main agent shows the quiet dot");
 			assert.equal(mainLine?.open, "Open Write the user guide");
+			assert.equal(mainLine?.nameColor, agents.primary);
+			assert.equal(mainLine?.nameWeight, agents.weight, "the main name is no heavier than the switcher's");
+			assert.equal(mainLine?.borderTop, "0px", "no divider lines between agent rows");
+			assert.equal(subLine?.state, "working");
+			assert.equal(subLine?.text.includes("Subagent"), true, "screen readers hear that the row is a subagent");
+			assert.equal(subLine?.text.includes("working"), true, "the working word stays for screen readers");
+			assert.equal(subLine?.stateWord, "working");
+			assert.equal(subLine?.stateHidden, true, "the working word is visually hidden");
+			assert.equal(subLine?.title, "working", "the mark carries the state as its tooltip");
+			assert.equal(subLine?.text.includes(SUBAGENT), true);
+			assert.equal(subLine?.text.includes("Write the user guide"), false, "no repeated session name on subagents");
+			assert.equal(subLine?.working, true, "a working subagent shows the spinning mark");
+			assert.equal(subLine?.dot, false);
+			assert.equal(subLine?.open, `Open ${SUBAGENT}`);
+			assert.equal(subLine?.nameColor, agents.secondary, "a subagent is quieter than the main session");
+			assert.equal(subLine?.nameWeight, agents.weight, "the subagent name is no heavier than the switcher's");
+			assert.equal(subLine?.borderTop, "0px", "no divider lines between agent rows");
+			assert.ok(
+				typeof mainLine?.markWidth === "number" &&
+					typeof subLine?.markWidth === "number" &&
+					Math.abs(mainLine.markWidth - subLine.markWidth) <= 0.5,
+				`the working mark and idle dot share one width box (${mainLine?.markWidth} vs ${subLine?.markWidth})`,
+			);
+			assert.ok(
+				typeof mainLine?.markLeft === "number" &&
+					typeof subLine?.markLeft === "number" &&
+					subLine.markLeft - mainLine.markLeft >= 8,
+				`subagents are indented at the start (${subLine?.markLeft} vs ${mainLine?.markLeft})`,
+			);
+			assert.ok(
+				typeof mainLine?.nameLeft === "number" &&
+					typeof subLine?.nameLeft === "number" &&
+					subLine.nameLeft - mainLine.nameLeft >= 8,
+				`subagent names sit further in than the session's (${subLine?.nameLeft} vs ${mainLine?.nameLeft})`,
+			);
+			assert.ok(
+				typeof mainLine?.openRight === "number" &&
+					typeof subLine?.openRight === "number" &&
+					Math.abs(mainLine.openRight - subLine.openRight) <= 0.5,
+				`Open buttons line up at the end (${mainLine?.openRight} vs ${subLine?.openRight})`,
+			);
+			const failedColor = await b.evaluate<{ readonly base: string; readonly failed: string }>(`(() => {
+				const word = document.querySelector('[data-task-agent][data-state="idle"] [data-task-agent-state]');
+				const base = getComputedStyle(word).color;
+				word.setAttribute("data-state", "failed");
+				const failed = getComputedStyle(word).color;
+				word.setAttribute("data-state", "idle");
+				return { base, failed };
+			})()`);
+			assert.notEqual(failedColor.failed, failedColor.base, "the failed word is coloured apart");
+			assert.equal(failedColor.failed, agents.negative, "the failed word uses the negative colour");
+			const failedDot = await b.evaluate<{ readonly idle: string; readonly failed: string }>(`(() => {
+				const mark = document.querySelector('[data-task-agent][data-state="idle"] [data-task-agent-mark]');
+				const dot = mark.querySelector("[data-task-agent-dot]");
+				const idle = getComputedStyle(dot).backgroundColor;
+				const previous = mark.getAttribute("data-state");
+				mark.setAttribute("data-state", "failed");
+				const failed = getComputedStyle(dot).backgroundColor;
+				mark.setAttribute("data-state", previous);
+				return { idle, failed };
+			})()`);
+			assert.notEqual(failedDot.failed, failedDot.idle, "the failed dot is distinct from the idle dot");
+			assert.equal(failedDot.failed, agents.negative, "the failed dot uses the negative colour");
 
 			await until(
 				b,
