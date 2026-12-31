@@ -1,6 +1,6 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
-	"name": "superdao.openspec",
+	"name": "local.plan-openspec",
 	"version": "0.1.0",
 	"title": "Plan & OpenSpec",
 	"description": "See a project's PLAN.md roadmap and OpenSpec changes, who is working on what, and start the next step from there."

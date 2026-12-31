@@ -294,8 +294,8 @@ for (const [look, viewport, colorScheme] of [
 
 			// Open the pane from the session area's "+" menu.
 			await b.click("[data-coding-add]");
-			await b.wait(`document.querySelector('[data-coding-add-item="superdao.openspec.pane"]') !== null`);
-			await b.click('[data-coding-add-item="superdao.openspec.pane"]');
+			await b.wait(`document.querySelector('[data-coding-add-item="local.plan-openspec.pane"]') !== null`);
+			await b.click('[data-coding-add-item="local.plan-openspec.pane"]');
 			await b.wait(`document.querySelector("[data-openspec-pane] [data-openspec-state]") !== null`);
 			const ready = await has('[data-openspec-state="ready"]');
 			if (!EXTERNAL) assert.equal(ready, true, "the fixture is a readable OpenSpec project");

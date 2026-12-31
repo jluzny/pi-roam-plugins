@@ -106,7 +106,7 @@ async function showPane(b: Page): Promise<void> {
 		await shows(b, "[data-openspec-pane]", 5000);
 	} catch {
 		await click(b, "[data-coding-add]");
-		await click(b, '[data-coding-add-item="superdao.openspec.pane"]');
+		await click(b, '[data-coding-add-item="local.plan-openspec.pane"]');
 	}
 	await shows(
 		b,
@@ -485,7 +485,7 @@ for (const [look, viewport, colorScheme] of [
 			await questionCard(b, "Approve the dock gate review?");
 
 			// 2: and from the OpenSpec page too.
-			await page.open("/?app=superdao.openspec.app");
+			await page.open("/?app=local.plan-openspec.app");
 			await shows(b, "[data-openspec-app] h1", 20_000);
 			assert.equal(await b.text("[data-openspec-app] h1"), "Plan & OpenSpec", "the app page names the plugin");
 			await shows(b, '[data-openspec-listed="quay"]', 20_000);

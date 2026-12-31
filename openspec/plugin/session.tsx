@@ -345,7 +345,7 @@ function ButtonAt({
 			: t("buttonMany", read.changes.length);
 	const spot: PaneSpot = single === undefined ? START : { list: "active", item: single.name };
 	return (
-		<TitleBarItem id="superdao.openspec.progress">
+		<TitleBarItem id="local.plan-openspec.progress">
 			<Button
 				aria-label={t("buttonLabel", single === undefined ? what : `${single.name}, ${what}`)}
 				data-openspec-button={what}
