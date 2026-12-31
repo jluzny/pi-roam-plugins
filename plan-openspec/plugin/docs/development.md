@@ -15,7 +15,7 @@ The files, how to test, and what to know before changing the code.
 | `run.ts` | Run `openspec`, `git` and `stat` with a time limit and no shell. |
 | `actions.ts` | The text the buttons put in the message box. |
 | `start.ts`, `waiting.ts` | Starting a session for a change, and the questions waiting for a person. |
-| `working.ts`, `working-here.tsx`, `working-view.tsx` | Which change each agent is on, the page's reading of it, and the Now strip, marks and Agents lists. |
+| `working.ts`, `working-here.tsx`, `working-view.tsx` | Which change each agent is on, the page's reading of it, and the Agents strip, marks and lists. |
 | `web.tsx`, `session.tsx`, `app.tsx` | The page parts: pane, message box area, Plan & OpenSpec page. |
 | `project-view.tsx`, `change-view.tsx`, `parts.tsx` | The lists and a change's page. |
 | `plan/`, `plan-check.ts`, `plan-check` | PLAN.md parsing with marked's block tokens, states and warnings, split by responsibility (`ids`, `grammar`, `links`, `dependencies`, `open-work`, `task-states`, `parse`); the `plan-check` command and its launcher. |
@@ -38,3 +38,9 @@ For whoever changes the code:
   with what a fresh read finds”.
 - The page keeps the text it shows until the next one is there (`load.ts`, `Part`) and draws each task on its own
   (`blocksOf`), so nothing moves while you read.
+- Agent lists go through `sortedWorkers` and `bySessions` (`working-context.ts`): a session sits where its most
+  pressing agent sorts it, its main agent first (even while idle, or as an outside-project heading row marked `inProject: false`), then its
+  subagents in state and name order. The strip leaves idle subagents out and does not count or
+  activate a session from an outside heading; a task's or change's page orders sessions by their agents on that change
+  and lists everyone on it, plus each session's main agent above its subagents. `needs you` and `failed` words are
+  shown, `working` and `idle` are screen-reader-only, as in the Tasks pane.

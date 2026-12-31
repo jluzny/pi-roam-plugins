@@ -1386,26 +1386,34 @@ span.chip {
 .workRows {
 	display: flex;
 	flex-direction: column;
+	gap: 2px;
 	min-inline-size: 0;
 	margin: 0;
 	padding: 0;
 	list-style: none;
 }
 
-.workRows > li + li {
-	border-block-start: 1px solid var(--semantic-color-border-secondary);
-}
-
+/* Compact rows like the Tasks pane and the switcher: the session's main agent first, its subagents indented. */
 .workLine {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	gap: 10px;
 	box-sizing: border-box;
 	inline-size: 100%;
 	min-inline-size: 0;
-	min-block-size: 2.25rem;
-	padding: var(--semantic-dimension-space-padding-x-small) 0;
+	min-block-size: 32px;
+	padding-inline: 10px;
+	border-radius: var(--semantic-dimension-radius-small);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+/* Indented at the start only, like the switcher's subagents; a subagent's name and dot are quieter and smaller. */
+.workSub {
+	min-block-size: 26px;
+	padding-inline: 20px 10px;
+	color: var(--semantic-color-text-secondary);
 }
 
 /* The mark never shrinks; a long name gives way before it. */
@@ -1423,6 +1431,11 @@ span.chip {
 	block-size: 7px;
 	border-radius: var(--semantic-dimension-radius-full);
 	background: var(--semantic-color-icon-secondary);
+}
+
+.workSub .workDot {
+	inline-size: 6px;
+	block-size: 6px;
 }
 
 .workMark[data-state="needs-you"] .workDot {
@@ -1449,29 +1462,15 @@ span.chip {
 }
 
 .workName {
-	flex: 0 1 auto;
-	min-inline-size: 0;
+	flex: 1 1 0;
+	min-inline-size: min(9rem, 60%);
 	max-inline-size: 100%;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font: var(--semantic-typography-ui-primary);
-	font-weight: 600;
-	color: var(--semantic-color-text-primary);
 }
 
-.workQuiet {
-	flex: 0 1 auto;
-	min-inline-size: 0;
-	max-inline-size: 100%;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	font: var(--semantic-typography-ui-secondary);
-	color: var(--semantic-color-text-secondary);
-}
-
-/* What follows the name stays together: the session, where it works and Open wrap to the next line as one. */
+/* What follows the name stays together: where it works and Open wrap to the next line as one. */
 .workEnd {
 	display: inline-flex;
 	flex: 0 1 auto;
@@ -1495,6 +1494,14 @@ span.chip {
 
 /* Task chips in an agent's line stay compact on touch screens (the pills elsewhere are taller). */
 @media (pointer: coarse) {
+	.workLine {
+		min-block-size: 44px;
+	}
+
+	.workSub {
+		min-block-size: 40px;
+	}
+
 	.workWhere .chip {
 		min-block-size: var(--semantic-dimension-size-medium);
 		min-inline-size: var(--semantic-dimension-size-medium);

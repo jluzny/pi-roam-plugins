@@ -44,10 +44,19 @@ An agent is put on a change by where it works or by its name:
   Only where one hit lies inside another on whole dash-separated words do they compete: the change the checkout is for
   wins, else the longer name.
 - PLAN.md task ids count as things an agent can be on by the same rules, with a worktree's folder or branch as well as
-  the names above, matched case-folded on whole dash-separated words. With no change folder yet, the Now chip shows the
-  task id and opens its page in the Plan, the task row in its milestone carries the mark, and the task's page lists the
-  agents. Once a change folder (or one the task id is a prefix of) exists, it is the same mark, never two. A name that is
+  the names above, matched case-folded on whole dash-separated words. With no change folder yet, the task chip in the
+  Agents strip shows the task id and opens its page in the Plan, the task row in its milestone carries the mark, and
+  the task's page lists the agents. Once a change folder (or one the task id is a prefix of) exists, it is the same mark, never two. A name that is
   a task id's prefix (`harbor-9-brie` for `HARBOR-9-BRIEF`), or a bare milestone (`HARBOR-9`), does not match it.
+
+The Agents strip on the Plan lists the sessions with something to report: each session's main agent (even while idle)
+above its working, failed or asking subagents, with its task chips. The Agents list on a task's or change's page lists
+everyone on it, idle included, again by session with the main agent above its subagents. A session's main agent shows
+with its session even when it is idle or outside the project (on another machine, in no folder, or outside the
+checkouts): its heading row then names no change and does not count toward the strip's totals or activate its session.
+A row carries a dot or comet mark, the agent's name, and the state word after it: `needs you` and `failed` are shown; `working` and `idle` are read
+only by screen readers. Subagent rows are indented and quieter, and the session's name is not repeated. Open goes to
+the agent's chat or its subagent tab.
 
 **Name sessions and subagents `<change>-<role>` or `<task>-<role>`** — for example `harbor-7-developer`,
 `harbor-7-reviewer`, `harbor-9-brief-writer` — so a subagent lands on its change or task wherever it works. A session

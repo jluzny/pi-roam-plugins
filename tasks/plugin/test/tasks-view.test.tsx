@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, epochNow } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { type PageStandIns, pageStandIns, standIn, standInValue } from "@earendil-works/pi-roam/v1/testing/page";
@@ -18,6 +19,7 @@ import {
 	type TaskPriority,
 	type TaskStatus,
 } from "../contract.ts";
+import styles from "../tasks.module.css";
 import tasksWeb, { countTasks, TasksHeaderPill, TasksSidePane } from "../web.tsx";
 
 const pi = ids.workspace("pi");
@@ -625,12 +627,24 @@ const partProps = {
 	route: { value: undefined, inner: [], go: () => {}, replace: () => {} },
 } as const satisfies SidePartProps<undefined>;
 
+type TestAgentRow = {
+	readonly conversation: ConversationKey;
+	readonly name: string;
+	readonly main?: boolean;
+	readonly run:
+		| { readonly kind: "busy" }
+		| { readonly kind: "failed" }
+		| { readonly kind: "stopped" }
+		| { readonly kind: "idle" };
+};
+
 type SessionOptions = {
 	readonly items?: readonly TaskItem[];
 	readonly explanation?: string;
 	readonly hasList?: boolean;
 	readonly ticks?: readonly string[];
 	readonly working?: boolean;
+	readonly agents?: readonly TestAgentRow[];
 };
 
 async function openSession(options: SessionOptions = {}) {
@@ -639,20 +653,28 @@ async function openSession(options: SessionOptions = {}) {
 		...(options.explanation === undefined ? {} : { explanation: options.explanation }),
 		updatedAt: epochNow(),
 	});
+	const agentRows: readonly TestAgentRow[] = options.agents ?? [
+		{
+			conversation,
+			name: "main",
+			main: true,
+			run: options.working ? { kind: "busy" } : { kind: "idle" },
+		},
+	];
 	const talk = standInValue({
-		rows: [
-			{
-				conversation,
-				name: "main",
-				model: null,
-				location: null,
-				run: options.working ? { kind: "busy" } : { kind: "idle" },
-				lastActivityAt: epochNow(),
-			},
-		],
+		rows: agentRows.map((row) => ({
+			conversation: row.conversation,
+			name: row.name,
+			model: null,
+			location: null,
+			run: row.run,
+			lastActivityAt: epochNow(),
+		})),
 		moreAfter: false,
 	});
+	const mainKey = agentRows.find((row) => row.main === true)?.conversation ?? null;
 	const none = standInValue(null);
+	const main = standInValue(mainKey);
 	const empty = standInValue({ rows: [], moreAfter: false });
 	const noop = async () => null;
 	const agent = standIn(
@@ -663,7 +685,7 @@ async function openSession(options: SessionOptions = {}) {
 				model: none.watch(self),
 				location: none.watch(self),
 				settings: empty.watch(self),
-				main: none.watch(self),
+				main: main.watch(self),
 				subagents: empty.watch(self),
 				archivedSubagents: empty.watch(self),
 				setModel: noop,
@@ -793,6 +815,144 @@ describe("powerpack.tasks session parts", () => {
 		assert.equal(standaloneMark?.querySelector("[data-working]") === null, true);
 		assert.equal(standaloneMark?.querySelector("[data-task-idle-dot]") !== null, true);
 		assert.deepEqual(standalone.page.errors, []);
+	});
+
+	it("lists the session's main agent and its working or failed subagents, not finished ones", async () => {
+		const subWork = ids.conversation("2");
+		const subIdle = ids.conversation("3");
+		const subFailed = ids.conversation("4");
+		const subWorkB = ids.conversation("5");
+		const { page } = await openSession({
+			items: HARBOR_ITEMS,
+			explanation: HARBOR_EXPLANATION,
+			agents: [
+				{ conversation, name: "main", main: true, run: { kind: "idle" } },
+				{ conversation: subIdle, name: "finished-helper", run: { kind: "stopped" } },
+				{ conversation: subWorkB, name: "booking-calendar-writer", run: { kind: "busy" } },
+				{ conversation: subWork, name: "booking-calendar-developer", run: { kind: "busy" } },
+				{ conversation: subFailed, name: "reviewer", run: { kind: "failed" } },
+			],
+		});
+		page.render(<TasksSidePane {...partProps} />);
+		await page.screen.findByText("Write the booking walkthrough");
+		await waitFor(() => assert.equal(document.querySelectorAll("[data-task-agent]").length, 4));
+		const section = document.querySelector("[data-task-agents]");
+		assert.equal(section !== null, true);
+		assert.equal(section?.querySelector("h3")?.textContent, "Agents");
+		const lines = [...document.querySelectorAll("[data-task-agent]")];
+		assert.deepEqual(
+			lines.map((line) => line.getAttribute("data-task-agent")),
+			[
+				`${sessionId}/${conversation}`,
+				`${sessionId}/${subFailed}`,
+				`${sessionId}/${subWork}`,
+				`${sessionId}/${subWorkB}`,
+			],
+		);
+		assert.deepEqual(
+			lines.map((line) => line.getAttribute("data-state")),
+			["idle", "failed", "working", "working"],
+		);
+		assert.equal(
+			document.querySelector(`[data-task-agent="${sessionId}/${subIdle}"]`) === null,
+			true,
+			"finished subagents stay out",
+		);
+		const mainLine = lines[0]!;
+		assert.equal(mainLine.classList.contains(styles.agentLine), true);
+		assert.equal(mainLine.classList.contains(styles.agentSub), false, "the main session is not nested under itself");
+		assert.equal(mainLine.textContent?.includes("idle"), true, "the idle word stays for screen readers");
+		assert.equal(mainLine.textContent?.includes("Subagent"), false);
+		assert.equal(mainLine.querySelector("[data-working]") === null, true);
+		assert.equal(mainLine.querySelector("[data-task-agent-mark]")?.getAttribute("title"), "idle");
+		const mainState = mainLine.querySelector("[data-task-agent-state]");
+		assert.equal(mainState?.textContent, "idle");
+		assert.equal(mainState?.classList.contains(styles.hidden), true, "the idle word is visually hidden");
+		assert.equal(
+			mainLine.querySelector("[data-task-open-agent]")?.getAttribute("aria-label"),
+			"Open Write the user guide",
+		);
+		assert.equal(mainLine.textContent?.split("Write the user guide").length, 2, "main names its session once");
+		const failedLine = lines[1]!;
+		assert.equal(failedLine.classList.contains(styles.agentSub), true, "a subagent is indented under the session");
+		assert.equal(
+			failedLine.textContent?.includes("Subagent"),
+			true,
+			"screen readers hear that the row is a subagent",
+		);
+		assert.equal(failedLine.textContent?.includes("failed"), true);
+		assert.equal(failedLine.textContent?.includes("Write the user guide"), false, "no repeated session name");
+		assert.equal(failedLine.querySelector("[data-working]") === null, true);
+		assert.equal(failedLine.querySelector("[data-task-agent-dot]")?.closest('[aria-hidden="true"]') !== null, true);
+		assert.equal(failedLine.querySelector("[data-task-agent-mark]")?.getAttribute("title"), "failed");
+		const failedState = failedLine.querySelector("[data-task-agent-state]");
+		assert.equal(failedState?.textContent, "failed");
+		assert.equal(failedState?.classList.contains(styles.agentFailed), true);
+		assert.equal(failedState?.classList.contains(styles.hidden), false, "the failed word stays visible");
+		const failedName = failedLine.querySelector("[data-task-agent-name]");
+		const failedOpen = failedLine.querySelector("[data-task-open-agent]");
+		assert.equal((failedName!.compareDocumentPosition(failedState!) & 4) !== 0, true, "failed comes after the name");
+		assert.equal((failedState!.compareDocumentPosition(failedOpen!) & 4) !== 0, true, "failed sits at the end");
+		assert.equal(failedOpen?.getAttribute("aria-label"), "Open reviewer");
+		const workLine = lines[2]!;
+		assert.equal(workLine.classList.contains(styles.agentSub), true);
+		assert.equal(workLine.textContent?.includes("Subagent"), true);
+		assert.equal(workLine.textContent?.includes("working"), true, "the working word stays for screen readers");
+		assert.equal(workLine.textContent?.includes("booking-calendar-developer"), true);
+		assert.equal(workLine.textContent?.includes("Write the user guide"), false, "no repeated session name");
+		assert.equal(workLine.querySelector("[data-working]") !== null, true);
+		assert.equal(workLine.querySelector("[data-working]")?.closest('[aria-hidden="true"]') !== null, true);
+		assert.equal(workLine.querySelector("[data-task-agent-mark]")?.getAttribute("title"), "working");
+		const workState = workLine.querySelector("[data-task-agent-state]");
+		assert.equal(workState?.textContent, "working");
+		assert.equal(workState?.classList.contains(styles.hidden), true, "the working word is visually hidden");
+		assert.equal(
+			workLine.querySelector("[data-task-open-agent]")?.getAttribute("aria-label"),
+			"Open booking-calendar-developer",
+		);
+		assert.equal(lines[3]?.textContent?.includes("booking-calendar-writer"), true);
+		assert.deepEqual(page.errors, []);
+	});
+
+	it("opens an agent's session or its subagent tab, as Plan & OpenSpec does", async () => {
+		const sub = ids.conversation("2");
+		const { page } = await openSession({
+			items: HARBOR_ITEMS,
+			agents: [
+				{ conversation, name: "main", main: true, run: { kind: "idle" } },
+				{ conversation: sub, name: "helper", run: { kind: "busy" } },
+			],
+		});
+		page.render(<TasksSidePane {...partProps} />);
+		await page.screen.findByText("Write the booking walkthrough");
+		const subButton = `[data-task-open-agent="${sessionId}/${sub}"]`;
+		await waitFor(() => assert.equal(document.querySelector(subButton) !== null, true));
+		const beforeSub = page.log.moves.length;
+		await page.user.click(document.querySelector(subButton)!);
+		await waitFor(() => assert.equal(page.log.moves.length > beforeSub, true));
+		const subMove = decodeURIComponent(page.log.moves.at(-1)?.to ?? "");
+		assert.equal(subMove.includes(`~side/pi.subagents.pane/${sub}`), true, subMove);
+		assert.equal(subMove.includes(`/w/${sessionId}/`), true, subMove);
+		const mainButton = `[data-task-open-agent="${sessionId}/${conversation}"]`;
+		const mainEl = document.querySelector<HTMLElement>(mainButton)!;
+		mainEl.focus();
+		assert.equal(document.activeElement === mainEl, true, "an agent's Open button takes focus");
+		const beforeMain = page.log.moves.length;
+		await page.user.keyboard("{Enter}");
+		await waitFor(() => assert.equal(page.log.moves.length > beforeMain, true));
+		const mainMove = decodeURIComponent(page.log.moves.at(-1)?.to ?? "");
+		assert.equal(mainMove.includes(`/w/${sessionId}?`), true, mainMove);
+		assert.equal(mainMove.includes("~side/"), false, mainMove);
+		assert.equal(mainMove.includes("app=pi.coding.app"), true, mainMove);
+		assert.deepEqual(page.errors, []);
+	});
+
+	it("shows no Agents section on a standalone list page", async () => {
+		const { page } = await openList({ items: HARBOR_ITEMS });
+		await page.screen.findByText("Outline the user guide");
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		assert.equal(document.querySelector("[data-task-agents]") === null, true);
+		assert.deepEqual(page.errors, []);
 	});
 
 	it("shows the empty session pane and offers to create the list", async () => {
