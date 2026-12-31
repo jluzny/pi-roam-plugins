@@ -53,6 +53,46 @@ export const KEEP_MINUTES = 24 * 60;
 /** Reset the count after a previous failure this old. */
 export const RESET_MINUTES = 4 * 60;
 
+/** The most a reserve may keep, in percent of a window: the wire's bound (the Settings page offers up to 50). */
+export const MAX_RESERVE_PERCENT = 90;
+
+/** The reserve percentages the Settings page offers: Off, then 5 to 50. */
+export const RESERVE_CHOICES = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50] as const;
+
+/** How far ahead a 5-hour window's reset may be for a hold: 5 h 15 min keeps a misread weekly window from holding
+ * work for days. */
+export const RESERVE_AHEAD_MINUTES = 5 * 60 + 15;
+
+/** How often the reserve reads a provider again while its reading is below the line. */
+export const RESERVE_BELOW_MINUTES = 3;
+
+/** How often the reserve reads a provider again while its reading is at or over the line. */
+export const RESERVE_OVER_MINUTES = 10;
+
+/** How often the reserve reads a provider again after a failed read. */
+export const RESERVE_FAILED_MINUTES = 10;
+
+/** The span over which reserve reads per provider are counted. */
+export const RESERVE_HOUR_MINUTES = 60;
+
+/** At most this many reserve reads per provider in an hour. */
+export const RESERVE_READS_PER_HOUR = 20;
+
+/** How long a hook waits for the gate's `active` to be known at all; unknown when it runs out is go. */
+export const GATE_KNOWN_SECONDS = 3;
+
+/** How long a worker's ask may take: a slow or unreachable server holds nothing. */
+export const GATE_ASK_SECONDS = 5;
+
+/** The longest a held worker waits between asks. */
+export const GATE_WAIT_SECONDS = 60;
+
+/** How long a hook whose gate object ended waits for a stopping worker to abort its run before letting it go. */
+export const GATE_STOP_SECONDS = 1.5;
+
+/** How long a worker's last `left` may take; it is never waited for. */
+export const GATE_LEFT_SECONDS = 2;
+
 /** A positive timeout from `env[name]`, or `fallback`. */
 export function timeoutFromEnv(
 	name: string,
@@ -104,6 +144,16 @@ export const retryMs = (t: Timing): number => RETRY_SECONDS * t.secondMs;
 export const keepMs = (t: Timing): number => KEEP_MINUTES * t.minuteMs;
 export const resetAgeMs = (t: Timing): number => RESET_MINUTES * t.minuteMs;
 export const reportTimeoutMs = (t: Timing): number => RETRY_SECONDS * 2 * t.secondMs;
+export const reserveAheadMs = (t: Timing): number => RESERVE_AHEAD_MINUTES * t.minuteMs;
+export const reserveBelowMs = (t: Timing): number => RESERVE_BELOW_MINUTES * t.minuteMs;
+export const reserveOverMs = (t: Timing): number => RESERVE_OVER_MINUTES * t.minuteMs;
+export const reserveFailedMs = (t: Timing): number => RESERVE_FAILED_MINUTES * t.minuteMs;
+export const reserveHourMs = (t: Timing): number => RESERVE_HOUR_MINUTES * t.minuteMs;
+export const gateKnownMs = (t: Timing): number => GATE_KNOWN_SECONDS * t.secondMs;
+export const gateAskMs = (t: Timing): number => GATE_ASK_SECONDS * t.secondMs;
+export const gateWaitMs = (t: Timing): number => GATE_WAIT_SECONDS * t.secondMs;
+export const gateStopMs = (t: Timing): number => GATE_STOP_SECONDS * t.secondMs;
+export const gateLeftMs = (t: Timing): number => GATE_LEFT_SECONDS * t.secondMs;
 
 /** Whether stated reset `resetAt` counts: after both the failure and now, and at most 32 days ahead. */
 export function acceptReset(resetAt: EpochMs, failedAt: EpochMs, now: EpochMs): boolean {

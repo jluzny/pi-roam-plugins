@@ -150,7 +150,7 @@ describe("the live provider path", () => {
 		});
 		assert.deepEqual(usage, {
 			kind: "windows",
-			windows: [{ percent: 100, blocked: false, reset: new Date(plus(HOUR)).toISOString() }],
+			windows: [{ percent: 100, blocked: false, reset: new Date(plus(HOUR)).toISOString(), span: "fiveHour" }],
 		});
 		assert.equal(mock.calls[0]?.url, "https://opencode.ai/zen/go/v1/usage");
 		assert.equal(headersOf(mock.calls[0]!.init).authorization, "Bearer go-key");

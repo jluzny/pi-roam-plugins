@@ -16,7 +16,10 @@ import {
 	int,
 	isChordError,
 	type KindName,
+	lit,
 	method,
+	NO_TIME,
+	nul,
 	obj,
 	PI_WORKSPACE,
 	type PiRoamPrincipal,
@@ -28,10 +31,11 @@ import {
 	type ThingId,
 	ThingsList,
 	type Tx,
+	union,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { builtInKindOf, type ModelId, ModelProvider, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
+import { builtInKindOf, ModelId, ModelProvider, ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { ServerRuntime, Things, thingAs } from "@earendil-works/pi-roam/v1/server";
 import { CheckSchedule } from "@earendil-works/pi-roam/v1/server/providers";
 // Imported by relative path as a bundled copy; contracts still bind by name and version.
@@ -42,12 +46,14 @@ import {
 	FailureReport,
 	PausedRow,
 	type PausedState,
+	ReservePercent,
 	Resume,
 	type ResumeOutcome,
 	UsageReport,
 	type UsageWindowView,
 } from "./contract.ts";
 import { autoResumePlugin } from "./plugin.ts";
+import { clampPercent, fiveHourReading, ReserveReading, ReserveReadings } from "./reserve.ts";
 import {
 	causeOfKind,
 	GO_TIMEOUT_MS,
@@ -84,12 +90,28 @@ import {
 	windowResetPassedSince,
 } from "./usage.ts";
 
-/** The server's internal store: the switch, the rows, and what the remotes call. Trusted code only. */
+/** How a shared provider read went for the reserve: the new 5-hour reading, or null when the read gave none. */
+export const SharedReading = union([ReserveReading, nul()]);
+export type SharedReading = ReserveReading | null;
+
+/** How taking a lane slot went: claimed at `at`, or busy until `until` (last taken at `at`). */
+export const LaneSlot = union([
+	obj({ kind: lit("claimed"), at: EpochMs }),
+	obj({ kind: lit("busy"), until: EpochMs, at: EpochMs }),
+]);
+export type LaneSlot =
+	| { readonly kind: "claimed"; readonly at: EpochMs }
+	| { readonly kind: "busy"; readonly until: EpochMs; readonly at: EpochMs };
+
+/** The server's internal store: the switch, the rows, the shared usage reads and lanes, and what the remotes call.
+ * Trusted code only. */
 export const AutoResumeStore = autoResumePlugin.local("store", {
-	version: 1,
+	version: 2,
 	params: {},
 	members: {
 		on: bool(),
+		/** Each provider's last good 5-hour reading, shared with the reserve. */
+		readings: ReserveReadings,
 		row: queries(PausedRow, { one: obj({ session: SessionId, conversation: str<ConversationKey>() }) }),
 		/** A worker's report of a failed run of `session`. */
 		failed: method(obj({ session: SessionId, report: FailureReport })),
@@ -103,6 +125,17 @@ export const AutoResumeStore = autoResumePlugin.local("store", {
 		forgetSession: method(obj({ session: SessionId })),
 		/** What each connected provider answered, through the same reader and cache a resume uses. */
 		usage: method(obj({}), UsageReport),
+		/** The reserve's current percentage, told by the reserve object (0 until it does: nothing is written then). */
+		setReserveKeep: method(obj({ percent: ReservePercent }), nul()),
+		/** One shared provider read: cached for `maxAge` ms, one read under way per provider, and a success updates
+		 * the reserve's reading while the reserve is above 0. Answers the provider's 5-hour reading, or null when the
+		 * read gave none. */
+		readShared: method(obj({ provider: ProviderId, maxAge: int({ min: 0 }) }), SharedReading),
+		/** Takes the reserve's release slot now if neither a resume's lane nor a release's is busy, else says when it
+		 * frees (one held session per provider and model, every 60 s). */
+		claimLane: method(obj({ provider: ProviderId, model: ModelId }), LaneSlot),
+		/** When a resume last took the lane of `provider` and `model` (`NO_TIME`: never). */
+		laneAt: method(obj({ provider: ProviderId, model: ModelId }), EpochMs),
 	},
 });
 
@@ -111,6 +144,15 @@ const Setting = autoResumePlugin.document("setting", {
 	schema: obj({ on: bool() }),
 	version: 1,
 	initial: () => ({ on: true }),
+	persist: true,
+	checkpointWhen: () => true,
+});
+
+/** Each provider's last good 5-hour reading; every shared read's success updates it, so a restart keeps a hold. */
+const ReserveReadingsDoc = autoResumePlugin.document("reserve-readings", {
+	schema: ReserveReadings,
+	version: 1,
+	initial: () => ({}),
 	persist: true,
 	checkpointWhen: () => true,
 });
@@ -167,16 +209,21 @@ const keyOf = (row: { readonly session: SessionId; readonly conversation: Conver
 export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(AutoResumeStore, (_params, self) => {
 		const kept = self.document(Setting);
+		const readingsDoc = self.document(ReserveReadingsDoc);
 		const table = self.table(Paused);
 		const kinds = self.table(PausedKinds);
 		const owed = self.table(OwedStops);
 		const things = self.get(Things, {});
+		let reserveKeep = 0;
 		const runtime = self.registry(ServerRuntime);
 		const asProvider = thingAs(self, ModelProvider);
 		const override = self.registry(UsageSources);
 		const schedule = new CheckSchedule();
-		const usageCache = new Map<string, { at: EpochMs; read: UsageRead }>();
+		const usageCache = new Map<string, { at: EpochMs; doneAt: EpochMs; read: UsageRead }>();
+		const inFlightReads = new Map<string, Promise<SharedRead>>();
 		const laneAt = new Map<string, EpochMs>();
+		// The reserve's release lane is separate from resumes' lanes: a resume never waits for a held release.
+		const releaseAt = new Map<string, EpochMs>();
 		const inFlight = new Map<string, { readonly session: SessionId; readonly controller: AbortController }>();
 		const lastTasks = new Map<string, number>();
 		let wakeRequested = false;
@@ -669,34 +716,122 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		type Found =
 			| { readonly kind: "read"; readonly reading: Reading }
 			| { readonly kind: "wait"; readonly at: EpochMs };
+		type SharedRead = { readonly at: EpochMs; readonly doneAt: EpochMs; readonly read: UsageRead };
+
+		/** The cached read of `provider`, while it is younger than `maxAge` and no window of it reset since it was taken. */
+		const freshShared = (provider: ProviderId, maxAge: number, now: EpochMs): SharedRead | undefined => {
+			const cached = usageCache.get(provider);
+			if (cached === undefined) return undefined;
+			if (now - cached.at >= maxAge) return undefined;
+			if (windowResetPassedSince(cached.read.usage, cached.at, now)) return undefined;
+			return cached;
+		};
+
+		/** The 5-hour reading a read gives against what is stored: a reading with no usable reset never replaces a stored
+		 * one whose reset is still ahead. The answer is stamped with this read's time, while the stored document stays
+		 * unchanged, so the reserve's cadence sees a fresh attempt. */
+		const keptReading = (
+			provider: ProviderId,
+			five: { readonly percent: number; readonly resetAt: EpochMs },
+			at: EpochMs,
+		): ReserveReading => {
+			const saved = readingsDoc.value[provider];
+			const kept = five.resetAt === NO_TIME && saved !== undefined && saved.resetAt > at ? saved : five;
+			return { percent: kept.percent, resetAt: kept.resetAt, readAt: at };
+		};
+
+		/** Keeps a successful read's 5-hour window in `reserve-readings` while the reserve is above 0; a failure changes
+		 * nothing there, and with the reserve off nothing is written at all. */
+		const rememberFiveHour = async (provider: ProviderId, read: UsageRead, at: EpochMs, ctx: Context) => {
+			if (read.usage.kind !== "windows") return;
+			const five = fiveHourReading(read.usage.windows);
+			if (five === undefined) return;
+			if (reserveKeep <= 0) return;
+			try {
+				await readingsDoc.change((draft) => {
+					const before = draft[provider];
+					if (five.resetAt === NO_TIME && before !== undefined && before.resetAt > at) return;
+					draft[provider] = { percent: five.percent, resetAt: five.resetAt, readAt: at };
+				}, ctx);
+			} catch (error) {
+				if (ctx.abortSignal?.aborted !== true && !isChordError(error, "released"))
+					reportError("auto-resume: keeping a reserve reading", error, ctx);
+			}
+		};
+
+		/**
+		 * One provider's read, shared by resumes, the Settings check and the reserve: a cached answer younger than `maxAge`,
+		 * or the one read under way for that provider. Every success updates `reserve-readings` while the reserve is on.
+		 */
+		const readSharedCore = (provider: ProviderId, maxAge: number): Promise<SharedRead> => {
+			const now = epochNow();
+			const cached = freshShared(provider, maxAge, now);
+			if (cached !== undefined) return Promise.resolve(cached);
+			const pending = inFlightReads.get(provider);
+			if (pending !== undefined) return pending;
+			// A read counts as new only from its start: one begun before a failure is not newer than that failure.
+			const startedAt = epochNow();
+			// The read runs under the server's background context: one caller ending never cuts another's read.
+			const run = asServer(async (root): Promise<SharedRead> => {
+				let read: UsageRead;
+				try {
+					read = await readUsageLive(provider, startedAt, root);
+				} catch (error) {
+					if (root.abortSignal?.aborted === true) throw error;
+					read = {
+						usage: { kind: "unknown" },
+						problem: isTimeoutError(error) ? { kind: "timedOut" } : { kind: "couldntOpen" },
+					};
+				}
+				const entry = { at: startedAt, doneAt: epochNow(), read };
+				usageCache.set(provider, entry);
+				await rememberFiveHour(provider, read, startedAt, root);
+				return entry;
+			}, background);
+			inFlightReads.set(provider, run);
+			const clear = () => {
+				if (inFlightReads.get(provider) === run) inFlightReads.delete(provider);
+			};
+			void run.then(clear, clear);
+			return run;
+		};
+
 		/** A row's reading: one read's windows are shared by failures older than it and evaluated for each model. */
 		const lookup = async (row: PausedRow, now: EpochMs, ctx: Ctx<PiRoamPrincipal>): Promise<Found> => {
 			const t = timings();
-			const cached = usageCache.get(row.provider);
-			if (
-				cached !== undefined &&
-				now - cached.at < usageMs(t) &&
-				!windowResetPassedSince(cached.read.usage, cached.at, now)
-			) {
+			const cached = freshShared(row.provider, usageMs(t), now);
+			let forceFresh = false;
+			if (cached !== undefined) {
 				if (cached.read.usage.kind === "none" || row.failedAt < cached.at) {
 					return { kind: "read", reading: evaluateUsage(cached.read.usage, row.model, now) };
 				}
-				return { kind: "wait", at: epochOf(cached.at + usageMs(t)) };
+				// A read that finished after this failure but began before it is not newer by its start: read afresh for
+				// this row, as an unshared read did. One finished before the failure waits for its cache to expire.
+				if (cached.doneAt > row.failedAt) forceFresh = true;
+				else return { kind: "wait", at: epochOf(cached.at + usageMs(t)) };
 			}
-			let read: UsageRead;
+			let shared: SharedRead;
 			try {
-				read = await readUsageLive(row.provider, now, ctx);
+				shared = await awaitWithContext(readSharedCore(row.provider, forceFresh ? 0 : usageMs(t)), ctx);
+				if (shared.read.usage.kind !== "none" && !(row.failedAt < shared.at) && shared.doneAt > row.failedAt) {
+					// A shared read that began before this failure and finished after it is not newer than the failure.
+					shared = await awaitWithContext(readSharedCore(row.provider, 0), ctx);
+				}
 			} catch (error) {
 				if (ctx.abortSignal?.aborted === true) throw error;
-				read = {
-					usage: { kind: "unknown" },
-					problem: isTimeoutError(error) ? { kind: "timedOut" } : { kind: "couldntOpen" },
+				const at = epochNow();
+				shared = {
+					at,
+					doneAt: at,
+					read: {
+						usage: { kind: "unknown" },
+						problem: isTimeoutError(error) ? { kind: "timedOut" } : { kind: "couldntOpen" },
+					},
 				};
 			}
-			const at = epochNow();
-			usageCache.set(row.provider, { at, read });
-			if (read.usage.kind === "none" || row.failedAt < at) {
-				return { kind: "read", reading: evaluateUsage(read.usage, row.model, now) };
+			const at = shared.at;
+			if (shared.read.usage.kind === "none" || row.failedAt < at) {
+				return { kind: "read", reading: evaluateUsage(shared.read.usage, row.model, now) };
 			}
 			return { kind: "wait", at: epochOf(at + usageMs(t)) };
 		};
@@ -868,6 +1003,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 
 		return {
 			on: self.derive([kept], ([{ on }]) => on),
+			readings: self.derive([readingsDoc], ([value]) => value),
 			row: self.queries(
 				table,
 				{
@@ -1022,7 +1158,6 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					} finally {
 						await watch.stop();
 					}
-					const now = epochNow();
 					const t = timings();
 					const providers: UsageReport["providers"] = [];
 					const other: string[] = [];
@@ -1030,25 +1165,23 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						if (row.implements !== ModelProvider.name || !row.letIn || row.hidden) continue;
 						const label = providerLabel(row.kind, row.name);
 						const provider = row.thing as unknown as ProviderId;
-						const cached = usageCache.get(provider);
-						let at: EpochMs;
-						let read: UsageRead;
-						if (cached !== undefined && now - cached.at < usageMs(t)) {
-							at = cached.at;
-							read = cached.read;
-						} else {
-							try {
-								read = await readUsageLive(provider, epochNow(), root);
-							} catch (error) {
-								if (root.abortSignal?.aborted === true) throw error;
-								read = {
+						let shared: SharedRead;
+						try {
+							shared = await awaitWithContext(readSharedCore(provider, usageMs(t)), root);
+						} catch (error) {
+							if (root.abortSignal?.aborted === true) throw error;
+							const at = epochNow();
+							shared = {
+								at,
+								doneAt: at,
+								read: {
 									usage: { kind: "unknown" },
 									problem: isTimeoutError(error) ? { kind: "timedOut" } : { kind: "couldntOpen" },
-								};
-							}
-							at = epochNow();
-							usageCache.set(provider, { at, read });
+								},
+							};
 						}
+						const at = shared.at;
+						const read = shared.read;
 						if (read.usage.kind === "none" && read.problem === undefined) {
 							if (!other.includes(row.name === "" ? label : row.name))
 								other.push(row.name === "" ? label : row.name);
@@ -1113,6 +1246,33 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					}, root);
 					return null;
 				}, ctx),
+			setReserveKeep: async ({ percent }) => {
+				reserveKeep = clampPercent(percent);
+				return null;
+			},
+			readShared: async ({ provider, maxAge }) => {
+				const shared = await readSharedCore(provider, maxAge);
+				if (shared.read.usage.kind !== "windows") return null;
+				const five = fiveHourReading(shared.read.usage.windows);
+				if (five === undefined) return null;
+				return keptReading(provider, five, shared.at);
+			},
+			claimLane: async ({ provider, model }) => {
+				const key = `${provider}\u0000${model}`;
+				const now = epochNow();
+				const interval = laneMs(timings());
+				let busy: { readonly until: EpochMs; readonly at: EpochMs } | undefined;
+				for (const map of [laneAt, releaseAt]) {
+					const last = map.get(key);
+					if (last === undefined) continue;
+					const until = epochPlus(last, interval);
+					if (until > now && (busy === undefined || until > busy.until)) busy = { until, at: last };
+				}
+				if (busy !== undefined) return { kind: "busy" as const, until: busy.until, at: busy.at };
+				releaseAt.set(key, now);
+				return { kind: "claimed" as const, at: now };
+			},
+			laneAt: async ({ provider, model }) => laneAt.get(`${provider}\u0000${model}`) ?? NO_TIME,
 		};
 	});
 }

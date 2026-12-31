@@ -14,6 +14,7 @@ cd "$(dirname "$0")/.."
 unit="alerts/test/push.test.ts
 compaction/test/policy.test.ts
 auto-resume/test/classify.test.ts
+auto-resume/test/reserve.test.ts
 auto-resume/test/rules.test.ts
 auto-resume/test/usage.test.ts
 maki-memory/test/memory.test.ts

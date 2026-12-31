@@ -34,11 +34,12 @@ import {
 } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { autoResumePlugin } from "./plugin.ts";
+import { HeldPart, ReserveSettings } from "./reserve.tsx";
 import { UNREACHED_LIMIT } from "./rules.ts";
 
 const READ = ["row"] as const;
 const ACTIVITY = ["activity"] as const;
-const SETTINGS_READ = ["on"] as const;
+const SETTINGS_READ = ["on", "reserve", "operational"] as const;
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
@@ -46,6 +47,11 @@ export default defineFacet((_host, self) => {
 		slot: "below",
 		part: autoResumePlugin.id("pause"),
 		component: PausePart,
+	});
+	composerPart(self, {
+		slot: "below",
+		part: autoResumePlugin.id("held"),
+		component: HeldPart,
 	});
 	entryRenderer(self, ResumeNote, ResumeNoteRow);
 	thingPage(self, AutoResumeSettings, {
@@ -169,6 +175,7 @@ function AutoResumeSettingsPart({
 					onChange={edit === undefined ? undefined : (on) => void action.run((ctx) => edit.set({ on }, ctx))}
 				/>
 			</RowList>
+			<ReserveSettings edit={edit} operational={held.data.operational} percent={held.data.reserve} />
 			{report === undefined ? null : <UsageLines report={report} />}
 			{edit === undefined ? null : (
 				<>

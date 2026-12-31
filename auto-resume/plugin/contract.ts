@@ -21,11 +21,13 @@ import {
 	str,
 	union,
 	viewer,
+	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { ModelId, ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { messages } from "./messages.ts";
 import { autoResumePlugin } from "./plugin.ts";
+import { MAX_RESERVE_PERCENT } from "./rules.ts";
 
 /**
  * Why a provider's usage could not be read; never a body, a token or an account id. `piRefused` holds only Pi's own
@@ -69,6 +71,10 @@ export type ProviderUsageView = Static<typeof ProviderUsageView>;
 export const UsageReport = obj({ providers: arr(ProviderUsageView), other: arr(str()) });
 export type UsageReport = Static<typeof UsageReport>;
 
+/** A reserve kept for operational work, in percent of a provider's 5-hour window: 0 is off. */
+export const ReservePercent = int({ min: 0, max: MAX_RESERVE_PERCENT });
+export type ReservePercent = Static<typeof ReservePercent>;
+
 const AutoResumeSettingsV1 = autoResumePlugin.thing("settings", {
 	version: 1,
 	state: { on: bool() },
@@ -81,9 +87,27 @@ const AutoResumeSettingsV1 = autoResumePlugin.thing("settings", {
 	seed: { name: "Auto-resume", input: {} },
 });
 
-/** The one setting in Pi: on once installed; its check reads every connected provider's usage for an editor. */
-export const AutoResumeSettings = AutoResumeSettingsV1.evolve((e) =>
+/** Version 2 of the setting: the usage check for an editor. Kept so a test can hold the version before the reserve. */
+export const AutoResumeSettingsV2 = AutoResumeSettingsV1.evolve((e) =>
 	e.addMethod("check", obj({}), UsageReport).changeTick("edit", { gives: ["read", "set", "check"] }),
+);
+
+/**
+ * The one setting in Pi: on once installed, its check reads every connected provider's usage for an editor, and it keeps
+ * a reserve for operational work: the percent of the 5-hour window kept (`reserve`) and the places marked
+ * (`operational`, any workspace id).
+ */
+export const AutoResumeSettings = AutoResumeSettingsV2.evolve((e) =>
+	e
+		.addMembers({
+			state: { reserve: ReservePercent, operational: arr(WorkspaceId) },
+			methods: {
+				setReserve: method(obj({ percent: ReservePercent })),
+				setOperational: method(obj({ workspace: WorkspaceId, on: bool() })),
+			},
+		})
+		.changeTick("read", { gives: ["on", "reserve", "operational"] })
+		.changeTick("edit", { gives: ["read", "set", "check", "setReserve", "setOperational"] }),
 );
 
 /** What a paused conversation is doing: waiting for its window, sending, sent (kept 24 hours for the count), or stopped. */
@@ -192,6 +216,28 @@ const ReportsV1 = autoResumePlugin.remote("reports", {
 });
 export const Reports = evolve(ReportsV1, (e) => e.args("failed", FailureReport));
 
+/** What a worker's `ask` answers: the request may go, or wait `forMs` and ask again. */
+export const AskAnswer = union([obj({ kind: lit("go") }), obj({ kind: lit("hold"), forMs: int({ min: 0 }) })]);
+export type AskAnswer = Static<typeof AskAnswer>;
+
+/**
+ * A worker's gate, one object per worker with the session taken from the caller's identity: whether a hold is possible
+ * for that session at all (`active`: the switch is on, the reserve is above 0, a place is marked, and neither the
+ * session nor a place above it is marked), and its Resume-now pass (`pass`; 0 for none), which ends with its window.
+ */
+export const Gate = autoResumePlugin.remote("gate", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: { active: bool(), pass: EpochMs },
+	methods: {
+		ask: method(obj({ conversation: ConversationKey, provider: ProviderId, model: ModelId }), AskAnswer),
+		/** The conversation no longer waits: a hold it asked for is over. */
+		left: method(obj({ conversation: ConversationKey }), nul()),
+	},
+});
+
 /** The server resumes a session's conversation on its worker; holding it starts a stopped worker. */
 const ResumeV1 = autoResumePlugin.remote("resume", {
 	version: 1,
@@ -214,5 +260,26 @@ export const Pause = autoResumePlugin.remote("pause", {
 	ticks: {
 		read: { gives: ["row"] },
 		send: { gives: ["resumeNow", "cancel"] },
+	},
+});
+
+/**
+ * A session held back for the reserve: `until` is when the hold ends (the reading's reset plus the margin, the end the
+ * worker gets as `forMs`), and `percent` is the reserve kept for operational work.
+ */
+export const HeldView = obj({ until: EpochMs, percent: ReservePercent });
+export type HeldView = Static<typeof HeldView>;
+
+/** A held session for its page: until when, the reserve kept, and Resume now for a holder of Send. */
+export const Held = autoResumePlugin.remote("held", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: { held: union([HeldView, nul()]) },
+	methods: { resumeNow: method() },
+	ticks: {
+		read: { gives: ["held"] },
+		send: { gives: ["resumeNow"] },
 	},
 });

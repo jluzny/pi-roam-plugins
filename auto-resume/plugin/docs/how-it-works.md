@@ -48,8 +48,10 @@ window has a usable percent is **no known limits in the answer** in Settings and
 
 ## What the Settings page shows
 
-- Pi's Settings → **Auto-resume** has the one switch. Turning it off drops every waiting pause. Under it, a person who
-  may edit the setting sees one line per connected provider the plugin reads, e.g. **Claude: 5-hour limit 43% used,
+- Pi's Settings → **Auto-resume** has the one switch. Turning it off drops every waiting pause. Under it sits the
+  usage reserve (**Keep for operational work**, Off or 5 to 50%, and the projects marked when not Off); it has a page
+  of its own: [Usage reserve](reserve.md). Under it a person who may edit the setting sees one line per connected
+  provider the plugin reads, e.g. **Claude: 5-hour limit 43% used,
   resets 02:00; weekly 61% used, resets 4 Jan; Opus weekly 40% used, resets 4 Jan**, or **Claude: can't be read
   (refused, 429)**, with when it was checked. A per-model window is named by its model, or **one model's weekly**
   when the provider names none.

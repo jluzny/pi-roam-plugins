@@ -1,7 +1,7 @@
 // In a real page: the pause chip's three texts, the muted note once work continues, and the one switch in Settings.
 
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
@@ -13,7 +13,10 @@ import {
 	PI_WORKSPACE,
 	type SessionId,
 	ThingsList,
+	until,
+	type Watchable,
 	type WorkspaceId,
+	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { ModelProvider, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
@@ -24,12 +27,17 @@ import {
 	openPage,
 	owner,
 	PHONE,
+	person,
 	SHOTS,
 	TEST_MODEL_PROVIDER,
 	thingsStore,
+	within,
 } from "@earendil-works/pi-roam/v1/testing";
+import { AutoResumeSettings, Held, type HeldView } from "../plugin/contract.ts";
+import { AutoResumeStore } from "../plugin/store.ts";
 import {
 	as,
+	entriesOf,
 	forgetClients,
 	makePluginRepo,
 	makeSession,
@@ -38,6 +46,7 @@ import {
 	setEnv,
 	settingThing,
 	setUsage,
+	setUsageRaw,
 	setUsageReport,
 	sleep,
 	type World,
@@ -276,4 +285,428 @@ for (const [name, viewport, colorScheme] of [
 			restoreEnv();
 		}
 	});
+}
+
+it(
+	"shows the On hold chip against Paused until, Resume now, and the reserve settings",
+	{ skip: BROWSER_SKIP },
+	async () => {
+		setEnv("PI_AUTO_RESUME_MINUTE_MS", "60000");
+		setEnv("PI_AUTO_RESUME_SECOND_MS", "1000");
+		const repo = await makePluginRepo(["auto-resume"]);
+		const page = await openPage(
+			{
+				plugins: [
+					repo,
+					join(repo, "auto-resume/test/fake-usage"),
+					join(repo, "auto-resume/test/fake-model"),
+					TEST_MODEL_PROVIDER,
+				],
+				as: owner,
+				viewport: DESKTOP,
+				colorScheme: "light",
+				allowWarnings: "the test model",
+			},
+			context,
+		);
+		const folder = await mkdtemp(join(tmpdir(), "pi-auto-resume-reserve-page-"));
+		try {
+			const { browser: b, server: t } = page;
+			forgetClients();
+			const store = await thingsStore(t.host, context);
+			const home = await store.makeWorkspace(
+				{
+					kind: Project.name,
+					workspace: store.pi,
+					name: "Home",
+					input: { folder: ids.folder(folder) },
+					by: { kind: "person", person: page.as.person },
+				},
+				context,
+			);
+			const world: World = { t, owner: page.as, home, folder };
+			await mkdir(join(folder, "Ops"), { recursive: true });
+			const ops = await store.makeWorkspace(
+				{
+					kind: Project.name,
+					workspace: store.pi,
+					name: "Ops",
+					input: { folder: ids.folder(join(folder, "Ops")) },
+					by: { kind: "person", person: page.as.person },
+				},
+				context,
+			);
+			const made = await makeSession(world, "Work", [
+				"Warm up.",
+				"Held answer.",
+				"!error 429 GoUsageLimitError: You have reached your monthly usage limit. Limit: monthly, resets_in_seconds: 30. Use balance to continue.",
+			]);
+			const sessionUrl = `/w/${store.pi}/${home}/${made.workspace}`;
+			const { thing, pi } = await settingThing(world);
+			await as(world, page.as, async (ctx) => {
+				const ref = await ctx.get(AutoResumeSettings.contract, { workspace: pi, thing });
+				const edit = withTicks(ref, "edit");
+				assert.ok(edit !== undefined);
+				await edit.setReserve({ percent: 20 }, ctx);
+				await edit.setOperational({ workspace: ops, on: true }, ctx);
+			});
+			// The reading is over the line, resetting well within the 5 h 15 min guard.
+			const reset = epochOf(epochNow() + 2 * 60 * 60 * 1000);
+			setUsageRaw(async () => ({
+				kind: "windows",
+				windows: [{ percent: 90, reset, span: "fiveHour" as const }],
+			}));
+			await page.open(sessionUrl);
+			// The warm-up request asks with no reading yet: it goes, and its background read lands.
+			await sendAsPerson(world, page.as, made.session, "Warm up");
+			await b.wait(`document.body.innerText.includes("Warm up.")`);
+			await b.wait(`document.body.innerText.includes("Warm up.")`);
+			const deadline = Date.now() + 8_000;
+			for (;;) {
+				const readings = await t.host.root(
+					async (ctx) => (await ctx.get(AutoResumeStore, {})).readings.value,
+					context,
+				);
+				if (Object.keys(readings).length > 0) break;
+				if (Date.now() >= deadline) assert.fail("the reserve read never landed");
+				await sleep(100);
+			}
+			await sendAsPerson(world, page.as, made.session, "Hold me");
+			await b.wait(`document.querySelector("[data-auto-resume-held]") !== null`);
+
+			const combos = [
+				["desktop-light", DESKTOP, "light"],
+				["desktop-dark", DESKTOP, "dark"],
+				["phone-light", PHONE, "light"],
+				["phone-dark", PHONE, "dark"],
+			] as const;
+			for (const [name, viewport, scheme] of combos) {
+				await b.size(viewport);
+				await b.colorScheme(scheme);
+				await page.open(sessionUrl);
+				await b.wait(`document.querySelector("[data-auto-resume-held]") !== null`);
+				const chip = await b.text("[data-auto-resume-held]");
+				assert.match(chip, /^On hold until /);
+				assert.match(chip, /The last 20% of the 5-hour limit is kept for operational work\./);
+				assert.equal(
+					await b.evaluate(`document.querySelector("[data-auto-resume-held] [data-auto-resume-cancel]") !== null`),
+					false,
+					"the hold chip has no Cancel",
+				);
+				assert.equal(
+					await b.evaluate(`document.querySelector("[data-auto-resume-held] [data-auto-resume-now]") !== null`),
+					true,
+					"the hold chip offers Resume now",
+				);
+				assert.equal(
+					await b.evaluate(`document.documentElement.scrollWidth <= innerWidth + 1`),
+					true,
+					"the chip fits the screen without sideways scroll",
+				);
+				await b.screenshot(join(SHOTS, `auto-resume-reserve-${name}-held.png`));
+			}
+			// Resume now frees the held session and its answer arrives.
+			await b.click("[data-auto-resume-held] [data-auto-resume-now]");
+			await b.wait(`document.querySelector("[data-auto-resume-held]") === null`);
+			await b.wait(`document.body.innerText.includes("Held answer.")`);
+			assert.equal(await b.evaluate(`document.querySelector("[data-auto-resume-chip]") === null`), true);
+			assert.equal(await waitRow(world, made.session, (r) => r === null), null);
+
+			// A real limit shows "Paused until" with Cancel, never the hold chip.
+			setUsage(async () => ({ kind: "closed", resetAt: epochOf(epochNow() + 30_000) }));
+			await sendAsPerson(world, page.as, made.session, "Limit me");
+			await waitRow(world, made.session, (r) => r?.seenClosed === true);
+			for (const [name, viewport, scheme] of combos) {
+				await b.size(viewport);
+				await b.colorScheme(scheme);
+				await page.open(sessionUrl);
+				await b.wait(`document.querySelector("[data-auto-resume-chip]") !== null`);
+				const paused = await b.text("[data-auto-resume-chip]");
+				assert.match(paused, /^Paused until /);
+				assert.equal(
+					await b.evaluate(`document.querySelector("[data-auto-resume-held]") === null`),
+					true,
+					"a real limit shows no hold chip",
+				);
+				assert.equal(
+					await b.evaluate(`document.querySelector("[data-auto-resume-chip] [data-auto-resume-cancel]") !== null`),
+					true,
+					"a real limit keeps Cancel",
+				);
+				await b.screenshot(join(SHOTS, `auto-resume-reserve-${name}-paused.png`));
+			}
+			await b.click("[data-auto-resume-chip] [data-auto-resume-cancel]");
+			await b.wait(`document.querySelector("[data-auto-resume-chip]") === null`);
+
+			const settingsUrl = `/w/${pi}/t/${thing}/settings`;
+			for (const [name, viewport, scheme] of combos) {
+				await b.size(viewport);
+				await b.colorScheme(scheme);
+				await page.open(settingsUrl);
+				await b.wait(`document.querySelector("[data-auto-resume-reserve]") !== null`);
+				const body = await b.text("body");
+				assert.match(body, /Keep for operational work/);
+				assert.match(body, /Sessions in the projects you mark keep working/);
+				assert.match(body, /Operational projects/);
+				assert.match(body, /Ops/);
+				assert.match(body, /Home/);
+				assert.equal(
+					await b.evaluate(
+						`document.querySelector("[data-auto-resume-reserve]").getAttribute("data-auto-resume-reserve")`,
+					),
+					"20",
+				);
+				assert.equal(
+					await b.evaluate(`document.documentElement.scrollWidth <= innerWidth + 1`),
+					true,
+					"Settings fits the screen without sideways scroll",
+				);
+				await b.screenshot(join(SHOTS, `auto-resume-reserve-${name}-settings.png`));
+			}
+			// The project switch and the percent picker work from the page: a person's edits stick.
+			await b.size(DESKTOP);
+			await b.colorScheme("light");
+			await page.open(settingsUrl);
+			await b.wait(`document.querySelector('[data-auto-resume-project="${ops}"]') !== null`);
+			const readSetting = () =>
+				as(world, page.as, async (ctx) => {
+					const ref = await ctx.get(AutoResumeSettings.contract, { workspace: pi, thing });
+					const read = withTicks(ref, "read");
+					assert.ok(read !== undefined);
+					const reserve = await until(read.reserve, (v) => typeof v === "number", within("reserve", ctx));
+					const operational = await until(read.operational, (v) => Array.isArray(v), within("operational", ctx));
+					return { reserve, operational };
+				});
+			await b.click("[data-auto-resume-reserve] button");
+			await b.wait(`document.querySelectorAll('[role="option"]').length === 11`);
+			assert.equal(
+				await b.evaluate(
+					`[...document.querySelectorAll('[role="option"]')].map((el) => el.textContent.trim()).join(",")`,
+				),
+				"Off,5%,10%,15%,20%,25%,30%,35%,40%,45%,50%",
+			);
+			await b.click('[data-pick-option="10"]');
+			await b.wait(
+				`document.querySelector("[data-auto-resume-reserve]")?.getAttribute("data-auto-resume-reserve") === "10"`,
+			);
+			await b.wait(`document.body.innerText.includes("reaches 90%")`);
+			await waitForSetting(async () => (await readSetting()).reserve === 10, "the percentage changed on the server");
+			await b.screenshot(join(SHOTS, "auto-resume-reserve-desktop-light-settings-10.png"));
+
+			// Turning the project's switch off shows the note: nothing is held back until a project is marked.
+			await b.click(`[data-auto-resume-project="${ops}"]`);
+			await b.wait(`document.querySelector("[data-auto-resume-no-places]") !== null`);
+			await b.wait(
+				`document.querySelector('[data-auto-resume-project="${ops}"]')?.getAttribute("aria-checked") === "false"`,
+			);
+			assert.equal(
+				(await b.text("[data-auto-resume-no-places]")).trim(),
+				"Nothing is held back until you mark a project.",
+			);
+			assert.deepEqual((await readSetting()).operational, [], "the switch unmarked the project on the server");
+			await b.settled(`[data-auto-resume-project="${ops}"]`);
+			await sleep(250);
+			await b.screenshot(join(SHOTS, "auto-resume-reserve-desktop-light-settings-noplaces.png"));
+			await b.click(`[data-auto-resume-project="${ops}"]`);
+			await b.wait(`document.querySelector("[data-auto-resume-no-places]") === null`);
+			await b.wait(
+				`document.querySelector('[data-auto-resume-project="${ops}"]')?.getAttribute("aria-checked") === "true"`,
+			);
+			await waitForSetting(
+				async () => (await readSetting()).operational.includes(ops),
+				"the switch marked the project again",
+			);
+			// And the picker goes back to 20%.
+			await b.click("[data-auto-resume-reserve] button");
+			await b.wait(`document.querySelector('[data-pick-option="20"]') !== null`);
+			await b.click('[data-pick-option="20"]');
+			await b.wait(
+				`document.querySelector("[data-auto-resume-reserve]")?.getAttribute("data-auto-resume-reserve") === "20"`,
+			);
+			await waitForSetting(async () => (await readSetting()).reserve === 20, "the percentage changed back");
+			assert.deepEqual(t.errors, []);
+			assert.deepEqual(b.errors, []);
+		} finally {
+			forgetClients();
+			Reflect.set(globalThis, "autoResumeFakeUsage", undefined);
+			await page.close(context);
+			await rm(folder, { recursive: true, force: true });
+			await rm(repo, { recursive: true, force: true });
+			restoreEnv();
+		}
+	},
+);
+
+it("shows the reserve settings read-only to a viewer, without controls", { skip: BROWSER_SKIP }, async () => {
+	setEnv("PI_AUTO_RESUME_MINUTE_MS", "60000");
+	setEnv("PI_AUTO_RESUME_SECOND_MS", "1000");
+	const repo = await makePluginRepo(["auto-resume"]);
+	const folder = await mkdtemp(join(tmpdir(), "pi-auto-resume-viewer-page-"));
+	let sessionUrl = "";
+	let settingsUrl = "";
+	let sessionId: SessionId | undefined;
+	let homeId: WorkspaceId | undefined;
+	let viewerPerson: Awaited<ReturnType<typeof owner>>;
+	const page = await openPage(
+		{
+			plugins: [
+				repo,
+				join(repo, "auto-resume/test/fake-usage"),
+				join(repo, "auto-resume/test/fake-model"),
+				TEST_MODEL_PROVIDER,
+			],
+			as: async (server, ctx) => {
+				const store = await thingsStore(server.host, ctx);
+				const machine = await owner(server, ctx);
+				viewerPerson = machine;
+				await mkdir(join(folder, "Ops"), { recursive: true });
+				const home = await store.makeWorkspace(
+					{
+						kind: Project.name,
+						workspace: store.pi,
+						name: "Home",
+						input: { folder: ids.folder(folder) },
+						by: { kind: "person", person: machine.person },
+					},
+					ctx,
+				);
+				homeId = home;
+				const ops = await store.makeWorkspace(
+					{
+						kind: Project.name,
+						workspace: store.pi,
+						name: "Ops",
+						input: { folder: ids.folder(join(folder, "Ops")) },
+						by: { kind: "person", person: machine.person },
+					},
+					ctx,
+				);
+				const world: World = { t: server, owner: machine, home, folder };
+				const { thing, pi } = await settingThing(world);
+				await as(world, machine, async (c) => {
+					const ref = await c.get(AutoResumeSettings.contract, { workspace: pi, thing });
+					const edit = withTicks(ref, "edit");
+					assert.ok(edit !== undefined);
+					await edit.setReserve({ percent: 20 }, c);
+					await edit.setOperational({ workspace: ops, on: true }, c);
+				});
+				const made = await makeSession(world, "Work", ["Warm up.", "Held answer."]);
+				sessionId = made.session;
+				sessionUrl = `/w/${store.pi}/${home}/${made.workspace}`;
+				settingsUrl = `/w/${pi}/t/${thing}/settings`;
+				return await person(server, { name: "Vera", in: [pi, home, ops], role: "viewer" }, ctx);
+			},
+			viewport: DESKTOP,
+			colorScheme: "light",
+			allowWarnings: "the test model",
+		},
+		context,
+	);
+	try {
+		const { browser: b, server: t } = page;
+		forgetClients();
+		await page.open(sessionUrl);
+		const world: World = { t, owner: viewerPerson!, home: homeId!, folder };
+		const reset = epochOf(epochNow() + 2 * 60 * 60 * 1000);
+		setUsageRaw(async () => ({
+			kind: "windows",
+			windows: [{ percent: 90, reset, span: "fiveHour" as const }],
+		}));
+		await sendAsPerson(world, viewerPerson!, sessionId!, "Warm up");
+		const deadline = Date.now() + 12_000;
+		for (;;) {
+			const text = JSON.stringify(await entriesOf(world, viewerPerson!, sessionId!));
+			if (text.includes("Warm up.")) break;
+			if (Date.now() >= deadline) assert.fail("the warm-up answer never came");
+			await sleep(100);
+		}
+		for (;;) {
+			const readings = await t.host.root(
+				async (ctx) => (await ctx.get(AutoResumeStore, {})).readings.value,
+				context,
+			);
+			if (Object.keys(readings).length > 0) break;
+			await sleep(100);
+		}
+		await sendAsPerson(world, viewerPerson!, sessionId!, "Hold me");
+		const held = await t.host.root(async (ctx) => {
+			const ref = await ctx.get(Held, { session: sessionId! });
+			const value = await until(
+				ref.held as unknown as Watchable<HeldView | null | undefined>,
+				(v) => v !== undefined && v !== null,
+				within("the viewer's held state", ctx),
+			);
+			return value ?? null;
+		}, context);
+		assert.ok(held !== null, "the session is held while the viewer watches");
+		// The viewer has no Resume now (no Send): the session shows as working without any control.
+		await b.wait(`document.body.innerText.includes("Working")`);
+		assert.equal(
+			await b.evaluate(`document.querySelector("[data-auto-resume-now]") === null`),
+			true,
+			"a viewer has no Resume now",
+		);
+
+		const combos = [
+			["desktop-light", DESKTOP, "light"],
+			["desktop-dark", DESKTOP, "dark"],
+			["phone-light", PHONE, "light"],
+			["phone-dark", PHONE, "dark"],
+		] as const;
+		for (const [name, viewport, scheme] of combos) {
+			await b.size(viewport);
+			await b.colorScheme(scheme);
+			await page.open(settingsUrl);
+			await b.wait(`document.querySelector("[data-auto-resume-reserve]") !== null`);
+			const body = await b.text("body");
+			assert.match(body, /Keep for operational work/);
+			assert.match(body, /Operational projects/);
+			assert.match(body, /Ops/);
+			assert.match(body, /Home/);
+			assert.equal(body.includes("Check again"), false, "a viewer has no Check again");
+			assert.equal(
+				await b.evaluate(`document.querySelector("[data-auto-resume-reserve] button") === null`),
+				true,
+				"the percentage is a value, not a picker, for a viewer",
+			);
+			assert.match(await b.text("[data-auto-resume-reserve]"), /20%/);
+			const switches = JSON.parse(
+				await b.evaluate(`JSON.stringify([...document.querySelectorAll("[data-auto-resume-project]")].map((el) => ({
+					disabled: el.getAttribute("aria-disabled") === "true",
+					tabindex: el.getAttribute("tabindex"),
+					inputDisabled: el.closest("label")?.querySelector("input")?.disabled === true,
+				})))`),
+			) as { disabled: boolean; tabindex: string | null; inputDisabled: boolean }[];
+			assert.ok(switches.length >= 2, "the viewer sees the project switches");
+			for (const sw of switches) {
+				assert.equal(sw.disabled, true, "a viewer cannot flip a project switch");
+				assert.equal(sw.tabindex, "-1", "a viewer's switch is out of the tab order");
+				assert.equal(sw.inputDisabled, true);
+			}
+			assert.equal(
+				await b.evaluate(`document.documentElement.scrollWidth <= innerWidth + 1`),
+				true,
+				"the viewer's Settings fits the screen",
+			);
+			await b.screenshot(join(SHOTS, `auto-resume-reserve-${name}-viewer-settings.png`));
+		}
+		assert.deepEqual(t.errors, []);
+		assert.deepEqual(b.errors, []);
+	} finally {
+		forgetClients();
+		Reflect.set(globalThis, "autoResumeFakeUsage", undefined);
+		await page.close(context);
+		await rm(folder, { recursive: true, force: true });
+		await rm(repo, { recursive: true, force: true });
+		restoreEnv();
+	}
+});
+
+/** Waits for a setting read on the server to satisfy `check`. */
+async function waitForSetting(check: () => Promise<boolean>, what: string): Promise<void> {
+	const deadline = Date.now() + 5_000;
+	while (!(await check())) {
+		if (Date.now() >= deadline) assert.fail(`timed out waiting for ${what}`);
+		await sleep(50);
+	}
 }

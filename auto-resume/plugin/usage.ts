@@ -23,6 +23,9 @@ const URLS = {
 	opencodeGo: "https://opencode.ai/zen/go/v1/usage",
 } as const;
 
+/** Which limit window a provider's answer holds: only a 5-hour one can hold work for the reserve. */
+export type UsageSpan = "fiveHour";
+
 /** A window as the readers see it: Claude's scoped limits and legacy model-family fields included. */
 export type UsageWindow = {
 	readonly percent?: unknown;
@@ -32,6 +35,8 @@ export type UsageWindow = {
 	readonly family?: string;
 	/** The window's name as people read it ("5-hour limit", "weekly", "rolling"). */
 	readonly label?: string;
+	/** The window's span, for the reserve: the 5-hour window only; labels are for people. */
+	readonly span?: UsageSpan;
 };
 
 /** What a provider's endpoint answered before any one model is considered. */
@@ -456,10 +461,13 @@ async function readClaudeUsageReport(args: {
 				});
 				continue;
 			}
+			// A model's 5-hour window is not the shared one: only an unscoped 5-hour limit can hold work.
+			const shared = kind === "five_hour" && (limit.scope === undefined || limit.scope === null);
 			windows.push({
 				...(percent === undefined ? {} : { percent }),
 				reset: limit.resets_at,
 				...(limit.scope === undefined ? {} : { scope: limit.scope }),
+				...(shared ? { span: "fiveHour" as const } : {}),
 				label: claudeLabel(kind, limit.scope),
 			});
 		}
@@ -480,6 +488,7 @@ async function readClaudeUsageReport(args: {
 				...(percent === undefined ? {} : { percent }),
 				reset: window.resets_at,
 				...(family === undefined ? {} : { family }),
+				...(name === "five_hour" ? { span: "fiveHour" as const } : {}),
 				label:
 					name === "five_hour"
 						? "5-hour limit"
@@ -543,6 +552,7 @@ async function readOpenCodeGoUsageReport(args: {
 				...(percent === undefined ? {} : { percent }),
 				blocked,
 				reset: window.resetsAt,
+				...(name === "rolling" ? { span: "fiveHour" as const } : {}),
 				label: name,
 			});
 		}
@@ -588,6 +598,19 @@ export function codexAccountId(access: string): string | undefined {
 	}
 }
 
+/** The length of the window the reserve reads, and how far off it may be: about 5 hours. */
+const FIVE_HOUR_SECONDS = 5 * 60 * 60;
+const FIVE_HOUR_SLACK_SECONDS = 30 * 60;
+
+/** Whether a window's stated length is about 5 hours. */
+function isFiveHourLength(value: unknown): boolean {
+	return (
+		typeof value === "number" &&
+		Number.isFinite(value) &&
+		Math.abs(value - FIVE_HOUR_SECONDS) <= FIVE_HOUR_SLACK_SECONDS
+	);
+}
+
 /** Codex's two rate-limit windows before evaluation. */
 async function readCodexUsageReport(args: {
 	readonly access: string;
@@ -608,16 +631,34 @@ async function readCodexUsageReport(args: {
 	const limit = answer.data.rate_limit;
 	const windows: UsageWindow[] = [];
 	if (typeof limit === "object" && limit !== null) {
+		const found: {
+			readonly name: "primary_window" | "secondary_window";
+			readonly percent: number | undefined;
+			readonly reset: unknown;
+			readonly seconds: unknown;
+		}[] = [];
 		for (const name of ["primary_window", "secondary_window"] as const) {
 			const w = (limit as Record<string, unknown>)[name];
 			if (w === undefined || w === null) continue;
 			if (typeof w !== "object") continue;
-			const window = w as { used_percent?: unknown; reset_at?: unknown };
-			const percent = usablePercent(window.used_percent);
-			windows.push({
-				...(percent === undefined ? {} : { percent }),
+			const window = w as { used_percent?: unknown; reset_at?: unknown; limit_window_seconds?: unknown };
+			found.push({
+				name,
+				percent: usablePercent(window.used_percent),
 				reset: window.reset_at,
-				label: name === "primary_window" ? "5-hour limit" : "weekly",
+				seconds: window.limit_window_seconds,
+			});
+		}
+		// The window whose stated length is about 5 hours, else the primary window.
+		const fiveHour =
+			found.find((window) => isFiveHourLength(window.seconds))?.name ??
+			(found.some((window) => window.name === "primary_window") ? "primary_window" : undefined);
+		for (const window of found) {
+			windows.push({
+				...(window.percent === undefined ? {} : { percent: window.percent }),
+				reset: window.reset,
+				...(window.name === fiveHour ? { span: "fiveHour" as const } : {}),
+				label: window.name === "primary_window" ? "5-hour limit" : "weekly",
 			});
 		}
 	}

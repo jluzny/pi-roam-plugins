@@ -28,6 +28,15 @@ export const messages = autoResumePlugin.messages({
 		switchLabel: "Resume automatically",
 		switchNote:
 			"When a usage limit, an overload, a server error or a dropped connection stops a session's agent, the agent continues by itself: after the limit's window opens again, or after a growing wait.",
+		reserveLabel: "Keep for operational work",
+		reserveNote: (percent: number) =>
+			`Sessions in the projects you mark keep working. Every other session waits for the reset once the provider's 5-hour limit reaches ${100 - percent}%.`,
+		reserveOff: "Off",
+		reservePercent: (percent: number) => `${percent}%`,
+		reserveProjects: "Operational projects",
+		reserveNoPlaces: "Nothing is held back until you mark a project.",
+		heldUntil: (at: number, percent: number) =>
+			`On hold until ${formatTime(at, isToday(at) ? CLOCK : DAY)}. The last ${percent}% of the 5-hour limit is kept for operational work.`,
 		pausedUntil: (at: number) => `Paused until ${formatTime(at, isToday(at) ? CLOCK : DAY)}`,
 		tryingAgain: (at: number) => `Trying again at ${formatTime(at, isToday(at) ? CLOCK : DAY)}`,
 		stoppedAfter: (tries: number) => `Stopped after ${tries} tries`,

@@ -40,6 +40,7 @@ import {
 import { StopsDoc } from "@earendil-works/pi-roam/v1/worker/sessions";
 import { classify, troubleCause } from "./classify.ts";
 import { type FailureReport, Reports, Resume, ResumeNote, type ResumeOutcome } from "./contract.ts";
+import { contributeHold } from "./hold.ts";
 import { messages } from "./messages.ts";
 import { autoResumePlugin } from "./plugin.ts";
 import { reportTimeoutMs, retryMs, timingFromEnv } from "./rules.ts";
@@ -261,6 +262,9 @@ export default defineFacet((host) => {
 			}
 		});
 	});
+
+	// The reserve's hold is contributed as an object of its own: see `hold.ts`.
+	contributeHold(host);
 });
 
 /**

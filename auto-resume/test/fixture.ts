@@ -156,10 +156,14 @@ export function forgetClients(): void {
 function snapshotOf(reading: Reading): ProviderUsage {
 	if (reading.kind === "none") return { kind: "none" };
 	if (reading.kind === "unknown") return { kind: "unknown" };
-	if (reading.kind === "open") return { kind: "windows", windows: [{ percent: 0 }] };
+	if (reading.kind === "open") return { kind: "windows", windows: [{ percent: 0, span: "fiveHour" }] };
 	return {
 		kind: "windows",
-		windows: [reading.resetAt === undefined ? { percent: 100 } : { percent: 100, reset: reading.resetAt }],
+		windows: [
+			reading.resetAt === undefined
+				? { percent: 100, span: "fiveHour" }
+				: { percent: 100, reset: reading.resetAt, span: "fiveHour" },
+		],
 	};
 }
 
