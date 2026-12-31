@@ -171,6 +171,7 @@ export const messages = openspecPlugin.messages({
 		openAgent: "Open",
 		openAgentNamed: (name: string) => `Open ${name}`,
 		unnamed: "Unnamed",
+		subagent: "Subagent",
 		implementNew: "Implement in a new session",
 	},
 });

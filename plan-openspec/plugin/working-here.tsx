@@ -179,6 +179,7 @@ function Followed({
 			worker.sessionName,
 			worker.state,
 			worker.changes,
+			worker.inProject,
 		]),
 	);
 	if (kept.current?.signature !== signature || kept.current.value.open !== open) kept.current = { signature, value };

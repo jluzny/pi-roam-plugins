@@ -5,7 +5,7 @@ import type { SessionId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import type { Project } from "./contract.ts";
 import { changeIndex, matchChangeIn } from "./plan/index.ts";
-import type { Worker, WorkState } from "./working-context.ts";
+import { bySessions, sortedWorkers, type Worker, type WorkState } from "./working-context.ts";
 
 /** An agent as the page read it: its session and conversation, its name, run and where it works. */
 export type Agent = {
@@ -169,25 +169,23 @@ export function changesFor(agent: Agent, where: Where): readonly string[] | unde
 	return changesIn(agent, where, targetsOf(where.project));
 }
 
-/** What a state comes before: needs you, failed, working, idle. */
-const ORDER: Readonly<Record<WorkState, number>> = { "needs-you": 0, failed: 1, working: 2, idle: 3 };
-
 /** The project's agents as the views show them; `asking`: the keys (`Worker.key`) of those who asked the reader. */
 export function workersIn(agents: readonly Agent[], asking: ReadonlySet<string>, where: Where): readonly Worker[] {
 	const workers: Worker[] = [];
 	const targets = targetsOf(where.project);
+	const stateOf = (agent: Agent, key: string): WorkState =>
+		asking.has(key) ? "needs-you" : agent.run === "failed" ? "failed" : agent.run === "busy" ? "working" : "idle";
+	const rawMains = new Map<SessionId, Agent>();
+	for (const agent of agents) {
+		if (agent.main && !rawMains.has(agent.session)) rawMains.set(agent.session, agent);
+	}
 	for (const agent of agents) {
 		const changes = changesIn(agent, where, targets);
 		if (changes === undefined) continue;
 		const key = `${agent.session}/${agent.conversation}`;
-		const state: WorkState = asking.has(key)
-			? "needs-you"
-			: agent.run === "failed"
-				? "failed"
-				: agent.run === "busy"
-					? "working"
-					: "idle";
-		if (state === "idle" && changes.length === 0) continue;
+		const state = stateOf(agent, key);
+		// An idle subagent on no change is left out; a session's main agent stays so its subagents have it above them.
+		if (state === "idle" && changes.length === 0 && !agent.main) continue;
 		workers.push({
 			key,
 			session: agent.session,
@@ -197,13 +195,29 @@ export function workersIn(agents: readonly Agent[], asking: ReadonlySet<string>,
 			sessionName: agent.sessionName,
 			state,
 			changes,
+			inProject: true,
 		});
 	}
-	return workers.sort(
-		(a, b) =>
-			ORDER[a.state] - ORDER[b.state] ||
-			a.name.localeCompare(b.name) ||
-			a.sessionName.localeCompare(b.sessionName) ||
-			a.key.localeCompare(b.key),
-	);
+	// A session with in-project agents but a main agent outside the project (another machine, no folder, or outside
+	// the checkouts) still gets a heading row for it, with no changes and its actual state; it sorts as idle.
+	const listed = new Set(workers.map((one) => one.session));
+	const withMain = new Set(workers.filter((one) => one.main).map((one) => one.session));
+	for (const session of listed) {
+		if (withMain.has(session)) continue;
+		const agent = rawMains.get(session);
+		if (agent === undefined) continue;
+		const key = `${agent.session}/${agent.conversation}`;
+		workers.push({
+			key,
+			session: agent.session,
+			conversation: agent.conversation,
+			main: true,
+			name: agent.sessionName,
+			sessionName: agent.sessionName,
+			state: stateOf(agent, key),
+			changes: [],
+			inProject: false,
+		});
+	}
+	return bySessions(sortedWorkers(workers));
 }

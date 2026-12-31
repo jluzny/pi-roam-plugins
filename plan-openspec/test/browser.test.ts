@@ -142,6 +142,49 @@ const stripLines = (b: Page): Promise<Line[]> =>
 		`[...document.querySelectorAll("[data-openspec-now] [data-openspec-worker]")].map((line) => ({ key: line.getAttribute("data-openspec-worker") ?? "", state: line.getAttribute("data-state") ?? "", text: line.textContent ?? "" }))`,
 	);
 
+type RowInfo = {
+	readonly key: string;
+	readonly state: string;
+	readonly text: string;
+	readonly sub: boolean;
+	readonly pad: string;
+	readonly color: string;
+	readonly dot: number;
+	readonly markTitle: string;
+	readonly word: string;
+	readonly wordClip: string;
+	readonly wordWidth: number;
+	readonly wordColor: string;
+};
+
+/** What a set of agent rows shows and computes: text, state word hiding and colour, mark tooltip and indentation. */
+const rowInfos = (b: Page, scope: string): Promise<RowInfo[]> =>
+	b.evaluate<RowInfo[]>(
+		`[...document.querySelectorAll(${q(`${scope} [data-openspec-worker]`)})].map((row) => {
+			const mark = row.querySelector("[data-openspec-worker-mark]");
+			const word = row.querySelector("[data-openspec-worker-state]");
+			const dot = row.querySelector("[data-openspec-worker-dot]");
+			const style = getComputedStyle(row);
+			const wordStyle = word === null ? null : getComputedStyle(word);
+			const dotBox = dot === null ? null : dot.getBoundingClientRect();
+			const wordBox = word === null ? null : word.getBoundingClientRect();
+			return {
+				key: row.getAttribute("data-openspec-worker") ?? "",
+				state: row.getAttribute("data-state") ?? "",
+				text: row.textContent ?? "",
+				sub: row.querySelector("[data-openspec-worker-subagent]") !== null,
+				pad: style.paddingInlineStart,
+				color: style.color,
+				dot: dotBox === null ? 0 : Math.round(dotBox.width * 10) / 10,
+				markTitle: mark === null ? "" : mark.getAttribute("title") ?? "",
+				word: word?.textContent ?? "",
+				wordClip: wordStyle === null ? "" : wordStyle.clipPath,
+				wordWidth: wordBox === null ? 0 : Math.round(wordBox.width * 10) / 10,
+				wordColor: wordStyle === null ? "" : wordStyle.color,
+			};
+		})`,
+	);
+
 const stripWorker = (key: string): string =>
 	`document.querySelector(${q(`[data-openspec-now] [data-openspec-worker="${key}"]`)})`;
 
@@ -295,6 +338,8 @@ for (const [look, viewport, colorScheme] of [
 			);
 
 			const review = seed.keys.reviewer;
+			const reviewerSession = seed.keys.reviewerSession;
+			const builderMain = seed.keys.builderMain;
 			const developer = seed.keys.developer;
 			const mainAsker = seed.keys.mainAsker;
 			const checker = seed.keys.checker;
@@ -321,9 +366,21 @@ for (const [look, viewport, colorScheme] of [
 				`${stripText}.includes("Needs you 4 · Working")`,
 			);
 
-			// 1 and 5: the strip, needs-you first then working, and the gated call shows needs you, not working.
+			// 1 and 5: the strip, sessions by their most pressing agent, needs-you before working, and the gated call
+			// shows needs you, not working.
 			const lines = await stripLines(b);
-			assert.equal(lines[0]?.state, "needs-you", "needs-you come first");
+			const infos = await rowInfos(b, "[data-openspec-now]");
+			const at = (key: string) => infos.find((info) => info.key === key);
+			const reviewMain = at(reviewerSession);
+			const reviewInfo = at(review);
+			const reviewMainAt = lines.findIndex((line) => line.key === reviewerSession);
+			const reviewAt = lines.findIndex((line) => line.key === review);
+			assert.equal(
+				reviewMainAt !== -1 && reviewMainAt < reviewAt,
+				true,
+				"the session's main agent sits above its asking subagent",
+			);
+			assert.equal(lines[reviewMainAt]?.state, "idle", "the idle main of an active session stays in the strip");
 			const needsYou = lines.filter((line) => line.state === "needs-you").map((line) => line.key);
 			const working = lines.filter((line) => line.state === "working").map((line) => line.key);
 			assert.equal(needsYou.length, 4, "four agents need a person");
@@ -331,10 +388,56 @@ for (const [look, viewport, colorScheme] of [
 			assert.equal(needsYou.includes(mainAsker), true, "the asking main agent is needs-you");
 			assert.equal(needsYou.includes(held), true, "the gated call's agent is needs-you");
 			assert.equal(working.includes(developer), true, "the developer in the worktree is working");
-			assert.ok(
-				lines.findIndex((line) => line.key === review) < lines.findIndex((line) => line.key === developer),
-				"the asking subagent comes before the working one",
+			assert.equal(
+				needsYou.every(
+					(key) =>
+						lines.findIndex((line) => line.key === key) < lines.findIndex((line) => line.state === "working"),
+				),
+				true,
+				"needs-you sessions come before working ones",
 			);
+			// A subagent is indented and quieter under its session's main agent, with no repeated session name.
+			assert.equal(reviewMain?.sub, false);
+			assert.equal(reviewMain?.pad, "10px");
+			assert.equal(reviewMain?.dot, 7);
+			assert.equal(reviewMain?.word, "idle");
+			assert.equal(reviewMain?.markTitle, "idle");
+			assert.equal(reviewMain?.wordClip !== "none", true, "an idle state word is visually hidden");
+			assert.equal(reviewMain?.wordWidth !== undefined && reviewMain.wordWidth <= 1, true);
+			assert.equal(reviewInfo?.sub, true);
+			assert.equal(reviewInfo?.pad, "20px");
+			assert.equal(reviewInfo?.dot, 6);
+			assert.equal(reviewInfo?.color === reviewMain?.color, false, "a subagent's row is quieter");
+			assert.equal(reviewInfo?.color === reviewMain?.wordColor, true, "a subagent's row uses the secondary colour");
+			assert.equal(reviewInfo?.word, "needs you");
+			assert.equal(reviewInfo?.markTitle, "needs you");
+			assert.equal(reviewInfo?.wordClip, "none", "a needs-you state word is shown");
+			assert.equal(reviewInfo?.wordWidth !== undefined && reviewInfo.wordWidth > 1, true);
+			assert.equal(
+				reviewInfo?.text.includes("Gate review") ?? true,
+				false,
+				"no repeated session name on a subagent's row",
+			);
+			assert.equal(reviewMain?.text.includes("Gate review") ?? false, true);
+			// The building session's main agent sits above its working subagent, whose working word is hidden.
+			const builderMainInfo = at(builderMain);
+			const developerInfo = at(developer);
+			const builderAt = lines.findIndex((line) => line.key === builderMain);
+			const developerAt = lines.findIndex((line) => line.key === developer);
+			assert.equal(builderAt !== -1 && builderAt < developerAt, true, "the builder's main agent sits above it");
+			assert.equal(builderMainInfo?.sub, false);
+			assert.equal(builderMainInfo?.markTitle, "working");
+			assert.equal(builderMainInfo?.word, "working");
+			assert.equal(builderMainInfo?.wordClip !== "none", true, "a working state word is visually hidden");
+			assert.equal(builderMainInfo?.wordWidth !== undefined && builderMainInfo.wordWidth <= 1, true);
+			assert.equal(developerInfo?.sub, true);
+			assert.equal(developerInfo?.dot, 0, "a working subagent shows the comet, not a dot");
+			assert.equal(
+				developerInfo?.text.includes("Dock gate build") ?? true,
+				false,
+				"no repeated session name on the developer's row",
+			);
+			assert.equal(builderMainInfo?.dot, 0, "working uses the comet, not a dot");
 			assert.equal(
 				await b.evaluate<string>(stateOf(`[data-openspec-now] [data-openspec-worker="${held}"]`)),
 				"needs-you",
@@ -424,6 +527,43 @@ for (const [look, viewport, colorScheme] of [
 				true,
 				"the task page lists the developer as working",
 			);
+			const gateRows = await rowInfos(b, '[data-openspec-agents="dock-2-gate"]');
+			const gateAt = (key: string) => gateRows.find((row) => row.key === key);
+			assert.equal(gateAt(reviewerSession)?.sub, false);
+			assert.equal(gateAt(review)?.sub, true);
+			assert.equal(gateAt(review)?.pad, "20px");
+			assert.equal(gateAt(reviewerSession)?.pad, "10px");
+			assert.equal(
+				gateRows.findIndex((row) => row.key === reviewerSession) < gateRows.findIndex((row) => row.key === review),
+				true,
+				"the task page puts the main agent above its subagent",
+			);
+			assert.equal(
+				gateRows.findIndex((row) => row.key === builderMain) < gateRows.findIndex((row) => row.key === developer),
+				true,
+				"the task page puts the building session's main agent above its developer",
+			);
+			assert.equal(gateAt(review)?.markTitle, "needs you");
+			assert.equal(gateAt(developer)?.markTitle, "working");
+			assert.equal(gateAt(developer)?.wordClip !== "none", true, "the task page hides a working word");
+			assert.equal(gateAt(reviewerSession)?.wordClip !== "none", true, "the task page hides an idle word");
+			assert.equal(gateAt(review)?.wordClip, "none", "the task page shows a needs-you word");
+			assert.equal(
+				gateAt(review)?.text.includes("Gate review") ?? true,
+				false,
+				"no repeated session name in the list",
+			);
+			// A session's main agent sits above its subagents even when not matched to the change itself; another of
+			// the session's subagents may sit between them.
+			for (const row of gateRows.filter((one) => one.sub)) {
+				const session = row.key.split("/")[0] ?? "";
+				const position = gateRows.findIndex((one) => one.key === row.key);
+				const above = gateRows
+					.slice(0, position)
+					.reverse()
+					.find((one) => !one.sub && (one.key.split("/")[0] ?? "") === session);
+				assert.equal(above !== undefined, true, "each subagent has its session's main agent above it");
+			}
 			await shot(b, look, "task");
 			await click(b, "[data-openspec-back]");
 			await shows(b, '[data-openspec-milestone-page="P1"]');
@@ -447,6 +587,25 @@ for (const [look, viewport, colorScheme] of [
 				true,
 				"the subagent's line says idle",
 			);
+			const signRows = await rowInfos(b, '[data-openspec-agents="dock-3-sign"]');
+			const signAt = (key: string) => signRows.find((row) => row.key === key);
+			assert.equal(signRows[0]?.key, mainAsker, "the asking main agent sits above its subagent");
+			assert.equal(signAt(mainAsker)?.sub, false);
+			assert.equal(signAt(checker)?.sub, true);
+			assert.equal(signAt(checker)?.dot, 6, "an idle subagent has a smaller dot");
+			assert.equal(signAt(mainAsker)?.dot, 7, "its main agent has the full dot");
+			assert.equal(
+				signAt(checker)?.text.includes("DOCK-3 Sign") ?? true,
+				false,
+				"no repeated session name on the subagent's row",
+			);
+			assert.equal(signAt(mainAsker)?.text.includes("DOCK-3 Sign") ?? false, true);
+			assert.equal(signAt(checker)?.word, "idle");
+			assert.equal(signAt(checker)?.markTitle, "idle");
+			assert.equal(signAt(checker)?.wordClip !== "none", true, "the idle word is hidden visually");
+			assert.equal(signAt(checker)?.wordWidth !== undefined && signAt(checker)!.wordWidth <= 1, true);
+			assert.equal(signAt(mainAsker)?.word, "needs you");
+			assert.equal(signAt(mainAsker)?.wordClip, "none", "the needs-you word is shown");
 
 			// 1: a change card carries the mark, and the change's page lists everyone on it.
 			await toList(b, "active");
@@ -471,6 +630,13 @@ for (const [look, viewport, colorScheme] of [
 				),
 				true,
 				"the change page lists the asking subagent as needs you",
+			);
+			const changeRows = await rowInfos(b, '[data-openspec-agents="dock-2-gate"]');
+			assert.equal(
+				changeRows.findIndex((row) => row.key === reviewerSession) <
+					changeRows.findIndex((row) => row.key === review),
+				true,
+				"the change page list puts the main agent above its subagent",
 			);
 			await shot(b, look, "change");
 

@@ -10,23 +10,48 @@ import { messages } from "./messages.ts";
 import styles from "./openspec.module.css";
 import { TaskChip } from "./parts.tsx";
 import type { SpotValue } from "./spot.ts";
-import { useWorking, type Worker, type WorkState, workersOn } from "./working-context.ts";
+import { bySessions, sortedWorkers, useWorking, type Worker, type WorkState, workersOn } from "./working-context.ts";
 
-/** The mark of a state: `WorkingMark` for working, a dot for the others; decorative. */
-export function WorkMark({ state }: { readonly state: WorkState }): ReactNode {
+/**
+ * The mark of a state: `WorkingMark` for working, a dot for the others; decorative. In a list it carries the state
+ * word in its tooltip and stable attributes for tests.
+ */
+export function WorkMark({
+	state,
+	label,
+	listed = false,
+}: {
+	readonly state: WorkState;
+	readonly label?: string | undefined;
+	readonly listed?: boolean | undefined;
+}): ReactNode {
 	return (
-		<span aria-hidden="true" className={styles.workMark} data-state={state}>
-			{state === "working" ? <WorkingMark working /> : <span className={styles.workDot} />}
+		<span
+			aria-hidden="true"
+			className={styles.workMark}
+			data-openspec-worker-mark={listed ? "" : undefined}
+			data-state={state}
+			title={label}
+		>
+			{state === "working" ? (
+				<WorkingMark working />
+			) : (
+				<span className={styles.workDot} data-openspec-worker-dot={listed ? "" : undefined} />
+			)}
 		</span>
 	);
 }
 
-/** The state in words. */
-function StateWord({ state }: { readonly state: WorkState }): ReactNode {
-	const { t } = useMessages(messages);
+/** The state in words: shown when it needs you or failed, otherwise only screen readers read it. */
+function StateWord({ state, word }: { readonly state: WorkState; readonly word: string }): ReactNode {
+	const quiet = state === "working" || state === "idle";
 	return (
-		<span className={styles.workState} data-state={state}>
-			{t(`work_${state}`)}
+		<span
+			className={quiet ? `${styles.workState} ${styles.hidden}` : styles.workState}
+			data-openspec-worker-state=""
+			data-state={state}
+		>
+			{word}
 		</span>
 	);
 }
@@ -35,12 +60,6 @@ function StateWord({ state }: { readonly state: WorkState }): ReactNode {
 function WorkerName({ worker }: { readonly worker: Worker }): ReactNode {
 	const { t } = useMessages(messages);
 	return <span className={styles.workName}>{worker.name === "" ? t("unnamed") : worker.name}</span>;
-}
-
-/** Names the session a subagent works in, quietly, where it has a name. */
-function SessionName({ worker }: { readonly worker: Worker }): ReactNode {
-	if (worker.main || worker.sessionName === "") return null;
-	return <span className={styles.workQuiet}>{worker.sessionName}</span>;
 }
 
 /** Opens the agent: its session, or its tab in the session. */
@@ -67,7 +86,9 @@ export function WorkBadge({ change }: { readonly change: string | undefined }): 
 	const { t } = useMessages(messages);
 	const working = useWorking();
 	if (change === undefined) return null;
-	const at = workersOn(working.workers, change).filter(({ state }) => state !== "idle");
+	const at = workersOn(working.workers, change).filter(
+		({ state, inProject }) => inProject !== false && state !== "idle",
+	);
 	const [first] = at;
 	if (first === undefined) return null;
 	return (
@@ -86,30 +107,63 @@ export function WorkList({ change }: { readonly change: string | undefined }): R
 	const { t } = useMessages(messages);
 	const working = useWorking();
 	if (change === undefined) return null;
-	const at = workersOn(working.workers, change);
-	if (at.length === 0) return null;
+	const onChange = workersOn(working.workers, change);
+	if (onChange.length === 0) return null;
+	// Session order and the subagents under each come from the agents on this change only; each session's main
+	// agent is then put above them, even when idle, outside the project, or not matched to the change itself.
+	const grouped = bySessions(sortedWorkers(onChange));
+	const sessions: Worker["session"][] = [];
+	const groups = new Map<Worker["session"], Worker[]>();
+	for (const worker of grouped) {
+		const group = groups.get(worker.session);
+		if (group === undefined) {
+			sessions.push(worker.session);
+			groups.set(worker.session, [worker]);
+		} else {
+			group.push(worker);
+		}
+	}
+	const at: Worker[] = [];
+	for (const session of sessions) {
+		const group = groups.get(session) ?? [];
+		const main = working.workers.find((one) => one.main && one.session === session);
+		if (main !== undefined && !group.some((one) => one.key === main.key)) at.push(main);
+		at.push(...group);
+	}
 	return (
 		<section className={styles.planSection} data-openspec-agents={change}>
 			<h3 className={styles.planSectionTitle}>{t("agentsTitle")}</h3>
 			<ul className={styles.workRows}>
 				{at.map((worker) => (
-					<li
-						className={styles.workLine}
-						data-openspec-worker={worker.key}
-						data-state={worker.state}
-						key={worker.key}
-					>
-						<WorkMark state={worker.state} />
-						<StateWord state={worker.state} />
-						<WorkerName worker={worker} />
-						<span className={styles.workEnd}>
-							<SessionName worker={worker} />
-							<OpenButton worker={worker} />
-						</span>
-					</li>
+					<AgentRow key={worker.key} worker={worker}>
+						<OpenButton worker={worker} />
+					</AgentRow>
 				))}
 			</ul>
 		</section>
+	);
+}
+
+/** One agent's row in a list: its mark, hidden Subagent word, name, state word and Open (and chips in the strip). */
+function AgentRow({ worker, children }: { readonly worker: Worker; readonly children: ReactNode }): ReactNode {
+	const { t } = useMessages(messages);
+	const word = t(`work_${worker.state}`);
+	return (
+		<li
+			className={worker.main ? styles.workLine : `${styles.workLine} ${styles.workSub}`}
+			data-openspec-worker={worker.key}
+			data-state={worker.state}
+		>
+			<WorkMark label={word} listed state={worker.state} />
+			{worker.main ? null : (
+				<span className={styles.hidden} data-openspec-worker-subagent="">
+					{t("subagent")}
+				</span>
+			)}
+			<WorkerName worker={worker} />
+			<StateWord state={worker.state} word={word} />
+			<span className={styles.workEnd}>{children}</span>
+		</li>
 	);
 }
 
@@ -139,7 +193,7 @@ function ChangeSpot({
 	return tasks.map((id) => <TaskChip go={go} id={id} key={id} />);
 }
 
-/** One agent's line in the strip: its state, its name, where it works and how to go to it. */
+/** One agent's line in the strip: where it works and how to go to it. */
 function NowLine({
 	worker,
 	tasksOf,
@@ -151,24 +205,18 @@ function NowLine({
 }): ReactNode {
 	const { t } = useMessages(messages);
 	return (
-		<li className={styles.workLine} data-openspec-worker={worker.key} data-state={worker.state}>
-			<WorkMark state={worker.state} />
-			<StateWord state={worker.state} />
-			<WorkerName worker={worker} />
-			<span className={styles.workEnd}>
-				<SessionName worker={worker} />
-				<span className={styles.workWhere}>
-					{worker.changes.length === 0 ? (
-						<span className={styles.workNoTask} data-openspec-no-task="">
-							{t("noTask")}
-						</span>
-					) : (
-						worker.changes.map((change) => <ChangeSpot change={change} go={go} key={change} tasksOf={tasksOf} />)
-					)}
-				</span>
-				<OpenButton worker={worker} />
+		<AgentRow worker={worker}>
+			<span className={styles.workWhere}>
+				{worker.changes.length === 0 ? (
+					<span className={styles.workNoTask} data-openspec-no-task="">
+						{t("noTask")}
+					</span>
+				) : (
+					worker.changes.map((change) => <ChangeSpot change={change} go={go} key={change} tasksOf={tasksOf} />)
+				)}
 			</span>
-		</li>
+			<OpenButton worker={worker} />
+		</AgentRow>
 	);
 }
 
@@ -182,9 +230,15 @@ export function WorkNow({
 }): ReactNode {
 	const { t } = useMessages(messages);
 	const working = useWorking();
-	const shown = working.workers.filter(({ state }) => state !== "idle");
-	if (shown.length === 0) return null;
-	const count = (state: WorkState) => shown.filter((one) => one.state === state).length;
+	const busyWorkers = working.workers.filter(({ state, inProject }) => inProject !== false && state !== "idle");
+	if (busyWorkers.length === 0) return null;
+	const active = new Set(busyWorkers.map((one) => one.session));
+	// Active sessions: each session's main agent (idle, outside the project or not) above its in-project non-idle
+	// subagents; idle subagents stay out.
+	const shown = bySessions(
+		sortedWorkers(working.workers.filter((one) => active.has(one.session) && (one.main || one.state !== "idle"))),
+	);
+	const count = (state: WorkState) => busyWorkers.filter((one) => one.state === state).length;
 	const needsYou = count("needs-you");
 	const failed = count("failed");
 	const busy = count("working");

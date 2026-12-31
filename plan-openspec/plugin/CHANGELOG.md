@@ -6,9 +6,11 @@ Made on 2026-12-22. The version number is still 0.1.0.
 
 ### Added
 
-- Who is working on what: an "Agents" strip on top of the Plan (agents needing you first, then working, each with its task
-  chips and Open), a mark with the agent's name or count on the task rows and change cards they work on, and an Agents
-  list on a task's and a change's page, idle agents included, each with Open to its chat or subagent tab. An agent is put
+- Who is working on what: an "Agents" strip on top of the Plan (sessions needing you first, then working; each session's
+  main agent above its subagents, with task chips and Open), a mark with the agent's name or count on the task rows and
+  change cards they work on, and an Agents list on a task's and a change's page, idle agents included, each with Open to
+  its chat or subagent tab. Lists group by session with the main agent first, subagent rows indented and quieter, and
+  only `needs you` and `failed` written out; `working` and `idle` are read by screen readers. An agent is put
   on a change by its name (a subagent's own, then its session's, or a main agent's session name) or by its worktree; a
   name matches whole dash-separated words and needs a digit or a dash, so name sessions and subagents
   `<change>-<role>`. Unrelated changes a name mentions all show; where one hit lies inside another, the checkout's own

@@ -19,7 +19,8 @@ the writing.
   into your `AGENTS.md`, pointing agents to the [plan-md skill](skills/plan-md/SKILL.md) and `plan-check`.
 - **The next step in one press:** Implement, Update the plan, Explore or Archive puts the request in the message box.
   You press Send.
-- **Who is working on what:** the agents on each change or plan task, those that need you first.
+- **Who is working on what:** the agents on each change or plan task by session, each session's main agent above its
+  subagents, those that need you first.
 - **All projects on one page:** those that need something from you come first.
 
 ## Install

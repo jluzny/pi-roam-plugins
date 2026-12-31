@@ -446,13 +446,13 @@ describe("the agents the views are told of", () => {
 			worker("s3", "ada", "failed"),
 			worker("s4", "cato", "idle"),
 			worker("s5", "dora", "failed"),
-			// Idle on the main folder and on no change: left out.
+			// An idle main agent on no change is kept, so a session's main sits above its subagents.
 			agent({ session: "s6" as SessionId, name: "eve", run: "idle", folder: "/work/demo" }),
 		];
 		const workers = workersIn(agents, new Set(["s5/2"]), at);
 		assert.deepEqual(
 			workers.map((w) => `${w.state}:${w.name}`),
-			["needs-you:dora", "failed:ada", "working:bea", "working:zoe", "idle:cato"],
+			["needs-you:dora", "failed:ada", "working:bea", "working:zoe", "idle:cato", "idle:Demo work"],
 		);
 		const states = workers.map((w) => w.state);
 		assert.deepEqual(
@@ -476,15 +476,111 @@ describe("the agents the views are told of", () => {
 		assert.equal(one("busy", false).state, "working");
 	});
 
-	it("leaves out an idle agent on no change, and any agent not in the project", () => {
+	it("leaves out an idle subagent on no change, and any agent not in the project, but keeps an idle main", () => {
 		const onMain = agent({ run: "idle", folder: "/work/demo" });
-		assert.deepEqual(workersIn([onMain], new Set(), at), []);
+		const idleSub = agent({
+			main: false,
+			conversation: sub,
+			name: "quiet-one",
+			run: "idle",
+			folder: "/work/demo",
+		});
+		assert.deepEqual(workersIn([idleSub], new Set(), at), []);
+		assert.deepEqual(
+			workersIn([onMain], new Set(), at).map((w) => [w.key, w.main, w.state, w.changes]),
+			[["s1/main", true, "idle", []]],
+		);
 		assert.equal(workersIn([{ ...onMain, run: "busy" }], new Set(), at)[0]!.changes.length, 0);
 		assert.deepEqual(
 			workersIn([agent({ machine: "m2", folder: "/work/demo/.worktrees/dock-2-gate" })], new Set(), at),
 			[],
 		);
 		assert.deepEqual(workersIn([agent({ folder: "/work/elsewhere" })], new Set(), at), []);
+	});
+
+	it("groups each session's main agent first, even while idle, under the session's most pressing state", () => {
+		const tree = "/work/demo/.worktrees/dock-2-gate";
+		const alpha = "alpha" as SessionId;
+		const beta = "beta" as SessionId;
+		const gamma = "gamma" as SessionId;
+		const agents: Agent[] = [
+			agent({ session: alpha, sessionName: "Alpha work", run: "idle", folder: "/work/demo" }),
+			agent({
+				session: alpha,
+				conversation: "2" as ConversationKey,
+				main: false,
+				name: "alpha-tester",
+				run: "failed",
+				folder: tree,
+			}),
+			agent({
+				session: alpha,
+				conversation: "3" as ConversationKey,
+				main: false,
+				name: "alpha-builder",
+				run: "busy",
+				folder: tree,
+			}),
+			agent({
+				session: alpha,
+				conversation: "4" as ConversationKey,
+				main: false,
+				name: "alpha-reviewer",
+				run: "idle",
+				folder: tree,
+			}),
+			agent({ session: beta, sessionName: "Beta work", run: "failed", folder: "/work/demo" }),
+			agent({
+				session: beta,
+				conversation: "2" as ConversationKey,
+				main: false,
+				name: "beta-builder",
+				run: "busy",
+				folder: tree,
+			}),
+			agent({ session: gamma, sessionName: "Gamma work", run: "idle", folder: "/work/demo" }),
+		];
+		const workers = workersIn(agents, new Set(["alpha/4"]), at);
+		assert.deepEqual(
+			workers.map((w) => [w.key, w.state]),
+			[
+				["alpha/main", "idle"],
+				["alpha/4", "needs-you"],
+				["alpha/2", "failed"],
+				["alpha/3", "working"],
+				["beta/main", "failed"],
+				["beta/2", "working"],
+				["gamma/main", "idle"],
+			],
+		);
+	});
+
+	it("adds an outside-project main as a heading above its session's subagent, sorting as idle", () => {
+		const tree = "/work/demo/.worktrees/dock-2-gate";
+		const beta = "beta" as SessionId;
+		const cedar = "cedar" as SessionId;
+		const agents: Agent[] = [
+			agent({ session: beta, sessionName: "Beta work", run: "busy", folder: "/work/elsewhere" }),
+			agent({
+				session: beta,
+				conversation: sub,
+				main: false,
+				name: "zulu-builder",
+				run: "busy",
+				folder: tree,
+			}),
+			agent({ session: cedar, sessionName: "Cedar work", run: "busy", folder: "/work/demo" }),
+		];
+		const workers = workersIn(agents, new Set(), at);
+		assert.deepEqual(
+			workers.map((w) => [w.key, w.state, w.changes, w.main, w.inProject]),
+			[
+				["cedar/main", "working", [], true, true],
+				["beta/main", "working", [], true, false],
+				["beta/2", "working", ["dock-2-gate"], false, true],
+			],
+		);
+		assert.equal(workers[1]?.name, "Beta work");
 	});
 
 	it("lists every agent on one change, with its key, session name and changes", () => {

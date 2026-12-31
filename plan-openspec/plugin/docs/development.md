@@ -38,3 +38,9 @@ For whoever changes the code:
   with what a fresh read finds”.
 - The page keeps the text it shows until the next one is there (`load.ts`, `Part`) and draws each task on its own
   (`blocksOf`), so nothing moves while you read.
+- Agent lists go through `sortedWorkers` and `bySessions` (`working-context.ts`): a session sits where its most
+  pressing agent sorts it, its main agent first (even while idle, or as an outside-project heading row marked `inProject: false`), then its
+  subagents in state and name order. The strip leaves idle subagents out and does not count or
+  activate a session from an outside heading; a task's or change's page orders sessions by their agents on that change
+  and lists everyone on it, plus each session's main agent above its subagents. `needs you` and `failed` words are
+  shown, `working` and `idle` are screen-reader-only, as in the Tasks pane.
