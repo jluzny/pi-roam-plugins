@@ -76,6 +76,10 @@ const HARBOR = {
 	],
 };
 
+const SUBAGENT = "booking-calendar-developer";
+const SPAWN_OR_SLEEP = `if ("pi__subagents__tools__spawn" in tools) return await tools.pi__subagents__tools__spawn({ name: "${SUBAGENT}", task: "Draft the booking walkthrough." });\nreturn await tools.bash({ command: "sleep 120" });`;
+const STOP_SUBAGENT = `if ("pi__subagents__tools__stop" in tools) return await tools.pi__subagents__tools__stop({ name: "${SUBAGENT}" });\nreturn "Stopped.";`;
+
 const LOOKS = [
 	{ name: "desktop-light", viewport: DESKTOP, colorScheme: "light", narrow: false },
 	{ name: "desktop-dark", viewport: DESKTOP, colorScheme: "dark", narrow: false },
@@ -146,6 +150,10 @@ for (const look of LOOKS) {
 						workspace: pi,
 						by: opened.as,
 						script: [
+							callAnswer("codemode", { code: SPAWN_OR_SLEEP }),
+							"Done.",
+							callAnswer("codemode", { code: STOP_SUBAGENT }),
+							"Done.",
 							callAnswer("codemode", { code: 'return await tools.bash({ command: "sleep 3" });' }),
 							"Done.",
 						],
@@ -187,14 +195,32 @@ for (const look of LOOKS) {
 				return { pi, home: made.workspace, session: sessionOf(work.workspace) };
 			}, context);
 
-			await page.open(`/w/${pi}/${home}/${session}`);
-			await until(b, `document.querySelector("[data-coding-session]") !== null`);
-			await until(b, `document.querySelector("[data-coding-add]") !== null`);
-			await b.click("[data-coding-add]");
-			await until(b, `document.querySelector('[data-coding-add-item="powerpack.tasks.pane"]') !== null`);
-			await b.click('[data-coding-add-item="powerpack.tasks.pane"]');
-			await until(b, `document.querySelector("[data-tasks-pane] [data-task-list-view]") !== null`);
-			await until(b, `document.querySelectorAll("[data-task-item]").length === 6`);
+			const sessionPath = `/w/${pi}/${home}/${session}`;
+			const openTasksPane = async () => {
+				await until(b, `document.querySelector("[data-coding-session]") !== null`);
+				await until(b, `document.querySelector("[data-coding-add]") !== null`);
+				if (!(await b.evaluate<boolean>('document.querySelector("[data-tasks-pane]") !== null'))) {
+					await b.click("[data-coding-add]");
+					await until(b, `document.querySelector('[data-coding-add-item="powerpack.tasks.pane"]') !== null`);
+					await b.click('[data-coding-add-item="powerpack.tasks.pane"]');
+				}
+				await until(b, `document.querySelector("[data-tasks-pane] [data-task-list-view]") !== null`);
+				await until(b, `document.querySelectorAll("[data-task-item]").length === 6`);
+			};
+			const sendMain = async (text: string) => {
+				const client = await t.client(opened.as, context);
+				await client.root(async (root) => {
+					const things = await root.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
+					const [row] = (await untilWatch(things.list, (list) => list.rows.length > 0, within("the agent", root)))
+						.rows;
+					const agent = await root.get(AgentKind.contract, { workspace: session, thing: idOf(AgentKind, row!)! });
+					const main = (await untilWatch(agent.main, (key) => key !== null, within("the conversation", root)))!;
+					const feed = await root.get(AgentConversation, { session, conversation: main });
+					await withTicks(feed, "send")!.submit({ parts: [text], whenBusy: "steer", requestId: uuidv7() }, root);
+				}, context);
+			};
+			await page.open(sessionPath);
+			await openTasksPane();
 
 			let paneWidth = 0;
 			if (look.narrow) {
@@ -275,7 +301,12 @@ for (const look of LOOKS) {
 			assert.equal(mark.idle && !mark.working, true, "an idle agent's mark is a static dot");
 
 			const styles = await b.evaluate<{
+				readonly completed: string;
+				readonly completedDecoration: string;
 				readonly cancelled: string;
+				readonly cancelledDecoration: string;
+				readonly note: string;
+				readonly secondary: string;
 				readonly pending: string;
 				readonly pendingWeight: string;
 				readonly weight: string;
@@ -284,8 +315,18 @@ for (const look of LOOKS) {
 				readonly high: string;
 			}>(`(() => {
 				const style = (selector) => getComputedStyle(document.querySelector(selector));
+				const probe = document.createElement("span");
+				probe.style.color = "var(--semantic-color-text-secondary)";
+				document.body.append(probe);
+				const secondary = getComputedStyle(probe).color;
+				probe.remove();
 				return {
-					cancelled: style('[data-task-item="t6"] [data-task-text]').textDecorationLine,
+					completed: style('[data-task-item="t1"] [data-task-text]').color,
+					completedDecoration: style('[data-task-item="t1"] [data-task-text]').textDecorationLine,
+					cancelled: style('[data-task-item="t6"] [data-task-text]').color,
+					cancelledDecoration: style('[data-task-item="t6"] [data-task-text]').textDecorationLine,
+					note: style('[data-task-item="t2"] [data-task-note]').color,
+					secondary,
 					pending: style('[data-task-item="t5"] [data-task-text]').color,
 					pendingWeight: style('[data-task-item="t5"] [data-task-text]').fontWeight,
 					weight: style('[data-task-item="t3"] [data-task-text]').fontWeight,
@@ -294,14 +335,34 @@ for (const look of LOOKS) {
 					high: style("[data-task-high]").color,
 				};
 			})()`);
-			assert.match(styles.cancelled, /line-through/);
-			assert.notEqual(
-				await b.evaluate<string | null>(
-					`getComputedStyle(document.querySelector('[data-task-item="t6"] [data-task-text]')).color`,
-				),
-				styles.pending,
-				"a cancelled task is muted",
-			);
+			assert.equal(styles.completed, styles.secondary, "a done task uses the session list's quiet colour");
+			assert.equal(styles.cancelled, styles.secondary, "a cancelled task uses the same quiet colour");
+			assert.equal(styles.note, styles.secondary, "a done task's note keeps its quiet colour");
+			assert.equal(styles.completedDecoration, "none", "a done task has no strike-through");
+			assert.match(styles.cancelledDecoration, /line-through/);
+			assert.notEqual(styles.pending, styles.secondary, "a plain task stays in the primary text colour");
+			const boxes = await b.evaluate<{
+				readonly doneChecked: string | null;
+				readonly doneDisabled: boolean;
+				readonly cancelledChecked: string | null;
+				readonly cancelledDisabled: boolean;
+			}>(`(() => {
+				const box = (selector) => document.querySelector(selector);
+				const checked = (el) => el.getAttribute("aria-checked") ?? (el.checked ? "true" : "false");
+				const disabled = (el) => el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true";
+				const done = box('[data-task-item="t1"] [data-task-check]');
+				const cancelled = box('[data-task-item="t6"] [data-task-check]');
+				return {
+					doneChecked: checked(done),
+					doneDisabled: disabled(done),
+					cancelledChecked: checked(cancelled),
+					cancelledDisabled: disabled(cancelled),
+				};
+			})()`);
+			assert.equal(boxes.doneChecked, "true", "a done task is ticked");
+			assert.equal(boxes.doneDisabled, false, "a done task's tick is enabled");
+			assert.equal(boxes.cancelledChecked, "false", "a cancelled task is not ticked");
+			assert.equal(boxes.cancelledDisabled, true, "a cancelled task's tick is disabled");
 			assert.equal(styles.weight, "500", "an in-progress task uses the medium weight");
 			assert.equal(styles.pendingWeight, "400", "plain rows keep the normal weight");
 			assert.ok(
@@ -394,17 +455,58 @@ for (const look of LOOKS) {
 			await frame(b);
 			await b.screenshot(join(SHOTS, `tasks-${look.name}.png`));
 
-			// While the session's agent works, the in-progress mark is the standard WorkingMark; when it stops, the dot is back.
-			const client = await t.client(opened.as, context);
-			await client.root(async (root) => {
-				const things = await root.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
-				const [row] = (await untilWatch(things.list, (list) => list.rows.length > 0, within("the agent", root)))
-					.rows;
-				const agent = await root.get(AgentKind.contract, { workspace: session, thing: idOf(AgentKind, row!)! });
-				const main = (await untilWatch(agent.main, (key) => key !== null, within("the conversation", root)))!;
-				const feed = await root.get(AgentConversation, { session, conversation: main });
-				await withTicks(feed, "send")!.submit({ parts: ["Go."], whenBusy: "steer", requestId: uuidv7() }, root);
-			}, context);
+			// A working subagent: the Agents section lists it beside the idle main agent, with Open and the spinning mark.
+			await sendMain("Go.");
+			await until(b, `document.querySelector("[data-task-agents]") !== null`);
+			await until(
+				b,
+				`document.querySelector('[data-task-agent][data-state="working"]') !== null && document.querySelector('[data-task-agent][data-state="idle"]') !== null`,
+			);
+			const agents = await b.evaluate<{
+				readonly heading: string;
+				readonly lines: readonly {
+					readonly state: string | null;
+					readonly text: string;
+					readonly open: string | null;
+					readonly working: boolean;
+					readonly dot: boolean;
+				}[];
+			}>(`(() => {
+				const section = document.querySelector("[data-task-agents]");
+				return {
+					heading: section?.querySelector("h3")?.textContent ?? "",
+					lines: [...document.querySelectorAll("[data-task-agent]")].map((line) => ({
+						state: line.getAttribute("data-state"),
+						text: line.textContent ?? "",
+						open: line.querySelector("[data-task-open-agent]")?.getAttribute("aria-label") ?? null,
+						working: line.querySelector("[data-working]") !== null,
+						dot: line.querySelector("[data-task-agent-dot]") !== null,
+					})),
+				};
+			})()`);
+			assert.equal(agents.heading, "Agents");
+			assert.equal(agents.lines.length, 2, "the working subagent and the main agent are listed, no finished ones");
+			const subLine = agents.lines[0];
+			const mainLine = agents.lines[1];
+			assert.equal(subLine?.state, "working");
+			assert.equal(subLine?.text.includes("working"), true);
+			assert.equal(subLine?.text.includes(SUBAGENT), true);
+			assert.equal(subLine?.text.includes("Write the user guide"), true);
+			assert.equal(subLine?.working, true, "a working subagent shows the spinning mark");
+			assert.equal(subLine?.dot, false);
+			assert.equal(subLine?.open, `Open ${SUBAGENT}`);
+			assert.equal(mainLine?.state, "idle");
+			assert.equal(mainLine?.text.includes("idle"), true);
+			assert.equal(mainLine?.text.includes("Write the user guide"), true);
+			assert.equal(
+				mainLine?.text.match(/Write the user guide/g)?.length,
+				1,
+				"the main agent names its session once",
+			);
+			assert.equal(mainLine?.working, false);
+			assert.equal(mainLine?.dot, true, "an idle main agent shows the quiet dot");
+			assert.equal(mainLine?.open, "Open Write the user guide");
+
 			await until(
 				b,
 				`document.querySelector('[data-task-item="t3"] [data-task-in-progress] [data-working]') !== null`,
@@ -431,7 +533,51 @@ for (const look of LOOKS) {
 			);
 			await frame(b);
 			await b.screenshot(join(SHOTS, `tasks-${look.name}-working.png`));
-			await until(b, `document.querySelector('[data-working]') === null`);
+
+			if (look.name === "desktop-light") {
+				// Open on the subagent lands on its tab beside the session, without a reload.
+				await b.evaluate('window.__tasksStamp = "agents"');
+				await b.click('[data-task-agent][data-state="working"] [data-task-open-agent]');
+				await until(
+					b,
+					`location.pathname.includes("~side/pi.subagents.pane/") && location.pathname.startsWith(${JSON.stringify(`${sessionPath}/-`)})`,
+				);
+				assert.equal(
+					await b.evaluate<string>("String(window.__tasksStamp)"),
+					"agents",
+					"opening the subagent did not reload the page",
+				);
+				await b.back();
+				await until(b, `document.querySelector("[data-tasks-pane] [data-task-list-view]") !== null`);
+				await until(b, `document.querySelector('[data-task-agent][data-state="working"]') !== null`);
+			}
+
+			// Stop the subagent: it leaves the Agents section and the in-progress task's dot is back.
+			await sendMain("Stop the helper.");
+			await until(b, `document.querySelector("[data-tasks-pane] [data-working]") === null`);
+			await until(b, `document.querySelectorAll("[data-task-agent]").length === 1`);
+			const afterStop = await b.evaluate<{
+				readonly state: string | null;
+				readonly text: string;
+				readonly open: string | null;
+				readonly working: boolean;
+				readonly dot: boolean;
+			} | null>(`(() => {
+				const line = document.querySelector("[data-task-agent]");
+				if (line === null) return null;
+				return {
+					state: line.getAttribute("data-state"),
+					text: line.textContent ?? "",
+					open: line.querySelector("[data-task-open-agent]")?.getAttribute("aria-label") ?? null,
+					working: line.querySelector("[data-working]") !== null,
+					dot: line.querySelector("[data-task-agent-dot]") !== null,
+				};
+			})()`);
+			assert.equal(afterStop?.state, "idle");
+			assert.equal(afterStop?.text.includes("Write the user guide"), true);
+			assert.equal(afterStop?.open, "Open Write the user guide");
+			assert.equal(afterStop?.working, false);
+			assert.equal(afterStop?.dot, true);
 			assert.equal(
 				await b.evaluate<boolean>(`document.querySelector('[data-task-item="t3"] [data-task-idle-dot]') !== null`),
 				true,
@@ -520,6 +666,18 @@ for (const look of LOOKS) {
 				await b.click("[data-things-confirm-cancel]");
 				await until(b, `document.querySelector("[data-things-confirm-go]") === null`);
 				assert.equal(await b.evaluate(`document.querySelectorAll("[data-task-item]").length >= 5`), true);
+
+				// Open on the idle main agent goes to the session's chat, not a subagent tab.
+				await b.click('[data-task-agent][data-state="idle"] [data-task-open-agent]');
+				await until(
+					b,
+					`location.pathname.startsWith(${JSON.stringify(sessionPath)}) && document.querySelector("[data-composer-field]")?.checkVisibility() === true`,
+				);
+				assert.equal(
+					await b.evaluate<boolean>('location.pathname.includes("~side/")'),
+					false,
+					"main Open does not open a subagent tab",
+				);
 			}
 
 			await b.leave();

@@ -209,9 +209,135 @@
 	font-weight: 500;
 }
 
+/* Done rows are quiet, with the same secondary text colour the session list gives its archived rows. */
+.row[data-task-status="completed"] .text,
 .row[data-task-status="cancelled"] .text {
 	color: var(--semantic-color-text-secondary);
+}
+
+.row[data-task-status="cancelled"] .text {
 	text-decoration: line-through;
+}
+
+/* The Agents section, as a change's page lists its agents: a mark, the state word, the name, then where and Open. */
+
+.agents {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.emptyPane > .agents {
+	align-self: stretch;
+}
+
+.agentsTitle {
+	margin: 0;
+	font: var(--semantic-typography-ui-label);
+	color: var(--semantic-color-text-secondary);
+	overflow-wrap: anywhere;
+}
+
+.agentRows {
+	display: flex;
+	flex-direction: column;
+	min-inline-size: 0;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.agentRows > li + li {
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+}
+
+.agentLine {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	box-sizing: border-box;
+	inline-size: 100%;
+	min-inline-size: 0;
+	min-block-size: 2.25rem;
+	padding: var(--semantic-dimension-space-padding-x-small) 0;
+}
+
+.agentMark {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	inline-size: var(--semantic-dimension-size-x-small);
+	block-size: var(--semantic-dimension-size-x-small);
+}
+
+.agentDot {
+	inline-size: 7px;
+	block-size: 7px;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-icon-secondary);
+}
+
+.agentMark[data-state="failed"] .agentDot {
+	background: var(--semantic-color-text-negative);
+}
+
+.agentState {
+	flex: none;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	overflow-wrap: anywhere;
+}
+
+.agentState[data-state="failed"] {
+	color: var(--semantic-color-text-negative);
+}
+
+.agentName {
+	flex: 0 1 auto;
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--semantic-typography-ui-primary);
+	font-weight: 600;
+	color: var(--semantic-color-text-primary);
+}
+
+.agentQuiet {
+	flex: 0 1 auto;
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+
+/* The session name and Open stay together at the line's end, wrapping to the next line as one. */
+.agentEnd {
+	display: inline-flex;
+	flex: 0 1 auto;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	margin-inline-start: auto;
+}
+
+.agentOpen {
+	flex: none;
+}
+
+@media (pointer: coarse) {
+	.agentOpen {
+		min-block-size: var(--semantic-dimension-size-x-large);
+	}
 }
 
 .note {

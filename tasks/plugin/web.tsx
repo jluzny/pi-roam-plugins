@@ -33,6 +33,7 @@ import {
 	WorkingMark,
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ReactNode, useRef, useState } from "react";
+import { AgentsSection, sessionAgentsOf } from "./agents.tsx";
 import { type TaskItem, type TaskListId, TaskListKind, TaskListView, type TaskStatus } from "./contract.ts";
 import { TasksPane } from "./contract.web.ts";
 import { messages } from "./messages.ts";
@@ -272,7 +273,15 @@ function ListMenu({ onClear }: { readonly onClear: () => void }) {
 	);
 }
 
-function TaskListBody({ held, working = false }: { readonly held: HeldList; readonly working?: boolean }) {
+function TaskListBody({
+	held,
+	working = false,
+	agents,
+}: {
+	readonly held: HeldList;
+	readonly working?: boolean;
+	readonly agents?: ReactNode;
+}) {
 	const { list } = held.data;
 	const write = held.can.write;
 	const addAction = useAction(write);
@@ -321,6 +330,8 @@ function TaskListBody({ held, working = false }: { readonly held: HeldList; read
 			) : null}
 
 			{counts.total > 0 ? <TaskProgress done={counts.done} total={counts.total} /> : null}
+
+			{agents}
 
 			{list.items.length > 0 ? (
 				<div className={styles.toolbar} data-task-toolbar="">
@@ -413,23 +424,29 @@ function TaskListScreen({ held }: ThingViewProps<typeof TaskListKind, typeof REA
 }
 
 const SESSION_LIST_FILTER = { kind: TaskListKind, from: "here" } as const;
-const WORKSPACE_MAKES = ["makes"] as const;
+const WORKSPACE_READ = ["info", "makes"] as const;
 
 function useSessionTaskList(session: SidePartProps<undefined>["session"]) {
 	return useThings(session, SESSION_LIST_FILTER);
 }
 
-const SESSION_CONVERSATIONS = ["conversations"] as const;
+const SESSION_CONVERSATIONS = ["conversations", "main"] as const;
 
 export function TasksSidePane({ session }: SidePartProps<undefined>) {
 	const things = useSessionTaskList(session);
 	const agent = useSessionAgent(session, SESSION_CONVERSATIONS);
 	const working = agent.kind === "ready" && agent.held.data.conversations.rows.some((row) => row.run.kind === "busy");
-	const workspace = useHeld(Workspace, { workspace: session }, WORKSPACE_MAKES);
+	const workspace = useHeld(Workspace, { workspace: session }, WORKSPACE_READ);
 	const makeIn = useMakeIn();
 	const createAction = useAction();
 	const narrow = useNarrowViewport();
 	const { t } = useMessages(messages);
+	const sessionName = workspace.kind === "ready" ? workspace.held.data.info.name : "";
+	const agents =
+		agent.kind === "ready"
+			? sessionAgentsOf(agent.held.data.conversations.rows, agent.held.data.main, session, sessionName)
+			: [];
+	const agentsSection = <AgentsSection agents={agents} />;
 	// Read what the place offers even when a list already exists, so the hold's members are all used.
 	const canCreate = workspace.kind === "ready" && workspace.held.data.makes.includes(TaskListKind.name);
 
@@ -459,11 +476,12 @@ export function TasksSidePane({ session }: SidePartProps<undefined>) {
 								{t("createList")}
 							</Button>
 						)}
+						{agentsSection}
 						<ErrorLine text={createAction.error} />
 					</div>
 				);
 			} else {
-				body = <TasksPaneBody session={session} thing={listId} working={working} />;
+				body = <TasksPaneBody agents={agentsSection} session={session} thing={listId} working={working} />;
 			}
 			break;
 		}
@@ -479,10 +497,12 @@ function TasksPaneBody({
 	session,
 	thing,
 	working,
+	agents,
 }: {
 	readonly session: SidePartProps<undefined>["session"];
 	readonly thing: TaskListId;
 	readonly working: boolean;
+	readonly agents: ReactNode;
 }) {
 	const hold = useThing(TaskListKind, session, thing, READ_LIST);
 	switch (hold.kind) {
@@ -493,7 +513,7 @@ function TasksPaneBody({
 		case "failed":
 			return <ErrorLine text={hold.error} />;
 		case "ready":
-			return <TaskListBody held={hold.held} working={working} />;
+			return <TaskListBody agents={agents} held={hold.held} working={working} />;
 	}
 }
 
