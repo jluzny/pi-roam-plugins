@@ -12,7 +12,7 @@ import { type ExecutionEnv, Marked } from "@earendil-works/pi-roam/v1/server";
 import type { Archived, Artifact, ArtifactState, Change, PlanFile, Project, ProjectRead, Spec } from "./contract.ts";
 import { matches, nameOf } from "./paths.ts";
 import { type ArchivedCopy, archivedName, type Copy, changesOf, isFor, pickArchived, pickOpen } from "./pick.ts";
-import { parsePlan, planErrorText } from "./plan.ts";
+import { parsePlan, planErrorText } from "./plan/index.ts";
 import { each, git, openspec, run } from "./run.ts";
 import { countTasks } from "./tasks.ts";
 

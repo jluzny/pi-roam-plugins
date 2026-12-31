@@ -2,7 +2,7 @@
 // progress modes, link classification and spec parsing, and the example in PLAN-SPEC.md read as documented.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -28,7 +28,7 @@ import {
 	planTaskStates,
 	resolveLinkPath,
 	warningParts,
-} from "../plan.ts";
+} from "../plan/index.ts";
 import { type planCheckJson, runCli, summaryLine, USAGE } from "../plan-check.ts";
 
 /** The plan tests read with the vendored marked the plan-check command uses. */
@@ -2285,7 +2285,21 @@ describe("plan-check", () => {
 		writeFileSync(plan, CLEAN);
 		const plugin = fileURLToPath(new URL("../", import.meta.url));
 		try {
-			for (const name of ["plan.ts", "plan-check.ts", "plan-check", "marked.esm.js"]) {
+			mkdirSync(join(dir, "plan"));
+			for (const name of [
+				"index.ts",
+				"types.ts",
+				"ids.ts",
+				"blocks.ts",
+				"links.ts",
+				"dependencies.ts",
+				"open-work.ts",
+				"task-states.ts",
+				"parse.ts",
+			]) {
+				copyFileSync(join(plugin, "plan", name), join(dir, "plan", name));
+			}
+			for (const name of ["plan-check.ts", "plan-check", "marked.esm.js"]) {
 				copyFileSync(join(plugin, name), join(dir, name));
 			}
 			const result = spawnSync(process.execPath, [join(dir, "plan-check"), plan], {

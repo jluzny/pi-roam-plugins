@@ -4,7 +4,7 @@
 
 import { readFileSync } from "node:fs";
 import { Marked } from "./marked.esm.js";
-import { type Plan, type PlanLexer, parsePlan, planEdges, planErrorText } from "./plan.ts";
+import { type Plan, type PlanLexer, parsePlan, planEdges, planErrorText } from "./plan/index.ts";
 
 /** Marked's block tokens, from the marked.esm.js copied beside plan-check. */
 const lexPlan: PlanLexer = (source) => {
