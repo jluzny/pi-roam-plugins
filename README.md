@@ -51,7 +51,7 @@ Ctrl+Tab between sessions and subagents. Those that need you stand out.
 </td>
 </tr>
 <tr>
-<td width="300"><a href="tasks/plugin/README.md"><img src="docs/images/tasks.png" width="280" alt="A checklist beside a chat"></a></td>
+<td width="300"><a href="tasks/plugin/README.md"><img src="docs/images/tasks.png" width="280" alt="A checklist with two of five tasks done"></a></td>
 <td>
 
 **[Task list](tasks/plugin/README.md)**
