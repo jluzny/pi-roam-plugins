@@ -35,8 +35,9 @@ const MILESTONE = /^- \*\*([A-Z0-9]+) — (.+?)\.\*\*[^\S\n]*(.*)(?:\n|$)/;
 const TASKS = /^[^\S\n]*\*\*([^\s*]+)[^\S\n]+(tasks?|slices?)\*\*.*(?:\n|$)/i;
 const BULLET = /^([^\S\n]*)- \*\*(?:([^*\n]+)\*\*)?(.*)(?:\n|$)/;
 const LIST_MARK = /^([^\S\n]*(?:[*+-]|\d{1,9}[.)]))[^\S\n]/;
-const FENCE = /^((?:[^\S\n]*(?:[*+-]|\d{1,9}[.)])[^\S\n]+)?)([^\S\n]*)(`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/;
-const COMMENT = /^((?:[^\S\n]*(?:[*+-]|\d{1,9}[.)])[^\S\n]+)?[^\S\n]*)<!--/;
+const FENCE = /^((?:[^\S\n]*(?:[*+-]|\d{1,9}[.)])[^\S\n])?)([^\S\n]*)(`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/;
+const COMMENT = /^((?:[^\S\n]*(?:[*+-]|\d{1,9}[.)])[^\S\n])?[^\S\n]*)<!--/;
+const PIPE = /^[^\S\n]*\|/;
 /** A quote or a rule ends a list item even with no blank line above. */
 const BREAK = /^ {0,3}(?:>|(?:[-*_][ \t]*){3,}$)/;
 /** The `<` lines below a markup line belong to it. */
@@ -56,18 +57,41 @@ const indentOf = (line: string): number => {
 	return column;
 };
 const isBlank = (line: string): boolean => line.trim() === "";
+/** Only the consecutive `|` lines from the start: marked's table rule would otherwise take a following prose line. */
+const pipeLines = (src: string): string => {
+	let end = 0;
+	while (end < src.length) {
+		const newline = src.indexOf("\n", end);
+		const lineEnd = newline < 0 ? src.length : newline + 1;
+		if (!PIPE.test(src.slice(end, lineEnd))) break;
+		end = lineEnd;
+	}
+	return src.slice(0, end);
+};
+/** The first two lines, enough for marked's table rule to accept or reject the header and rule. */
+const headLines = (src: string): string => {
+	const first = src.indexOf("\n");
+	if (first < 0) return src;
+	const second = src.indexOf("\n", first + 1);
+	return second < 0 ? src : src.slice(0, second + 1);
+};
+
+type TableTokenizer = (this: unknown, src: string) => object | undefined;
 
 /** The plan's rules for one read of one file: `section` and `item` say where the scan is. */
-function planGrammar(htmlStart: RegExp): MarkedExtension {
+function planGrammar(htmlStart: RegExp, builtinTable: TableTokenizer): MarkedExtension {
 	let section = "";
 	let seen = 0;
 	/** The text column of the open outer list item, or 0: a fence or HTML in it may be indented further than 3. */
 	let item = 0;
 	/** Whether a blank line is just above: text right below an item still belongs to it, as in Markdown. */
 	let blankAbove = true;
-	/** Whether a `-->` may still come, in the rest of the file and in the open item: each is searched for once. */
-	let closes = true;
-	let closesInItem = true;
+	/** Whether a `-->` may still come in the rest of the file and in the open item: each is searched for once. */
+	let restCloses = true;
+	let itemCloses = true;
+	/** Whether a plain open comment already warned in the file and in the open item. */
+	let restOpenWarned = false;
+	let itemOpenWarned = false;
 
 	const follow = (tokens: readonly Token[]): void => {
 		blankAbove = /(?:^|\n)\s*\n$/.test(tokens.at(-1)?.raw.slice(-200) ?? "\n");
@@ -82,7 +106,8 @@ function planGrammar(htmlStart: RegExp): MarkedExtension {
 		const mark = LIST_MARK.exec(line);
 		if (item > 0 && (indentOf(line) >= item || !(mark || blankAbove || BREAK.test(line.trimEnd())))) return;
 		item = mark ? (mark[1] ?? "").length + 1 : 0;
-		closesInItem = true;
+		itemCloses = true;
+		itemOpenWarned = false;
 	};
 
 	const fence = (src: string): Extract<PlanToken, { type: "planFence" }> | undefined => {
@@ -107,15 +132,41 @@ function planGrammar(htmlStart: RegExp): MarkedExtension {
 		return { type: "planFence", raw: src.slice(0, end), closed };
 	};
 
+	/** Whether an unindented line starts a block that ends a lazy list item continuation. */
+	const blockStart = (line: string): boolean => {
+		if (indentOf(line) > 3) return false;
+		const content = line.trimStart();
+		return (
+			content.startsWith(">") ||
+			content.startsWith("<") ||
+			/^#{1,6}(?:\s|$)/.test(content) ||
+			/^(`{3,}|~{3,})/.test(content) ||
+			/^(?:[-*+]|\d{1,9}[.)])(?:\s|$)/.test(content) ||
+			BREAK.test(line.trimEnd())
+		);
+	};
+
 	/** Where the comment's `-->` is, or -1; one in a list item ends with the item. */
-	const commentEnd = (src: string, from: number, nested: boolean): number => {
-		if (!nested) return src.indexOf("-->", from);
+	const commentEnd = (src: string, from: number, column: number | null): number => {
+		if (column === null) return src.indexOf("-->", from);
+		let indentedSeen = false;
+		let blankSeen = false;
 		for (let at = 0; at < src.length; ) {
-			const line = lineOf(src.slice(at));
-			if (at > 0 && !isBlank(line) && indentOf(line) < item) return -1;
-			const close = src.slice(at, at + line.length).indexOf("-->", Math.max(0, from - at));
+			const newline = src.indexOf("\n", at);
+			const lineEnd = newline < 0 ? src.length : newline + 1;
+			const line = src.slice(at, lineEnd);
+			if (at > 0) {
+				if (isBlank(line)) blankSeen = true;
+				else if (indentOf(line) < column) {
+					if (!indentedSeen || blankSeen || blockStart(line)) return -1;
+				} else {
+					indentedSeen = true;
+					blankSeen = false;
+				}
+			}
+			const close = line.indexOf("-->", Math.max(0, from - at));
 			if (close >= 0) return at + close;
-			at += line.length;
+			at = lineEnd;
 		}
 		return -1;
 	};
@@ -128,15 +179,25 @@ function planGrammar(htmlStart: RegExp): MarkedExtension {
 		if (comment && (indentOf(line) <= 3 || start !== line)) {
 			const from = comment[0].length;
 			const nested = start !== line;
+			const listMarked = (comment[1] ?? "").trim() !== "";
+			const listColumn = listMarked ? (LIST_MARK.exec(line)?.[1]?.length ?? 0) + 1 : 0;
 			let close = -1;
 			if (/^-?>/.test(src.slice(from, from + 2))) close = from;
-			else if (nested ? closesInItem : closes) close = commentEnd(src, from, nested);
+			else if (listMarked || (nested ? itemCloses : restCloses)) {
+				close = commentEnd(src, from, listMarked ? listColumn : nested ? item : null);
+				if (close < 0 && !listMarked) {
+					if (nested) itemCloses = false;
+					else restCloses = false;
+				}
+			}
 			if (close >= 0)
 				return { type: "planMarkup", raw: src.slice(0, close) + lineOf(src.slice(close)), open: false };
-			if ((comment[1] ?? "").trim() !== "") return undefined;
-			const first = nested ? closesInItem : closes;
-			if (nested) closesInItem = false;
-			else closes = false;
+			// A list-marked open comment warns on every line, as marked's list items each did; a plain open comment warns
+			// once per file or item.
+			if (listMarked) return { type: "planMarkup", raw: line, open: true };
+			const first = nested ? !itemOpenWarned : !restOpenWarned;
+			if (nested) itemOpenWarned = true;
+			else restOpenWarned = true;
 			return { type: "planMarkup", raw: line, open: first };
 		}
 		if (!start.trimStart().startsWith("<") || !htmlStart.test(start)) return undefined;
@@ -225,7 +286,11 @@ function planGrammar(htmlStart: RegExp): MarkedExtension {
 		],
 		// PLAN.md has no nested blocks: what marked would nest or join is one line at a time.
 		tokenizer: {
-			table: (src) => (/^[^\S\n]*\|/.test(src) ? false : undefined),
+			table(src) {
+				if (!PIPE.test(src)) return undefined;
+				if (builtinTable.call(this, headLines(src)) === undefined) return undefined;
+				return builtinTable.call(this, pipeLines(src)) as Tokens.Table | undefined;
+			},
 			paragraph(src) {
 				follow(this.lexer.tokens);
 				const raw = lineOf(src);
@@ -247,7 +312,9 @@ function planGrammar(htmlStart: RegExp): MarkedExtension {
 /** The plan's block tokens. Only marked's block pass runs: its inline pass is slow on hostile lines and not needed. */
 export function planTokens(source: string, Marked: MarkedClass): PlanToken[] {
 	const marked = new Marked();
-	marked.use(planGrammar(marked.Lexer.rules.block.gfm.html));
+	const builtinTable = (marked as unknown as { Tokenizer: { prototype: { table: TableTokenizer } } }).Tokenizer
+		.prototype.table;
+	marked.use(planGrammar(marked.Lexer.rules.block.gfm.html, builtinTable));
 	// Without the instance's own options a Lexer takes marked's global ones, and with them no extension. Its tokens array
 	// is passed explicitly: calling blockTokens without one leaves lexer.tokens empty, which the paragraph rule needs.
 	const lexer = new marked.Lexer(marked.defaults);

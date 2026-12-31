@@ -169,6 +169,44 @@ ${odd}
 		}
 	});
 
+	it("gives a pipe table only its consecutive rows so it cannot swallow a task block or a warning", () => {
+		const text = `## Milestones
+- **P1 — One.**
+- **P2 — Two.**
+
+| a |
+|---|
+| 1 |
+**P1 tasks**
+- **P1-A1** One.
+| b |
+|---|
+| 2 |
+**P2 tasks**
+- **P2-A1** Two.
+
+| c |
+|---|
+| 3 |
+**P1 task**
+- **P1-A2** Three.
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(
+			plan.milestones.map((milestone) => [milestone.id, milestone.tasks.map((task) => task.id)]),
+			[
+				["P1", ["P1-A1"]],
+				["P2", ["P2-A1"]],
+			],
+		);
+		assert.deepEqual(plan.warnings, [
+			{
+				line: lineOf(text, "**P1 task**"),
+				reason: "task block heading reads **ID tasks** or **ID slices**",
+			},
+		]);
+	});
+
 	it("reads the Status table into a normalized state and the raw status text", () => {
 		assert.deepEqual(plan.states, {
 			P0: "Done",
@@ -374,6 +412,10 @@ describe("plan grammar", () => {
 			"| P1 | Open |",
 			"| P1 |",
 			"| a \\| b | c |",
+			"| a |\n|---|\n| 1 |\n**P1 tasks**",
+			"| a |\n|---|\n| 1 |\n**P2 tasks**",
+			"| a |\n|---|\n| 1 |\n**P1 task**",
+			"- <!--",
 			"```",
 			"  ```js",
 			"~~~",
@@ -410,6 +452,9 @@ describe("plan grammar", () => {
 			["continuations", `${head}${"  more text\n".repeat(20000)}`],
 			["prose", `${head}${"prose\n".repeat(20000)}`],
 			["quotes", `${head}${">".repeat(60000)}`],
+			["spaces after bullet", `${head}- ${" ".repeat(100000)}`],
+			["tabs after bullet", `${head}- ${" \t".repeat(50000)}`],
+			["list-marked open comments", `${head}${"- <!--\n".repeat(20000)}`],
 			[
 				"large plan",
 				`## Milestones\n${Array.from(
@@ -424,7 +469,7 @@ describe("plan grammar", () => {
 			const plan = parsePlan(source);
 			const elapsed = performance.now() - started;
 			assert.ok(plan.milestones.length > 0, name);
-			assert.ok(elapsed < 3000, `${name} took ${elapsed.toFixed(0)} ms`);
+			assert.ok(elapsed < 2000, `${name} took ${elapsed.toFixed(0)} ms`);
 		}
 	});
 });
@@ -695,6 +740,38 @@ Another note below.
 				reason: "HTML comment is never closed; lines below it are read",
 			},
 		]);
+	});
+
+	it("warns on a list-marked open comment when a later --> is outside its list item", () => {
+		const text = "- <!--\n## Milestones\n-->\n";
+		const plan = parsePlan(text);
+		assert.deepEqual(plan.warnings, [{ line: 1, reason: "HTML comment is never closed; lines below it are read" }]);
+		assert.deepEqual(plan.sections, ["Milestones"]);
+	});
+
+	it("warns on every list-marked open comment and keeps it out of task text", () => {
+		const text = `## Milestones
+- **P1 — One.**
+
+**P1 tasks**
+- **P1-A1** Task.
+  - <!-- a
+  <!-- b
+- <!-- c
+- <!-- d
+`;
+		const plan = parsePlan(text);
+		assert.deepEqual(
+			plan.milestones[0]?.tasks.map((task) => [task.id, task.text]),
+			[["P1-A1", "Task."]],
+		);
+		assert.deepEqual(
+			plan.warnings.map((warning) => [warning.line, warning.reason]),
+			["  - <!-- a", "  <!-- b", "- <!-- c", "- <!-- d"].map((needle) => [
+				lineOf(text, needle),
+				"HTML comment is never closed; lines below it are read",
+			]),
+		);
 	});
 
 	it("skips an indented HTML line that follows no task without a stray-line warning", () => {
