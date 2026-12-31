@@ -277,6 +277,7 @@ for (const look of LOOKS) {
 			const styles = await b.evaluate<{
 				readonly cancelled: string;
 				readonly pending: string;
+				readonly pendingWeight: string;
 				readonly weight: string;
 				readonly blocked: string;
 				readonly blockedBackground: string;
@@ -286,6 +287,7 @@ for (const look of LOOKS) {
 				return {
 					cancelled: style('[data-task-item="t6"] [data-task-text]').textDecorationLine,
 					pending: style('[data-task-item="t5"] [data-task-text]').color,
+					pendingWeight: style('[data-task-item="t5"] [data-task-text]').fontWeight,
 					weight: style('[data-task-item="t3"] [data-task-text]').fontWeight,
 					blocked: style("[data-task-blocked]").color,
 					blockedBackground: style("[data-task-blocked]").backgroundColor,
@@ -300,7 +302,7 @@ for (const look of LOOKS) {
 				styles.pending,
 				"a cancelled task is muted",
 			);
-			assert.ok(Number(styles.weight) >= 600, `an in-progress task is stronger (was ${styles.weight})`);
+			assert.equal(styles.weight, styles.pendingWeight, "an in-progress task keeps normal weight");
 			assert.notEqual(styles.blocked, styles.high, "blocked uses the warning colour, not the quiet tag's");
 			assert.notEqual(styles.blockedBackground, "rgba(0, 0, 0, 0)");
 
@@ -396,6 +398,13 @@ for (const look of LOOKS) {
 				),
 				"none",
 				"the working mark spins",
+			);
+			assert.equal(
+				await b.evaluate<boolean>(
+					`getComputedStyle(document.querySelector('[data-task-item="t3"] [data-task-text]')).fontWeight === getComputedStyle(document.querySelector('[data-task-item="t5"] [data-task-text]')).fontWeight`,
+				),
+				true,
+				"an in-progress task keeps normal weight while the agent works",
 			);
 			await frame(b);
 			await b.screenshot(join(SHOTS, `tasks-${look.name}-working.png`));
