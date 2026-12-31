@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Redesigned the task list page and side pane: a progress bar and counts, one card of task rows with a checkbox and a ⋯ menu (mark in progress, block or unblock, cancel or restore, priority, remove), an "Only open tasks" switch, and a confirmation before Clear all. Cancelled tasks no longer count toward progress or the header badge.
+
 ## [0.2.1]
 
 - Version bump to match workspace release.

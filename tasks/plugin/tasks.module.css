@@ -1,0 +1,318 @@
+/*
+ * Task list's page and side pane: one quiet column, Elanor's tokens only, so a theme's colours reach all of it.
+ * What is done or plain stays quiet; what needs a person stands out in the theme's warning colour.
+ */
+
+/* The column and the pane that scrolls beside a chat */
+
+.view {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.pane {
+	display: flex;
+	flex: 1 1 0;
+	flex-direction: column;
+	min-block-size: 0;
+	min-inline-size: 0;
+	overflow-y: auto;
+	/* A scrollbar that comes or goes would make everything narrower or wider. */
+	scrollbar-gutter: stable;
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium)
+		var(--semantic-dimension-space-padding-x-large);
+}
+
+.pane[data-narrow] {
+	padding-block-start: var(--semantic-dimension-space-padding-small);
+	padding-inline: var(--semantic-dimension-space-padding-x-large);
+}
+
+.emptyPane {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.quiet {
+	margin: 0;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	overflow-wrap: anywhere;
+}
+
+.hidden {
+	position: absolute;
+	inline-size: 1px;
+	block-size: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+/* The bar and its numbers, as a change's progress */
+
+.progress {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.bar {
+	display: block;
+	min-inline-size: 0;
+}
+
+.barTrack {
+	block-size: 0.375rem;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.barFill {
+	border-radius: inherit;
+}
+
+.bar[data-complete] .barFill {
+	background: var(--semantic-color-icon-positive);
+}
+
+.numbers {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+	font: var(--semantic-typography-ui-secondary);
+	font-variant-numeric: tabular-nums;
+	color: var(--semantic-color-text-secondary);
+}
+
+/* The switch and the list's menu, at the end of one row */
+
+.toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.switch {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	cursor: pointer;
+}
+
+/* One bordered card of rows, with the add line at its end */
+
+.card {
+	display: flex;
+	flex-direction: column;
+	min-inline-size: 0;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-surface);
+}
+
+.cardNote {
+	padding: var(--semantic-dimension-space-padding-small);
+}
+
+.list {
+	display: flex;
+	flex-direction: column;
+	min-inline-size: 0;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.row {
+	display: flex;
+	flex-direction: column;
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+}
+
+.row + .row,
+.add {
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+}
+
+.rowInner {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.check {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	min-block-size: 1.25rem;
+}
+
+.rowMain {
+	display: flex;
+	flex: 1 1 0;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.rowLine {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--semantic-dimension-space-gap-xx-small) var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.text {
+	flex: 1 1 9rem;
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+	font: var(--semantic-typography-ui-primary);
+	color: var(--semantic-color-text-primary);
+}
+
+.row[data-task-status="in_progress"] .text {
+	font-weight: 600;
+}
+
+.row[data-task-status="cancelled"] .text {
+	color: var(--semantic-color-text-secondary);
+	text-decoration: line-through;
+}
+
+.note {
+	margin: 0;
+	overflow-wrap: anywhere;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.tags {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.dot {
+	flex: none;
+	inline-size: 7px;
+	block-size: 7px;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-icon-information);
+}
+
+.tag {
+	display: inline-flex;
+	flex: none;
+	max-inline-size: 100%;
+	padding: 0 0.5em;
+	border-radius: var(--semantic-dimension-radius-full);
+	font: var(--semantic-typography-ui-secondary);
+	font-size: 0.75rem;
+	line-height: 1.25rem;
+	overflow-wrap: anywhere;
+}
+
+.high {
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.blocked {
+	background: var(--semantic-color-background-fill-secondary-warning);
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+}
+
+.more {
+	flex: none;
+}
+
+.add {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+	min-block-size: 2.25rem;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+}
+
+.addIcon {
+	flex: none;
+	inline-size: 1rem;
+	block-size: 1rem;
+	color: var(--semantic-color-icon-secondary);
+}
+
+.addInput {
+	flex: 1 1 0;
+	min-inline-size: 0;
+	min-block-size: 1.75rem;
+	padding: 0;
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: none;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.addInput::placeholder {
+	color: var(--semantic-color-text-secondary);
+}
+
+.addInput:focus-visible {
+	outline: 2px solid var(--semantic-color-focus-ring);
+	outline-offset: 2px;
+}
+
+/*
+ * Touch: the menu button's 48 px target is taller than a line of text, so let it sit centred on the first line without
+ * stretching the row: its negative block margins take back the row's own padding, the checkbox and the text line get
+ * matching offsets, and a one-line row stays as tall as the target (so neighbouring rows' targets meet, never overlap).
+ */
+@media (pointer: coarse) {
+	.add {
+		min-block-size: var(--semantic-dimension-size-x-large);
+	}
+
+	.check {
+		min-block-size: calc(
+			var(--semantic-dimension-size-x-large) -
+			2 *
+			var(--semantic-dimension-space-padding-x-small)
+		);
+	}
+
+	.rowMain {
+		padding-block: calc(
+			(var(--semantic-dimension-size-x-large) - 1.5rem) /
+			2 -
+			var(--semantic-dimension-space-padding-x-small)
+		);
+	}
+
+	.more {
+		margin-block: calc(-1 * var(--semantic-dimension-space-padding-x-small));
+	}
+
+	.more > button {
+		min-block-size: var(--semantic-dimension-size-x-large);
+		min-inline-size: var(--semantic-dimension-size-x-large);
+	}
+}
