@@ -7,12 +7,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT as context,
+	idOf,
+	sessionOf,
+	ThingsList,
+	until as untilWatch,
+	uuidv7,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
 import { Project as CodingProject } from "@earendil-works/pi-roam/v1/coding";
-import { makeThing, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import { makeThing, makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
+import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	BROWSER_SKIP,
+	callAnswer,
 	DESKTOP,
 	ids,
 	openPage,
@@ -21,6 +31,7 @@ import {
 	SHOTS,
 	TEST_MODEL_PROVIDER,
 	testModelProvider,
+	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { TaskListKind } from "../contract.ts";
 
@@ -39,7 +50,13 @@ const HARBOR = {
 			priority: "medium" as const,
 			note: "Drafted in the shared folder.",
 		},
-		{ id: "t3", content: "Write the booking walkthrough", status: "in_progress" as const, priority: "high" as const },
+		{
+			id: "t3",
+			content: "Write the booking walkthrough",
+			status: "in_progress" as const,
+			priority: "high" as const,
+			note: "Cover the harbour office's quiet weeks.",
+		},
 		{
 			id: "t4",
 			content: "Explain deposits and payments",
@@ -123,7 +140,18 @@ for (const look of LOOKS) {
 			const { pi, home, session } = await t.host.root(async (ctx) => {
 				const things = await ctx.get(Things, {});
 				const pi = await things.pi({}, ctx);
-				const provider = await testModelProvider(t, { workspace: pi, by: opened.as }, context);
+				const provider = await testModelProvider(
+					t,
+					{
+						workspace: pi,
+						by: opened.as,
+						script: [
+							callAnswer("codemode", { code: 'return await tools.bash({ command: "sleep 3" });' }),
+							"Done.",
+						],
+					},
+					context,
+				);
 				const model = { provider, model: ids.model("faux-1"), thinking: "off" } as const;
 				const made = await makeWorkspace(
 					things,
@@ -131,10 +159,18 @@ for (const look of LOOKS) {
 					{ workspace: pi, name: "Harbor", input: { folder: ids.folder(folder!), model }, by },
 					ctx,
 				);
+				const { thing: deviceThing } = await ctx.get(OneThing, { kind: ThisDevice.name });
+				const device = await untilWatch(deviceThing, (id) => id !== "", within("this device", ctx));
+				const machine = idOf(ThisDevice, { thing: ids.thing(device), kind: ThisDevice.name })!;
 				const work = await makeWorkspace(
 					things,
 					SessionWorkspace,
-					{ workspace: made.workspace, name: "Write the user guide", input: {}, by },
+					{
+						workspace: made.workspace,
+						name: "Write the user guide",
+						input: { model, location: { kind: "folder", location: { machine, folder: folder! } } },
+						by,
+					},
 					ctx,
 				);
 				await makeThing(
@@ -148,7 +184,7 @@ for (const look of LOOKS) {
 					},
 					ctx,
 				);
-				return { pi, home: made.workspace, session: work.workspace };
+				return { pi, home: made.workspace, session: sessionOf(work.workspace) };
 			}, context);
 
 			await page.open(`/w/${pi}/${home}/${session}`);
@@ -195,6 +231,48 @@ for (const look of LOOKS) {
 				),
 				"Actions for “Explain deposits and payments”",
 			);
+
+			const mark = await b.evaluate<{
+				readonly count: number;
+				readonly beforeTitle: boolean;
+				readonly lineCentre: number;
+				readonly noteLeft: number;
+				readonly firstLineLeft: number;
+				readonly wrappedLefts: readonly number[];
+				readonly labelAtEnd: boolean;
+				readonly idle: boolean;
+				readonly working: boolean;
+			}>(`(() => {
+				const row = document.querySelector('[data-task-item="t3"]');
+				const slot = row.querySelector("[data-task-in-progress]");
+				const text = row.querySelector("[data-task-text]");
+				const note = row.querySelector("[data-task-note]");
+				const label = row.querySelector("[data-task-high]");
+				const range = document.createRange();
+				range.selectNodeContents(text);
+				const lines = [...range.getClientRects()];
+				const box = (element) => element.getBoundingClientRect();
+				return {
+					count: document.querySelectorAll("[data-task-in-progress]").length,
+					beforeTitle: slot.compareDocumentPosition(text) & 4,
+					lineCentre: (box(slot).top + box(slot).bottom) / 2 - (lines[0].top + lines[0].bottom) / 2,
+					noteLeft: box(note).left,
+					firstLineLeft: lines[0].left,
+					wrappedLefts: lines.slice(1).map((line) => line.left),
+					labelAtEnd: label !== null && label.compareDocumentPosition(text) & 2,
+					idle: slot.querySelector("[data-task-idle-dot]") !== null,
+					working: slot.querySelector("[data-working]") !== null,
+				};
+			})()`);
+			assert.equal(mark.count, 1, "only the in-progress row gets a mark");
+			assert.equal(Boolean(mark.beforeTitle), true, "the mark comes before the title");
+			assert.ok(Math.abs(mark.lineCentre) <= 1.5, `the mark centres on the title's first line (${mark.lineCentre})`);
+			assert.ok(Math.abs(mark.noteLeft - mark.firstLineLeft) <= 1, "the note aligns with the title's start");
+			for (const left of mark.wrappedLefts) {
+				assert.ok(Math.abs(left - mark.firstLineLeft) <= 1, `wrapped lines align with the title's start (${left})`);
+			}
+			assert.equal(Boolean(mark.labelAtEnd), true, "labels stay after the title");
+			assert.equal(mark.idle && !mark.working, true, "an idle agent's mark is a static dot");
 
 			const styles = await b.evaluate<{
 				readonly cancelled: string;
@@ -291,6 +369,43 @@ for (const look of LOOKS) {
 			await frame(b);
 			await b.screenshot(join(SHOTS, `tasks-${look.name}.png`));
 
+			// While the session's agent works, the in-progress mark is the standard WorkingMark; when it stops, the dot is back.
+			const client = await t.client(opened.as, context);
+			await client.root(async (root) => {
+				const things = await root.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
+				const [row] = (await untilWatch(things.list, (list) => list.rows.length > 0, within("the agent", root)))
+					.rows;
+				const agent = await root.get(AgentKind.contract, { workspace: session, thing: idOf(AgentKind, row!)! });
+				const main = (await untilWatch(agent.main, (key) => key !== null, within("the conversation", root)))!;
+				const feed = await root.get(AgentConversation, { session, conversation: main });
+				await withTicks(feed, "send")!.submit({ parts: ["Go."], whenBusy: "steer", requestId: uuidv7() }, root);
+			}, context);
+			await until(
+				b,
+				`document.querySelector('[data-task-item="t3"] [data-task-in-progress] [data-working]') !== null`,
+			);
+			assert.equal(
+				await b.evaluate<boolean>(
+					`document.querySelector('[data-task-item="t3"] [data-task-in-progress]')?.hasAttribute("data-task-working") && document.querySelector('[data-task-item="t3"] [data-task-idle-dot]') === null`,
+				),
+				true,
+			);
+			assert.notEqual(
+				await b.evaluate<string>(
+					`getComputedStyle(document.querySelector('[data-task-item="t3"] [data-working]')).animationName`,
+				),
+				"none",
+				"the working mark spins",
+			);
+			await frame(b);
+			await b.screenshot(join(SHOTS, `tasks-${look.name}-working.png`));
+			await until(b, `document.querySelector('[data-working]') === null`);
+			assert.equal(
+				await b.evaluate<boolean>(`document.querySelector('[data-task-item="t3"] [data-task-idle-dot]') !== null`),
+				true,
+				"the static dot is back when idle",
+			);
+
 			if (look.name === "desktop-light") {
 				// Tick an in-progress task: the page and the server agree.
 				await b.click('[data-task-item="t3"] [data-task-check]');
@@ -318,43 +433,50 @@ for (const look of LOOKS) {
 				await until(b, `document.querySelector('[data-task-item="t1"]') !== null`);
 
 				// A row's menu opens from the keyboard; Escape and an action both return the focus to its button.
-				const more = '[data-task-item="t4"] [data-task-more]';
-				await b.evaluate(`document.querySelector(${JSON.stringify(more)}).focus()`);
-				await b.click(more);
+				const blockedMore = '[data-task-item="t4"] [data-task-more]';
+				await b.evaluate(`document.querySelector(${JSON.stringify(blockedMore)}).focus()`);
+				await b.click(blockedMore);
 				await until(b, `document.querySelector('[role="menu"]') !== null`);
-				const items = await b.evaluate<(string | null)[]>(
+				const blockedItems = await b.evaluate<(string | null)[]>(
 					`[...document.querySelectorAll('[role="menuitem"]')].map((one) => one.textContent)`,
 				);
-				assert.ok(
-					items.some((one) => one?.includes("Unblock")),
-					"a blocked task offers Unblock",
-				);
+				assert.deepEqual(blockedItems, ["Unblock", "Cancel", "Remove"]);
 				assert.equal(
 					await b.evaluate<number>(`document.querySelectorAll("[data-task-priority-option]").length`),
-					3,
-					"the menu lists the three priorities",
-				);
-				assert.equal(
-					await b.evaluate<boolean>(`document.querySelector('[data-task-current=""]') !== null`),
-					true,
-					"the current priority is marked",
+					0,
+					"the menu lists no priorities",
 				);
 				await b.settled('[role="menu"]');
 				await frame(b);
-				await b.screenshot(join(SHOTS, "tasks-desktop-light-menu.png"));
+				await b.screenshot(join(SHOTS, "tasks-desktop-light-menu-blocked.png"));
 				await b.escape();
 				await until(b, `document.querySelector('[role="menu"]') === null`);
-				await until(b, `document.activeElement === document.querySelector(${JSON.stringify(more)})`);
+				await until(b, `document.activeElement === document.querySelector(${JSON.stringify(blockedMore)})`);
 
-				await b.evaluate(`document.querySelector(${JSON.stringify(more)}).focus()`);
-				await b.click(more);
+				const openMore = '[data-task-item="t5"] [data-task-more]';
+				await b.evaluate(`document.querySelector(${JSON.stringify(openMore)}).focus()`);
+				await b.click(openMore);
+				await until(b, `document.querySelector('[role="menu"]') !== null`);
+				const openItems = await b.evaluate<(string | null)[]>(
+					`[...document.querySelectorAll('[role="menuitem"]')].map((one) => one.textContent)`,
+				);
+				assert.deepEqual(openItems, ["Cancel", "Remove"]);
+				await b.settled('[role="menu"]');
+				await frame(b);
+				await b.screenshot(join(SHOTS, "tasks-desktop-light-menu-open.png"));
+				await b.escape();
+				await until(b, `document.querySelector('[role="menu"]') === null`);
+				await until(b, `document.activeElement === document.querySelector(${JSON.stringify(openMore)})`);
+
+				await b.evaluate(`document.querySelector(${JSON.stringify(blockedMore)}).focus()`);
+				await b.click(blockedMore);
 				await until(b, `document.querySelector('[data-task-action="unblock"]') !== null`);
 				await b.click('[data-task-action="unblock"]');
 				await until(
 					b,
 					`document.querySelector('[data-task-item="t4"]')?.getAttribute("data-task-status") === "pending"`,
 				);
-				await until(b, `document.activeElement === document.querySelector(${JSON.stringify(more)})`);
+				await until(b, `document.activeElement === document.querySelector(${JSON.stringify(blockedMore)})`);
 
 				// Clear all asks first; Cancel leaves the list.
 				await b.click("[data-task-list-more]");

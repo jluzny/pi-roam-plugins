@@ -165,9 +165,28 @@
 .rowMain {
 	display: flex;
 	flex: 1 1 0;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.rowText {
+	display: flex;
+	flex: 1 1 0;
 	flex-direction: column;
 	gap: var(--semantic-dimension-space-gap-xx-small);
 	min-inline-size: 0;
+}
+
+/* Only an in-progress row gets the mark, in a cell as wide as WorkingMark; the first line's centre holds it. */
+.markSlot {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	inline-size: var(--semantic-dimension-size-x-small);
+	block-size: 1lh;
+	font: var(--semantic-typography-ui-primary);
 }
 
 .rowLine {
@@ -179,7 +198,7 @@
 }
 
 .text {
-	flex: 1 1 9rem;
+	flex: 1 1 4rem;
 	min-inline-size: 0;
 	overflow-wrap: anywhere;
 	font: var(--semantic-typography-ui-primary);
@@ -210,12 +229,12 @@
 	min-inline-size: 0;
 }
 
-.dot {
+.idleDot {
 	flex: none;
 	inline-size: 7px;
 	block-size: 7px;
 	border-radius: var(--semantic-dimension-radius-full);
-	background: var(--semantic-color-icon-information);
+	background: var(--semantic-color-icon-secondary);
 }
 
 .tag {

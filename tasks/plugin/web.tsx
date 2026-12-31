@@ -4,7 +4,6 @@ import { Button, Checkbox, IconButton, Menu, Meter, Switch } from "@earendil-wor
 import { defineFacet, idOf, Translations, Workspace } from "@earendil-works/pi-roam/v1";
 import {
 	AddIcon,
-	CheckIcon,
 	ConfirmSheet,
 	command,
 	ErrorLine,
@@ -22,6 +21,7 @@ import {
 	useThing,
 	useThings,
 } from "@earendil-works/pi-roam/v1/web";
+import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
 import {
 	type SessionPartProps,
 	SessionParts,
@@ -30,16 +30,10 @@ import {
 	sidePart,
 	toolCard,
 	useSessionSide,
+	WorkingMark,
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ReactNode, useRef, useState } from "react";
-import {
-	type TaskItem,
-	type TaskListId,
-	TaskListKind,
-	TaskListView,
-	type TaskPriority,
-	type TaskStatus,
-} from "./contract.ts";
+import { type TaskItem, type TaskListId, TaskListKind, TaskListView, type TaskStatus } from "./contract.ts";
 import { TasksPane } from "./contract.web.ts";
 import { messages } from "./messages.ts";
 import { tasksPlugin } from "./plugin.ts";
@@ -74,19 +68,6 @@ function isOpen(item: TaskItem): boolean {
 	return item.status !== "completed" && item.status !== "cancelled";
 }
 
-function priorityLabelKey(priority: TaskPriority) {
-	switch (priority) {
-		case "high":
-			return "priorityHigh" as const;
-		case "medium":
-			return "priorityMedium" as const;
-		case "low":
-			return "priorityLow" as const;
-	}
-}
-
-const PRIORITIES: readonly TaskPriority[] = ["high", "medium", "low"];
-
 function TaskProgress({ done, total }: { readonly done: number; readonly total: number }) {
 	const { t } = useMessages(messages);
 	const percent = Math.floor((done / total) * 100);
@@ -114,11 +95,13 @@ function TaskProgress({ done, total }: { readonly done: number; readonly total: 
 function TaskRow({
 	item,
 	write,
+	working,
 	nextFocusId,
 	onRemoved,
 }: {
 	readonly item: TaskItem;
 	readonly write: HeldList["can"]["write"];
+	readonly working: boolean;
 	readonly nextFocusId: string | undefined;
 	readonly onRemoved: (removed: string, next: string | undefined) => void;
 }) {
@@ -132,10 +115,6 @@ function TaskRow({
 		if (write === undefined || action.pending) return;
 		void action.run((ctx) => write.setStatus({ itemId: item.id, status }, ctx));
 	};
-	const setPriority = (priority: TaskPriority) => {
-		if (write === undefined || action.pending) return;
-		void action.run((ctx) => write.setPriority({ itemId: item.id, priority }, ctx));
-	};
 	const remove = () => {
 		if (write === undefined || action.pending) return;
 		void (async () => {
@@ -144,7 +123,7 @@ function TaskRow({
 		})();
 	};
 
-	const tagged = item.status === "in_progress" || isBlocked || isCancelled || item.priority === "high";
+	const hasLabels = isBlocked || item.priority === "high";
 
 	return (
 		<li
@@ -167,37 +146,46 @@ function TaskRow({
 					</Checkbox.Root>
 				</span>
 				<div className={styles.rowMain}>
-					<div className={styles.rowLine}>
-						<span className={styles.text} data-task-text="">
-							{item.content}
+					{item.status === "in_progress" ? (
+						<span
+							aria-hidden="true"
+							className={styles.markSlot}
+							data-task-in-progress=""
+							data-task-working={working ? "" : undefined}
+						>
+							{working ? <WorkingMark working /> : <span className={styles.idleDot} data-task-idle-dot="" />}
 						</span>
-						{tagged ? (
-							<span className={styles.tags}>
-								{item.status === "in_progress" ? (
-									<>
-										<span aria-hidden="true" className={styles.dot} data-task-in-progress="" />
-										<span className={styles.hidden}>{t("statusInProgress")}</span>
-									</>
-								) : null}
-								{isBlocked ? (
-									<span className={`${styles.tag} ${styles.blocked}`} data-task-blocked="">
-										{t("statusBlocked")}
-									</span>
-								) : null}
-								{isCancelled ? <span className={styles.hidden}>{t("statusCancelled")}</span> : null}
-								{item.priority === "high" ? (
-									<span className={`${styles.tag} ${styles.high}`} data-task-high="">
-										{t("priorityHigh")}
-									</span>
-								) : null}
+					) : null}
+					<div className={styles.rowText}>
+						<div className={styles.rowLine}>
+							<span className={styles.text} data-task-text="">
+								{item.content}
 							</span>
+							{item.status === "in_progress" ? (
+								<span className={styles.hidden}>{t("statusInProgress")}</span>
+							) : null}
+							{isCancelled ? <span className={styles.hidden}>{t("statusCancelled")}</span> : null}
+							{hasLabels ? (
+								<span className={styles.tags}>
+									{isBlocked ? (
+										<span className={`${styles.tag} ${styles.blocked}`} data-task-blocked="">
+											{t("statusBlocked")}
+										</span>
+									) : null}
+									{item.priority === "high" ? (
+										<span className={`${styles.tag} ${styles.high}`} data-task-high="">
+											{t("priorityHigh")}
+										</span>
+									) : null}
+								</span>
+							) : null}
+						</div>
+						{item.note !== undefined && item.note !== "" ? (
+							<p className={styles.note} data-task-note="">
+								{item.note}
+							</p>
 						) : null}
 					</div>
-					{item.note !== undefined && item.note !== "" ? (
-						<p className={styles.note} data-task-note="">
-							{item.note}
-						</p>
-					) : null}
 				</div>
 				{write === undefined ? null : (
 					<span className={styles.more}>
@@ -223,49 +211,23 @@ function TaskRow({
 											) ?? false
 										}
 									>
-										{!isCancelled && item.status !== "in_progress" ? (
-											<Menu.Item data-task-action="progress" onClick={() => setStatus("in_progress")}>
-												{t("markInProgress")}
-											</Menu.Item>
-										) : null}
-										{isCancelled ? null : isBlocked ? (
-											<Menu.Item data-task-action="unblock" onClick={() => setStatus("pending")}>
-												{t("unblock")}
-											</Menu.Item>
-										) : (
-											<Menu.Item data-task-action="block" onClick={() => setStatus("blocked")}>
-												{t("block")}
-											</Menu.Item>
-										)}
 										{isCancelled ? (
 											<Menu.Item data-task-action="restore" onClick={() => setStatus("pending")}>
 												{t("restore")}
 											</Menu.Item>
-										) : (
-											<Menu.Item data-task-action="cancel" onClick={() => setStatus("cancelled")}>
-												{t("cancel")}
-											</Menu.Item>
-										)}
-										<Menu.Separator />
-										<Menu.Group>
-											<Menu.GroupLabel>{t("priority")}</Menu.GroupLabel>
-											{PRIORITIES.map((priority) => {
-												const current = item.priority === priority;
-												return (
-													<Menu.Item
-														data-task-current={current ? "" : undefined}
-														data-task-priority-option={priority}
-														endAdornment={current ? <CheckIcon aria-hidden="true" /> : undefined}
-														key={priority}
-														onClick={() => setPriority(priority)}
-													>
-														{t(priorityLabelKey(priority))}
-														{current ? <span className={styles.hidden}> ({t("current")})</span> : null}
+										) : isDone ? null : (
+											<>
+												{isBlocked ? (
+													<Menu.Item data-task-action="unblock" onClick={() => setStatus("pending")}>
+														{t("unblock")}
 													</Menu.Item>
-												);
-											})}
-										</Menu.Group>
-										<Menu.Separator />
+												) : null}
+												<Menu.Item data-task-action="cancel" onClick={() => setStatus("cancelled")}>
+													{t("cancel")}
+												</Menu.Item>
+											</>
+										)}
+										{isCancelled || !isDone ? <Menu.Separator /> : null}
 										<Menu.Item data-task-action="remove" onClick={remove}>
 											{t("remove")}
 										</Menu.Item>
@@ -310,7 +272,7 @@ function ListMenu({ onClear }: { readonly onClear: () => void }) {
 	);
 }
 
-function TaskListBody({ held }: { readonly held: HeldList }) {
+function TaskListBody({ held, working = false }: { readonly held: HeldList; readonly working?: boolean }) {
 	const { list } = held.data;
 	const write = held.can.write;
 	const addAction = useAction(write);
@@ -390,6 +352,7 @@ function TaskListBody({ held }: { readonly held: HeldList }) {
 								key={item.id}
 								nextFocusId={visible[index + 1]?.id ?? visible[index - 1]?.id}
 								onRemoved={focusAfterRemove}
+								working={working}
 								write={write}
 							/>
 						))}
@@ -456,8 +419,12 @@ function useSessionTaskList(session: SidePartProps<undefined>["session"]) {
 	return useThings(session, SESSION_LIST_FILTER);
 }
 
+const SESSION_CONVERSATIONS = ["conversations"] as const;
+
 export function TasksSidePane({ session }: SidePartProps<undefined>) {
 	const things = useSessionTaskList(session);
+	const agent = useSessionAgent(session, SESSION_CONVERSATIONS);
+	const working = agent.kind === "ready" && agent.held.data.conversations.rows.some((row) => row.run.kind === "busy");
 	const workspace = useHeld(Workspace, { workspace: session }, WORKSPACE_MAKES);
 	const makeIn = useMakeIn();
 	const createAction = useAction();
@@ -496,7 +463,7 @@ export function TasksSidePane({ session }: SidePartProps<undefined>) {
 					</div>
 				);
 			} else {
-				body = <TasksPaneBody session={session} thing={listId} />;
+				body = <TasksPaneBody session={session} thing={listId} working={working} />;
 			}
 			break;
 		}
@@ -511,9 +478,11 @@ export function TasksSidePane({ session }: SidePartProps<undefined>) {
 function TasksPaneBody({
 	session,
 	thing,
+	working,
 }: {
 	readonly session: SidePartProps<undefined>["session"];
 	readonly thing: TaskListId;
+	readonly working: boolean;
 }) {
 	const hold = useThing(TaskListKind, session, thing, READ_LIST);
 	switch (hold.kind) {
@@ -524,7 +493,7 @@ function TasksPaneBody({
 		case "failed":
 			return <ErrorLine text={hold.error} />;
 		case "ready":
-			return <TaskListBody held={hold.held} />;
+			return <TaskListBody held={hold.held} working={working} />;
 	}
 }
 

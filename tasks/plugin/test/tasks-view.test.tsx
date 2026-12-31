@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, epochNow } from "@earendil-works/pi-roam/v1";
+import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { type PageStandIns, pageStandIns, standIn, standInValue } from "@earendil-works/pi-roam/v1/testing/page";
 import { PageView, usePageView } from "@earendil-works/pi-roam/v1/web";
@@ -21,6 +22,7 @@ import tasksWeb, { countTasks, TasksHeaderPill, TasksSidePane } from "../web.tsx
 
 const pi = ids.workspace("pi");
 const listId = ids.thing("tl1", TaskListKind);
+const agentId = ids.thing("ag1", AgentKind);
 
 function Page() {
 	return <PageView current page={usePageView()} />;
@@ -200,7 +202,7 @@ async function openList(options: OpenOptions = {}): Promise<ListHarness> {
 
 function rowOf(id: string): HTMLElement {
 	const row = document.querySelector<HTMLElement>(`[data-task-item="${id}"]`);
-	assert.notEqual(row, null, `row ${id} is drawn`);
+	assert.equal(row !== null, true, `row ${id} is drawn`);
 	return row!;
 }
 
@@ -215,7 +217,7 @@ async function expectFocus(element: HTMLElement | null) {
 		if (document.activeElement === element) return;
 		await new Promise((resolve) => setTimeout(resolve, 10));
 	}
-	assert.equal(document.activeElement, element);
+	assert.equal(element !== null && document.activeElement === element, true);
 }
 
 describe("powerpack.tasks TaskListView", () => {
@@ -234,41 +236,52 @@ describe("powerpack.tasks TaskListView", () => {
 		const { page } = await openList({ items: HARBOR_ITEMS, explanation: HARBOR_EXPLANATION });
 		await page.screen.findByText("Outline the user guide");
 
-		assert.notEqual(page.screen.getByText(HARBOR_EXPLANATION).getAttribute("data-task-explanation"), null);
-		assert.ok(page.screen.getByText("2 of 5 tasks done"));
-		assert.ok(page.screen.getByText("40%"));
+		assert.equal(page.screen.getByText(HARBOR_EXPLANATION).getAttribute("data-task-explanation") !== null, true);
+		assert.equal(Boolean(page.screen.getByText("2 of 5 tasks done")), true);
+		assert.equal(Boolean(page.screen.getByText("40%")), true);
 		const meter = page.screen.getByRole("meter", { name: "2 of 5 tasks done" });
 		assert.equal(meter.getAttribute("aria-valuenow"), "2");
 
 		assert.equal(page.screen.getAllByRole("listitem").length, 6);
-		assert.ok(page.screen.getByRole("checkbox", { name: "Outline the user guide", checked: true }));
-		assert.ok(page.screen.getByRole("checkbox", { name: "Write the signing-in and setup steps", checked: true }));
+		assert.equal(Boolean(page.screen.getByRole("checkbox", { name: "Outline the user guide", checked: true })), true);
+		assert.equal(
+			Boolean(page.screen.getByRole("checkbox", { name: "Write the signing-in and setup steps", checked: true })),
+			true,
+		);
 		assert.equal(isDisabled(page.screen.getByRole("checkbox", { name: "Draft a press release" })), true);
 
 		// No status words on plain tasks; the special ones carry a label or a mark and hidden words for readers.
-		assert.equal(page.screen.queryByText("Pending"), null);
-		assert.equal(page.screen.queryByText("Completed"), null);
+		assert.equal(page.screen.queryByText("Pending") === null, true);
+		assert.equal(page.screen.queryByText("Completed") === null, true);
 		const inProgress = rowOf("t3");
-		assert.notEqual(inProgress.querySelector("[data-task-in-progress]"), null);
-		assert.ok(page.screen.getByText("In progress"));
+		const mark = inProgress.querySelector("[data-task-in-progress]");
+		assert.equal(mark !== null, true);
+		assert.equal(mark?.getAttribute("data-task-working") === null, true);
+		assert.equal(mark?.querySelector("[data-working]") === null, true);
+		assert.equal(mark?.querySelector("[data-task-idle-dot]") !== null, true);
+		assert.equal(Boolean(page.screen.getByText("In progress")), true);
+		const title = inProgress.querySelector("[data-task-text]");
+		assert.equal(title !== null, true);
+		assert.equal((mark!.compareDocumentPosition(title!) & 4) !== 0, true, "the mark comes before the title");
+		assert.equal(rowOf("t4").querySelector("[data-task-in-progress]") === null, true);
 		const blocked = rowOf("t4");
 		assert.equal(blocked.querySelector("[data-task-blocked]")?.textContent, "Blocked");
 		const cancelled = rowOf("t6");
-		assert.ok(page.screen.getByText("Cancelled"));
+		assert.equal(Boolean(page.screen.getByText("Cancelled")), true);
 		assert.equal(cancelled.getAttribute("data-task-status"), "cancelled");
 
 		// High only on high tasks; notes under their tasks; the long task wraps inside the card.
 		assert.equal(page.screen.getAllByText("High").length, 2);
-		assert.equal(page.screen.queryByText("Medium"), null);
-		assert.equal(page.screen.queryByText("Low"), null);
-		assert.ok(page.screen.getByText("Drafted in the shared folder."));
-		assert.ok(page.screen.getByText("Waiting on the accounts team."));
-		assert.ok(page.screen.getByText(/Add a troubleshooting section/, { exact: false }));
+		assert.equal(page.screen.queryByText("Medium") === null, true);
+		assert.equal(page.screen.queryByText("Low") === null, true);
+		assert.equal(Boolean(page.screen.getByText("Drafted in the shared folder.")), true);
+		assert.equal(Boolean(page.screen.getByText("Waiting on the accounts team.")), true);
+		assert.equal(Boolean(page.screen.getByText(/Add a troubleshooting section/, { exact: false })), true);
 
 		for (const item of HARBOR_ITEMS) {
 			const row = rowOf(item.id);
 			const button = row.querySelector("[data-task-more]");
-			assert.notEqual(button, null, `row ${item.id} has a menu button`);
+			assert.equal(button !== null, true, `row ${item.id} has a menu button`);
 			assert.equal(button?.getAttribute("aria-label"), `Actions for “${item.content}”`);
 		}
 		assert.deepEqual(page.errors, []);
@@ -281,7 +294,7 @@ describe("powerpack.tasks TaskListView", () => {
 		const booking = page.screen.getByRole("checkbox", { name: "Write the booking walkthrough" });
 		await page.user.click(booking);
 		await page.screen.findByText("3 of 5 tasks done");
-		assert.ok(page.screen.getByText("60%"));
+		assert.equal(Boolean(page.screen.getByText("60%")), true);
 		assert.deepEqual(calls.at(-1), {
 			method: "setStatus",
 			args: { itemId: "t3", status: "completed", note: undefined },
@@ -318,95 +331,98 @@ describe("powerpack.tasks TaskListView", () => {
 		assert.deepEqual(page.errors, []);
 	});
 
-	it("marks progress, blocks, cancels and restores, sets priority and removes from the row menu", async () => {
+	it("shows only the short row menu for each status and removes rows with focus moving on", async () => {
 		const { page, calls } = await openList({
 			items: [
 				task("a", "Write the walkthrough", "pending", "medium"),
-				task("b", "Explain deposits", "pending", "low"),
+				task("b", "Explain deposits", "blocked", "low", "Waiting on the accounts team."),
 				task("c", "Add a note", "completed", "high"),
+				task("d", "Old task", "cancelled", "medium"),
+				task("e", "Write the intro", "in_progress", "medium"),
 			],
 		});
 		await page.screen.findByText("Write the walkthrough");
-		const trigger = page.screen.getByRole("button", { name: "Actions for “Write the walkthrough”" });
-
-		const choose = async (name: string | RegExp) => {
-			await page.user.click(trigger);
-			const item = await page.screen.findByRole("menuitem", { name });
-			await page.user.click(item);
+		const openMenu = async (id: string): Promise<HTMLElement> => {
+			const trigger = rowOf(id).querySelector<HTMLElement>("[data-task-more]");
+			assert.equal(trigger !== null, true);
+			await page.user.click(trigger!);
+			await page.screen.findByRole("menu");
+			return trigger!;
 		};
-		const waitStatus = async (status: string) => {
-			await waitFor(() => assert.equal(rowOf("a").getAttribute("data-task-status"), status));
+		const menuNames = () => page.screen.getAllByRole("menuitem").map((item) => item.textContent);
+		const waitStatus = async (id: string, status: string) => {
+			await waitFor(() => assert.equal(rowOf(id).getAttribute("data-task-status"), status));
+		};
+		const closeMenu = async (trigger: HTMLElement) => {
+			await page.user.keyboard("{Escape}");
+			await waitFor(() => assert.equal(page.screen.queryByRole("menu") === null, true));
+			await expectFocus(trigger);
 		};
 
-		await choose("Mark in progress");
-		await waitStatus("in_progress");
+		// Pending: Cancel and Remove only; no priority or status moves.
+		const a = await openMenu("a");
+		assert.deepEqual(menuNames(), ["Cancel", "Remove"]);
+		assert.equal(page.screen.queryByRole("menuitem", { name: "Mark in progress" }) === null, true);
+		assert.equal(page.screen.queryByRole("menuitem", { name: "Block" }) === null, true);
+		assert.equal(page.screen.queryByRole("menuitem", { name: /Priority|High|Medium|Low/ }) === null, true);
+		await page.user.click(page.screen.getByRole("menuitem", { name: "Cancel" }));
+		await waitStatus("a", "cancelled");
 		assert.deepEqual(calls.at(-1), {
 			method: "setStatus",
-			args: { itemId: "a", status: "in_progress", note: undefined },
+			args: { itemId: "a", status: "cancelled", note: undefined },
 		});
-		await expectFocus(trigger);
-		assert.notEqual(rowOf("a").querySelector("[data-task-in-progress]"), null);
-		assert.equal(rowOf("a").querySelector("[data-task-blocked]"), null);
-
-		// Once in progress there is no Mark in progress item.
-		await page.user.click(trigger);
-		await page.screen.findByRole("menuitem", { name: "Block" });
-		assert.equal(page.screen.queryByRole("menuitem", { name: "Mark in progress" }), null);
-		await page.user.click(page.screen.getByRole("menuitem", { name: "Block" }));
-		await waitStatus("blocked");
-		assert.equal(rowOf("a").querySelector("[data-task-blocked]")?.textContent, "Blocked");
-		await expectFocus(trigger);
-
-		await choose("Unblock");
-		await waitStatus("pending");
-		assert.equal(rowOf("a").querySelector("[data-task-blocked]"), null);
-
-		await choose("Cancel");
-		await waitStatus("cancelled");
 		assert.equal(isDisabled(page.screen.getByRole("checkbox", { name: "Write the walkthrough" })), true);
-		assert.ok(page.screen.getByText("Cancelled"));
-		await expectFocus(trigger);
+		await expectFocus(a);
 
-		// Cancelled tasks offer Restore, and no status moves.
-		await page.user.click(trigger);
-		await page.screen.findByRole("menuitem", { name: "Restore" });
-		assert.equal(page.screen.queryByRole("menuitem", { name: "Block" }), null);
-		assert.equal(page.screen.queryByRole("menuitem", { name: "Cancel" }), null);
+		// Cancelled: Restore and Remove.
+		const restored = await openMenu("a");
+		assert.deepEqual(menuNames(), ["Restore", "Remove"]);
 		await page.user.click(page.screen.getByRole("menuitem", { name: "Restore" }));
-		await waitStatus("pending");
-		await expectFocus(trigger);
+		await waitStatus("a", "pending");
+		await expectFocus(restored);
 
-		// The current priority is marked in the menu; picking another sets it and labels high only.
-		await page.user.click(trigger);
-		const medium = await page.screen.findByRole("menuitem", { name: /Medium/ });
-		assert.notEqual(medium.getAttribute("data-task-current"), null);
-		assert.equal(
-			(await page.screen.findByRole("menuitem", { name: /High/ })).getAttribute("data-task-current"),
-			null,
-		);
-		await page.user.click(page.screen.getByRole("menuitem", { name: /High/ }));
-		await waitFor(() => assert.equal(rowOf("a").getAttribute("data-task-priority"), "high"));
-		assert.equal(rowOf("a").querySelector("[data-task-high]")?.textContent, "High");
-		assert.deepEqual(calls.at(-1), { method: "setPriority", args: { itemId: "a", priority: "high" } });
-		await expectFocus(trigger);
+		// Blocked: Unblock, Cancel and Remove.
+		const b = await openMenu("b");
+		assert.deepEqual(menuNames(), ["Unblock", "Cancel", "Remove"]);
+		await page.user.click(page.screen.getByRole("menuitem", { name: "Unblock" }));
+		await waitStatus("b", "pending");
+		await expectFocus(b);
 
-		// Remove takes the row away and moves the focus to the next row's menu button.
-		const next = page.screen.getByRole("button", { name: "Actions for “Explain deposits”" });
-		await choose("Remove");
-		await waitFor(() => assert.equal(document.querySelector('[data-task-item="a"]'), null));
-		assert.deepEqual(calls.at(-1), { method: "removeItem", args: { itemId: "a" } });
-		await expectFocus(next);
+		// Completed: Remove only, while its High label stays on the row.
+		const c = await openMenu("c");
+		assert.deepEqual(menuNames(), ["Remove"]);
+		assert.equal(rowOf("c").querySelector("[data-task-high]")?.textContent, "High");
+		await closeMenu(c);
 
-		// Removing the remaining rows moves the focus on; the last one falls back to the add line.
-		const middle = page.screen.getByRole("button", { name: "Actions for “Explain deposits”" });
-		await page.user.click(middle);
-		await page.user.click(await page.screen.findByRole("menuitem", { name: "Remove" }));
-		await waitFor(() => assert.equal(document.querySelector('[data-task-item="b"]'), null));
-		const last = page.screen.getByRole("button", { name: "Actions for “Add a note”" });
-		await expectFocus(last);
-		await page.user.click(last);
-		await page.user.click(await page.screen.findByRole("menuitem", { name: "Remove" }));
-		await waitFor(() => assert.equal(document.querySelector('[data-task-item="c"]'), null));
+		// In progress: Cancel and Remove, with no Mark in progress.
+		const e = await openMenu("e");
+		assert.deepEqual(menuNames(), ["Cancel", "Remove"]);
+		assert.equal(page.screen.queryByRole("menuitem", { name: "Mark in progress" }) === null, true);
+		await closeMenu(e);
+
+		// Cancelled without other status moves: Restore and Remove.
+		const d = await openMenu("d");
+		assert.deepEqual(menuNames(), ["Restore", "Remove"]);
+		await closeMenu(d);
+
+		// Remove takes the row away and moves the focus to the next row's menu button, to the end and onto the add line.
+		const remove = async (id: string) => {
+			const trigger = rowOf(id).querySelector<HTMLElement>("[data-task-more]");
+			assert.equal(trigger !== null, true);
+			await page.user.click(trigger!);
+			await page.user.click(await page.screen.findByRole("menuitem", { name: "Remove" }));
+			await waitFor(() => assert.equal(document.querySelector(`[data-task-item="${id}"]`) === null, true));
+			assert.deepEqual(calls.at(-1), { method: "removeItem", args: { itemId: id } });
+		};
+		await remove("a");
+		await expectFocus(page.screen.getByRole("button", { name: "Actions for “Explain deposits”" }));
+		await remove("b");
+		await expectFocus(page.screen.getByRole("button", { name: "Actions for “Add a note”" }));
+		await remove("c");
+		await expectFocus(page.screen.getByRole("button", { name: "Actions for “Old task”" }));
+		await remove("d");
+		await expectFocus(page.screen.getByRole("button", { name: "Actions for “Write the intro”" }));
+		await remove("e");
 		await expectFocus(page.screen.getByRole("textbox", { name: "Add a task" }));
 		assert.deepEqual(page.errors, []);
 	});
@@ -418,14 +434,14 @@ describe("powerpack.tasks TaskListView", () => {
 		const toggle = page.screen.getByRole("switch", { name: "Only open tasks" });
 		assert.equal(toggle.getAttribute("aria-checked"), "false");
 		await page.user.click(toggle);
-		await waitFor(() => assert.equal(page.screen.queryByText("Outline the user guide"), null));
-		assert.equal(page.screen.queryByText("Draft a press release"), null);
-		assert.equal(page.screen.queryByText("Write the signing-in and setup steps"), null);
-		assert.notEqual(page.screen.queryByText("Write the booking walkthrough"), null);
-		assert.notEqual(page.screen.queryByText("Explain deposits and payments"), null);
+		await waitFor(() => assert.equal(page.screen.queryByText("Outline the user guide") === null, true));
+		assert.equal(page.screen.queryByText("Draft a press release") === null, true);
+		assert.equal(page.screen.queryByText("Write the signing-in and setup steps") === null, true);
+		assert.equal(page.screen.queryByText("Write the booking walkthrough") !== null, true);
+		assert.equal(page.screen.queryByText("Explain deposits and payments") !== null, true);
 		// The numbers are of the whole list, not of what the switch shows.
-		assert.ok(page.screen.getByText("2 of 5 tasks done"));
-		assert.ok(page.screen.getByText("40%"));
+		assert.equal(Boolean(page.screen.getByText("2 of 5 tasks done")), true);
+		assert.equal(Boolean(page.screen.getByText("40%")), true);
 		assert.equal(toggle.getAttribute("aria-checked"), "true");
 		assert.deepEqual(page.errors, []);
 
@@ -435,12 +451,12 @@ describe("powerpack.tasks TaskListView", () => {
 			items: [task("x", "Done task", "completed"), task("y", "Dropped task", "cancelled")],
 		});
 		await other.page.screen.findByText("Done task");
-		assert.ok(other.page.screen.getByText("1 of 1 tasks done"));
-		assert.ok(other.page.screen.getByText("100%"));
+		assert.equal(Boolean(other.page.screen.getByText("1 of 1 tasks done")), true);
+		assert.equal(Boolean(other.page.screen.getByText("100%")), true);
 		await other.page.user.click(other.page.screen.getByRole("switch", { name: "Only open tasks" }));
 		await other.page.screen.findByText("No open tasks.");
-		assert.equal(other.page.screen.queryByText("Done task"), null);
-		assert.notEqual(other.page.screen.queryByRole("switch", { name: "Only open tasks" }), null);
+		assert.equal(other.page.screen.queryByText("Done task") === null, true);
+		assert.equal(other.page.screen.queryByRole("switch", { name: "Only open tasks" }) !== null, true);
 		await other.page.user.click(other.page.screen.getByRole("switch", { name: "Only open tasks" }));
 		await other.page.screen.findByText("Done task");
 	});
@@ -448,9 +464,9 @@ describe("powerpack.tasks TaskListView", () => {
 	it("shows nothing to count when every task is cancelled", async () => {
 		const { page } = await openList({ items: [task("c", "Dropped task", "cancelled")] });
 		await page.screen.findByText("Dropped task");
-		assert.equal(document.querySelector("[data-task-progress]"), null);
-		assert.equal(page.screen.queryByText(/tasks done/), null);
-		assert.equal(page.screen.queryByRole("meter"), null);
+		assert.equal(document.querySelector("[data-task-progress]") === null, true);
+		assert.equal(page.screen.queryByText(/tasks done/) === null, true);
+		assert.equal(page.screen.queryByRole("meter") === null, true);
 		assert.equal(page.screen.queryByRole("switch", { name: "Only open tasks" }) !== null, true);
 		assert.deepEqual(page.errors, []);
 	});
@@ -518,35 +534,35 @@ describe("powerpack.tasks TaskListView", () => {
 
 		await openClear();
 		const cancel = document.querySelector<HTMLElement>("[data-things-confirm-cancel]");
-		assert.notEqual(cancel, null);
+		assert.equal(cancel !== null, true);
 		await page.user.click(cancel!);
-		await waitFor(() => assert.equal(page.screen.queryByText("Clear all tasks?"), null));
+		await waitFor(() => assert.equal(page.screen.queryByText("Clear all tasks?") === null, true));
 		assert.equal(
 			calls.some((call) => call.method === "clear"),
 			false,
 		);
-		assert.notEqual(page.screen.queryByText("Outline the user guide"), null);
+		assert.equal(page.screen.queryByText("Outline the user guide") !== null, true);
 
 		// A failed clear says why in the confirmation, which stays open.
 		await openClear();
 		fail.clear = "Only an owner can clear this list.";
 		await page.user.click(document.querySelector<HTMLElement>("[data-things-confirm-go]")!);
 		await page.screen.findByText("Only an owner can clear this list.");
-		assert.notEqual(page.screen.queryByText("Outline the user guide"), null);
+		assert.equal(page.screen.queryByText("Outline the user guide") !== null, true);
 		fail.clear = undefined;
 		await page.user.click(
 			document.querySelector<HTMLElement>("[data-tasks-clear-confirm] [data-things-confirm-cancel]")!,
 		);
-		await waitFor(() => assert.equal(page.screen.queryByText("Clear all tasks?"), null));
+		await waitFor(() => assert.equal(page.screen.queryByText("Clear all tasks?") === null, true));
 
 		// Confirming clears the list to its empty state.
 		await openClear();
 		await page.user.click(document.querySelector<HTMLElement>("[data-things-confirm-go]")!);
 		await page.screen.findByText("No tasks yet.");
-		await waitFor(() => assert.equal(document.querySelector("[data-task-progress]"), null));
-		assert.equal(page.screen.queryByRole("switch", { name: "Only open tasks" }), null);
-		assert.equal(page.screen.queryByRole("button", { name: "List actions" }), null);
-		assert.notEqual(page.screen.queryByRole("textbox", { name: "Add a task" }), null);
+		await waitFor(() => assert.equal(document.querySelector("[data-task-progress]") === null, true));
+		assert.equal(page.screen.queryByRole("switch", { name: "Only open tasks" }) === null, true);
+		assert.equal(page.screen.queryByRole("button", { name: "List actions" }) === null, true);
+		assert.equal(page.screen.queryByRole("textbox", { name: "Add a task" }) !== null, true);
 		assert.equal(calls.at(-1)?.method, "clear");
 		assert.deepEqual(page.errors, []);
 	});
@@ -555,9 +571,9 @@ describe("powerpack.tasks TaskListView", () => {
 		const { page } = await openList({ items: HARBOR_ITEMS, explanation: HARBOR_EXPLANATION, ticks: ["read"] });
 		await page.screen.findByText("Outline the user guide");
 
-		assert.equal(page.screen.queryByRole("textbox", { name: "Add a task" }), null);
+		assert.equal(page.screen.queryByRole("textbox", { name: "Add a task" }) === null, true);
 		assert.equal(page.screen.queryAllByRole("button", { name: /Actions for/ }).length, 0);
-		assert.equal(page.screen.queryByRole("button", { name: "List actions" }), null);
+		assert.equal(page.screen.queryByRole("button", { name: "List actions" }) === null, true);
 		const done = page.screen.getByRole("checkbox", { name: "Outline the user guide", checked: true });
 		assert.equal(isDisabled(done), true);
 		const pending = page.screen.getByRole("checkbox", { name: "Write the booking walkthrough" });
@@ -566,7 +582,7 @@ describe("powerpack.tasks TaskListView", () => {
 
 		// The switch still works.
 		await page.user.click(page.screen.getByRole("switch", { name: "Only open tasks" }));
-		await waitFor(() => assert.equal(page.screen.queryByText("Outline the user guide"), null));
+		await waitFor(() => assert.equal(page.screen.queryByText("Outline the user guide") === null, true));
 		assert.deepEqual(page.errors, []);
 		await page.close(context);
 		opened = undefined;
@@ -576,28 +592,28 @@ describe("powerpack.tasks TaskListView", () => {
 		await live.page.screen.findByRole("textbox", { name: "Add a task" });
 		live.page.behavior.setTicks(listId, ["read"]);
 		await new Promise((resolve) => setTimeout(resolve, 100));
-		assert.equal(live.page.screen.queryByRole("textbox", { name: "Add a task" }), null);
+		assert.equal(live.page.screen.queryByRole("textbox", { name: "Add a task" }) === null, true);
 		assert.equal(live.page.screen.queryAllByRole("button", { name: /Actions for/ }).length, 0);
-		assert.notEqual(live.page.screen.queryByText("Outline the user guide"), null);
+		assert.equal(live.page.screen.queryByText("Outline the user guide") !== null, true);
 		assert.deepEqual(live.page.errors, []);
 	});
 
 	it("shows the empty list with its add line, and a failed load as an error", async () => {
 		const { page } = await openList({ items: [], explanation: HARBOR_EXPLANATION });
 		await page.screen.findByText("No tasks yet.");
-		assert.notEqual(page.screen.getByText(HARBOR_EXPLANATION), null);
-		assert.equal(document.querySelector("[data-task-progress]"), null);
-		assert.equal(page.screen.queryByRole("switch", { name: "Only open tasks" }), null);
-		assert.equal(page.screen.queryByRole("button", { name: "List actions" }), null);
-		assert.notEqual(page.screen.queryByRole("textbox", { name: "Add a task" }), null);
-		assert.notEqual(document.querySelector("[data-task-card]"), null);
+		assert.equal(page.screen.getByText(HARBOR_EXPLANATION) !== null, true);
+		assert.equal(document.querySelector("[data-task-progress]") === null, true);
+		assert.equal(page.screen.queryByRole("switch", { name: "Only open tasks" }) === null, true);
+		assert.equal(page.screen.queryByRole("button", { name: "List actions" }) === null, true);
+		assert.equal(page.screen.queryByRole("textbox", { name: "Add a task" }) !== null, true);
+		assert.equal(document.querySelector("[data-task-card]") !== null, true);
 		assert.deepEqual(page.errors, []);
 		await page.close(context);
 		opened = undefined;
 
 		const failed = await openList({ failHolds: "The task list could not be read." });
 		await failed.page.screen.findByText("The task list could not be read.");
-		assert.equal(document.querySelector("[data-task-list-view]"), null);
+		assert.equal(document.querySelector("[data-task-list-view]") === null, true);
 	});
 });
 
@@ -614,6 +630,7 @@ type SessionOptions = {
 	readonly explanation?: string;
 	readonly hasList?: boolean;
 	readonly ticks?: readonly string[];
+	readonly working?: boolean;
 };
 
 async function openSession(options: SessionOptions = {}) {
@@ -622,6 +639,42 @@ async function openSession(options: SessionOptions = {}) {
 		...(options.explanation === undefined ? {} : { explanation: options.explanation }),
 		updatedAt: epochNow(),
 	});
+	const talk = standInValue({
+		rows: [
+			{
+				conversation,
+				name: "main",
+				model: null,
+				location: null,
+				run: options.working ? { kind: "busy" } : { kind: "idle" },
+				lastActivityAt: epochNow(),
+			},
+		],
+		moreAfter: false,
+	});
+	const none = standInValue(null);
+	const empty = standInValue({ rows: [], moreAfter: false });
+	const noop = async () => null;
+	const agent = standIn(
+		AgentKind,
+		({ self }) =>
+			({
+				conversations: talk.watch(self),
+				model: none.watch(self),
+				location: none.watch(self),
+				settings: empty.watch(self),
+				main: none.watch(self),
+				subagents: empty.watch(self),
+				archivedSubagents: empty.watch(self),
+				setModel: noop,
+				setCompaction: noop,
+				setMain: noop,
+				moveLocation: noop,
+				addAgent: noop,
+				setTools: noop,
+				archiveAgent: noop,
+			}) as never,
+	);
 	const page = await pageStandIns(
 		{
 			tree: {
@@ -634,8 +687,9 @@ async function openSession(options: SessionOptions = {}) {
 						kind: ids.kind("sessions.session"),
 						name: "Write the user guide",
 						makes: [TaskListKind.name],
-						things:
-							options.hasList === false
+						things: [
+							{ thing: agentId, kind: AgentKind.name, name: "Agent", ticks: ["read"] },
+							...(options.hasList === false
 								? []
 								: [
 										{
@@ -644,11 +698,13 @@ async function openSession(options: SessionOptions = {}) {
 											name: "Tasks",
 											ticks: options.ticks ?? ["read", "write"],
 										},
-									],
+									]),
+						],
 					},
 				],
 			},
 			serve: [
+				agent,
 				standIn(TaskListKind, ({ self }) => ({
 					list: () => state.watch(self),
 					sync: async () => summarizeTasks(state.value.items),
@@ -686,7 +742,7 @@ describe("powerpack.tasks session parts", () => {
 		);
 		await page.screen.findByText("Outline the user guide");
 		assert.equal(document.querySelector("[data-tasks-pane]") !== null, true);
-		assert.ok(page.screen.getByText("2 of 5 tasks done"));
+		assert.equal(Boolean(page.screen.getByText("2 of 5 tasks done")), true);
 		assert.equal(document.querySelector("[data-tasks-header-pill]")?.textContent, "2/5 tasks");
 		assert.deepEqual(page.errors, []);
 	});
@@ -695,15 +751,55 @@ describe("powerpack.tasks session parts", () => {
 		const { page } = await openSession({ items: [task("c", "Dropped task", "cancelled")] });
 		page.render(<TasksHeaderPill conversation={conversation} session={sessionId} />);
 		await new Promise((resolve) => setTimeout(resolve, 100));
-		assert.equal(document.querySelector("[data-tasks-header-pill]"), null);
+		assert.equal(document.querySelector("[data-tasks-header-pill]") === null, true);
 		assert.deepEqual(page.errors, []);
+	});
+
+	it("shows the working mark while the session's agent works, and a static dot when idle or standalone", async () => {
+		const shown = await openSession({ items: HARBOR_ITEMS, explanation: HARBOR_EXPLANATION, working: true });
+		shown.page.render(<TasksSidePane {...partProps} />);
+		await shown.page.screen.findByText("Write the booking walkthrough");
+		await waitFor(() => assert.equal(rowOf("t3").querySelector("[data-working]") !== null, true));
+		const workingMark = rowOf("t3").querySelector("[data-task-in-progress]");
+		assert.equal(workingMark !== null, true);
+		assert.equal(workingMark?.getAttribute("data-task-working") !== null, true);
+		assert.equal(workingMark?.querySelector("[data-working]") !== null, true);
+		assert.equal(workingMark?.querySelector("[data-task-idle-dot]") === null, true);
+		assert.equal(workingMark?.getAttribute("aria-hidden"), "true");
+		assert.equal(document.querySelectorAll("[data-task-in-progress]").length, 1);
+		const workingTitle = rowOf("t3").querySelector("[data-task-text]");
+		assert.equal(workingTitle !== null, true);
+		assert.equal((workingMark!.compareDocumentPosition(workingTitle!) & 4) !== 0, true);
+		assert.equal(Boolean(shown.page.screen.getByText("In progress")), true);
+		assert.deepEqual(shown.page.errors, []);
+		await shown.page.close(context);
+		opened = undefined;
+
+		const idle = await openSession({ items: HARBOR_ITEMS, explanation: HARBOR_EXPLANATION });
+		idle.page.render(<TasksSidePane {...partProps} />);
+		await idle.page.screen.findByText("Write the booking walkthrough");
+		const idleMark = rowOf("t3").querySelector("[data-task-in-progress]");
+		assert.equal(idleMark !== null, true);
+		assert.equal(idleMark?.getAttribute("data-task-working") === null, true);
+		assert.equal(idleMark?.querySelector("[data-working]") === null, true);
+		assert.equal(idleMark?.querySelector("[data-task-idle-dot]") !== null, true);
+		assert.deepEqual(idle.page.errors, []);
+		await idle.page.close(context);
+		opened = undefined;
+
+		const standalone = await openList({ items: HARBOR_ITEMS, explanation: HARBOR_EXPLANATION });
+		await standalone.page.screen.findByText("Write the booking walkthrough");
+		const standaloneMark = rowOf("t3").querySelector("[data-task-in-progress]");
+		assert.equal(standaloneMark?.querySelector("[data-working]") === null, true);
+		assert.equal(standaloneMark?.querySelector("[data-task-idle-dot]") !== null, true);
+		assert.deepEqual(standalone.page.errors, []);
 	});
 
 	it("shows the empty session pane and offers to create the list", async () => {
 		const { page } = await openSession({ hasList: false });
 		page.render(<TasksSidePane {...partProps} />);
 		await page.screen.findByText("No task list in this session yet.");
-		assert.notEqual(document.querySelector("[data-tasks-pane-empty]"), null);
+		assert.equal(document.querySelector("[data-tasks-pane-empty]") !== null, true);
 		const create = page.screen.getByRole("button", { name: "Create task list" });
 		await page.user.click(create);
 		await new Promise((resolve) => setTimeout(resolve, 50));
