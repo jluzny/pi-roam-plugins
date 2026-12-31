@@ -30,12 +30,6 @@ import type { SpotValue } from "../spot.ts";
 /** Where a plan page went: the same trail navigation the rest of a project's view uses. */
 export type Navigate = (spot: SpotValue) => void;
 
-export const lexPlan = (source: string) => {
-	const marked = new Marked();
-	const lexer = new marked.Lexer();
-	return lexer.blockTokens(source);
-};
-
 /** What the Plan pages and the strips on other pages know of PLAN.md. */
 export type PlanState =
 	| { readonly kind: "none" }
@@ -85,7 +79,7 @@ export function usePlan(project: Project, methods: Methods, enabled = true): Pla
 		if (loaded.kind === "loading") return LOADING;
 		if (loaded.value.kind !== "text") return OTHER;
 		try {
-			return { kind: "ready", text: loaded.value.text, plan: parsePlan(loaded.value.text, lexPlan) };
+			return { kind: "ready", text: loaded.value.text, plan: parsePlan(loaded.value.text, Marked) };
 		} catch (error) {
 			return { kind: "failed", error: planErrorText(error) };
 		}

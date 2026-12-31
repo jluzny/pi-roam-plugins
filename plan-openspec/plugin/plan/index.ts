@@ -1,10 +1,10 @@
 // PLAN.md and OpenSpec reading helpers: pure, with no I/O and no React, so the page and its tests agree on one shape.
-// Markdown blocks (fences, HTML, sections, tables) come from marked through the PlanLexer the caller passes;
+// Blocks come from marked with the plan's grammar (grammar.ts), through the Marked class each host passes;
 // dependencies, Open work, progress, task states and links are split by responsibility beside this file.
 
-export type { PlanLexer, PlanToken } from "./blocks.ts";
 export type { Edge, Edges } from "./dependencies.ts";
 export { planEdges } from "./dependencies.ts";
+export type { MarkedClass } from "./grammar.ts";
 export type { WarningPart } from "./ids.ts";
 export { idsIn, warningParts } from "./ids.ts";
 export type {

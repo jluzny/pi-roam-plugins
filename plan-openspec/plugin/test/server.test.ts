@@ -350,7 +350,7 @@ it("reads the plan's task ids, so an agent can be on a task without a change fol
 	});
 });
 
-it("reports a plan too deeply nested for marked as a readable error", async () => {
+it("reads a deeply nested plan instead of returning an error", async () => {
 	const plan = join(repo, "PLAN.md");
 	const text = `## Milestones\n- **P1 — One.**\n\n${">".repeat(3000)}\n`;
 	await as(owner, async (ctx) => {
@@ -359,10 +359,10 @@ it("reports a plan too deeply nested for marked as a readable error", async () =
 			await put(repo, { "PLAN.md": text });
 			const shown = (await until(
 				ref.read,
-				(now) => ready(now) && now.plan?.error !== undefined,
-				within("the plan error", ctx),
+				(now) => ready(now) && now.plan !== undefined,
+				within("the plan read", ctx),
 			)) as Project;
-			assert.equal(shown.plan?.error, "PLAN.md is nested too deeply to read");
+			assert.equal(shown.plan?.error, undefined);
 			assert.deepEqual(shown.plan?.tasks, []);
 		} finally {
 			await rm(plan, { force: true });

@@ -1,20 +1,14 @@
 // PLAN.md and spec.md parsing: sections, milestones, tasks, Status, Open work, sections and the spec requirements.
 // Part of plan/: pure, with no I/O and no React.
 
-import {
-	fenceClosed,
-	fenceOpening,
-	type PlanLexer,
-	prepareBlocks,
-	sectionAt,
-	sectionHeadings,
-	tableRowsAt,
-} from "./blocks.ts";
-import { dependencyWarnings, parseTaskLines, type TaskLineText } from "./dependencies.ts";
+import { dependencyWarnings, parseTaskLines } from "./dependencies.ts";
+import { type MarkedClass, type PlanToken, planTokens } from "./grammar.ts";
 import { idsIn, looksLikeTaskId, TASK_ID } from "./ids.ts";
 import { linksIn } from "./links.ts";
 import { itemFolders } from "./open-work.ts";
-import type { Milestone, OpenWorkRow, Plan, PlanTask, PlanWarning } from "./types.ts";
+import type { Milestone, OpenWorkRow, Plan, PlanWarning } from "./types.ts";
+
+const OPEN_COMMENT = "HTML comment is never closed; lines below it are read";
 
 export const H2 = /^##\s+(.+?)\s*$/;
 
@@ -38,220 +32,136 @@ export function stateLabel(value: string | null | undefined): string {
 	return /^[A-Za-z0-9][A-Za-z0-9-]{0,11}$/.test(word) ? word : "";
 }
 
+/** One token and the 1-based line it starts on. */
+type At = { readonly token: PlanToken; readonly line: number };
+
+/** The tokens with their lines: the stream is flat and whole, so a token starts where the raw before it ends. */
+function placed(tokens: readonly PlanToken[]): At[] {
+	let line = 1;
+	return tokens.map((token) => {
+		const at = { token, line };
+		line += token.raw.split("\n").length - 1;
+		return at;
+	});
+}
+
+/** The first `## <name>` section's tokens, or null; an indented heading is not a section. */
+function sectionsOf(all: readonly At[]): { name: string; body: At[] }[] {
+	const sections: { name: string; body: At[] }[] = [];
+	for (const at of all) {
+		const { token } = at;
+		if (token.type === "heading" && token.depth === 2 && /^##\s+/.test(token.raw)) {
+			sections.push({ name: token.text, body: [] });
+		} else sections.at(-1)?.body.push(at);
+	}
+	return sections;
+}
+
+/** Why a bullet that looks like a milestone isn't one, or null when it doesn't look like one. */
+function milestoneProblem(token: PlanToken): string | null {
+	if (token.type === "paragraph") {
+		return /^- [A-Z][A-Z0-9]* — /.test(token.raw)
+			? "milestone line needs its id and title in bold: - **ID — Title.**"
+			: null;
+	}
+	if (token.type !== "planBullet") return null;
+	const { bold } = token;
+	if (!bold.includes("—") && !/\s-\s/.test(bold)) return null;
+	if (token.indented) return "milestone bullet is indented; milestones start at the first column";
+	if (!bold.includes("—")) {
+		return "milestone line needs an em dash (—) with one space on each side: - **ID — Title.**";
+	}
+	if (!bold.includes(" — ")) return "milestone line needs one space on each side of its em dash: - **ID — Title.**";
+	if (!/^[A-Z][A-Z0-9]* — /.test(bold)) return "milestone id must be capital letters and digits: - **ID — Title.**";
+	if (!/\.$/.test(bold)) return "milestone line's period goes inside the bold: - **ID — Title.**";
+	return "milestone line isn't in the form - **ID — Title.**";
+}
+
 /** PLAN.md as the Plan pages read it: milestones with their tasks, Status, Open work, and the section names present. */
-export function parsePlan(text: string | null | undefined, lex: PlanLexer): Plan {
+export function parsePlan(text: string | null | undefined, Marked: MarkedClass): Plan {
 	const source = String(text ?? "")
 		.replace(/^\uFEFF/, "")
 		.replace(/\r\n?/g, "\n");
 	const warnings: PlanWarning[] = [];
-	const warnedLines = new Set<number>();
-	const skipped = new Set<number>();
-	const prepared = prepareBlocks(source, lex, warnings, warnedLines, skipped);
-	const lines = prepared.lines;
-	for (const span of [...prepared.top, ...prepared.nested]) {
-		if (span.token.type !== "code") continue;
-		const opening = fenceOpening(span.token.raw);
-		if (opening === null) continue;
-		for (let at = span.startLine; at <= span.endLine && at < lines.length; at++) lines[at] = "";
-		if (!fenceClosed(span.token.raw, opening)) {
-			const line = span.startLine + 1;
-			if (!warnedLines.has(line)) {
-				warnings.push({ line, reason: "code fence is never closed; lines inside it are ignored" });
-				warnedLines.add(line);
-			}
+	const warned = new Set<number>();
+	const warn = (line: number, reason: string): void => {
+		warnings.push({ line, reason });
+		warned.add(line);
+	};
+	const all = placed(planTokens(source, Marked));
+	for (const { token, line } of all) {
+		if (token.type === "planMarkup" && token.open) warn(line, OPEN_COMMENT);
+		if (token.type === "planFence" && !token.closed) {
+			warn(line, "code fence is never closed; lines inside it are ignored");
 		}
+		if (token.type !== "planBullet") continue;
+		for (const more of token.more) if (more.markup === "open") warn(line + more.at, OPEN_COMMENT);
 	}
-	const spans = prepared.top;
-	const headings = sectionHeadings(spans);
-	const sections = headings.map((heading) => heading.name);
+	const sections = sectionsOf(all);
+	const section = (name: string): At[] | null => sections.find((one) => one.name === name)?.body ?? null;
 	const milestones: Milestone[] = [];
 	const byId = new Map<string, Milestone>();
 
-	const milestoneSection = sectionAt(lines, headings, "Milestones");
-	const milestoneBody = milestoneSection?.body ?? null;
-	const milestoneFirst = milestoneSection?.first ?? 0;
-	if (milestoneBody) {
-		for (let at = 0; at < milestoneBody.length; at++) {
-			if (skipped.has(milestoneFirst + at)) continue;
-			const line = milestoneBody[at] ?? "";
-			const lineNo = milestoneFirst + at + 1;
-			const match = /^- \*\*([A-Z0-9]+) — (.+?)\.\*\*\s*(.*)$/.exec(line);
-			if (match) {
-				const milestone: Milestone = {
-					id: match[1] ?? "",
-					title: (match[2] ?? "").trim(),
-					purpose: (match[3] ?? "").trim(),
-					links: linksIn(match[3]),
-					tasks: [],
-				};
-				milestones.push(milestone);
-				byId.set(milestone.id, milestone);
-				continue;
-			}
-			// A line that looks like a milestone bullet but doesn't parse is reported, never silently dropped.
-			const indented = /^\s+- \*\*/.test(line) ? line.trim() : null;
-			const checking = /^- \*\*/.test(line) ? line : indented !== null && /^- \*\*/.test(indented) ? indented : null;
-			if (checking !== null) {
-				const bold = /^- \*\*([^*\n]+)\*\*/.exec(checking)?.[1]?.trim() ?? "";
-				if (bold.includes("—") || /\s-\s/.test(bold)) {
-					let reason = "milestone line isn't in the form - **ID — Title.**";
-					if (indented !== null) {
-						reason = "milestone bullet is indented; milestones start at the first column";
-					} else if (!bold.includes("—")) {
-						reason = "milestone line needs an em dash (—) with one space on each side: - **ID — Title.**";
-					} else if (!bold.includes(" — ")) {
-						reason = "milestone line needs one space on each side of its em dash: - **ID — Title.**";
-					} else if (!/^[A-Z][A-Z0-9]* — /.test(bold)) {
-						reason = "milestone id must be capital letters and digits: - **ID — Title.**";
-					} else if (!/\.$/.test(bold)) {
-						reason = "milestone line's period goes inside the bold: - **ID — Title.**";
-					}
-					warnings.push({ line: lineNo, reason });
-					warnedLines.add(lineNo);
-				}
-			} else if (/^- [A-Z][A-Z0-9]* — /.test(line)) {
-				warnings.push({
-					line: lineNo,
-					reason: "milestone line needs its id and title in bold: - **ID — Title.**",
-				});
-				warnedLines.add(lineNo);
-			}
+	const plan = section("Milestones");
+	for (const { token, line } of plan ?? []) {
+		if (token.type === "planMilestone") {
+			const { id, title, purpose } = token;
+			const milestone: Milestone = { id, title, purpose, links: linksIn(purpose), tasks: [] };
+			milestones.push(milestone);
+			byId.set(id, milestone);
+			continue;
 		}
+		const problem = milestoneProblem(token);
+		if (problem !== null) warn(line, problem);
+	}
 
-		// Task blocks: `**P3 tasks**` and `**OSRS slices**` own the bullets below them until the next block heading; any
-		// milestone id works. An indented line continues the task above it.
-		let block: Milestone | null = null;
-		let blockGone = false;
-		let pending: { id: string; line: number | null; entries: TaskLineText[] } | null = null;
-		const seenTasks = new Map<string, number | null>();
-		const finish = (): void => {
-			if (pending === null) return;
-			const parsed = parseTaskLines(pending.entries);
-			const task: PlanTask = {
-				id: pending.id,
-				text: parsed.text,
-				links: linksIn(parsed.text),
-				line: pending.line,
-				dependsOn: parsed.depends,
-			};
-			if (block !== null) block.tasks.push(task);
-			warnings.push(...parsed.notes);
-			if (seenTasks.has(pending.id)) {
-				const first = seenTasks.get(pending.id) ?? null;
-				warnings.push({
-					line: pending.line,
-					reason:
-						first === null
-							? `duplicate task id ${pending.id}`
-							: `duplicate task id ${pending.id} (first on line ${first})`,
-				});
-			} else {
-				seenTasks.set(pending.id, pending.line);
-			}
-			pending = null;
-		};
-		for (let at = 0; at < milestoneBody.length; at++) {
-			if (skipped.has(milestoneFirst + at)) continue;
-			const line = milestoneBody[at] ?? "";
-			const lineNo = milestoneFirst + at + 1;
-			const heading = /^\s*\*\*([^\s*]+)\s+(?:tasks|slices)\*\*/.exec(line);
-			if (heading) {
-				finish();
-				const name = heading[1] ?? "";
-				const found = byId.get(name) ?? null;
-				if (found === null) {
-					warnings.push({
-						line: lineNo,
-						reason: `task block **${name} tasks** names no milestone; its bullets are skipped`,
-					});
-					warnedLines.add(lineNo);
-				}
-				block = found;
-				blockGone = found === null;
+	// `**P3 tasks**` and `**OSRS slices**` own the bullets below them until the next one; `gone`: it named no milestone.
+	let block: Milestone | null = null;
+	let gone = false;
+	const firstLine = new Map<string, number>();
+	const stray = (line: number): void => {
+		if (block !== null) warn(line, "indented line follows no task (a blank line or prose ends a task)");
+	};
+	for (const { token, line } of plan ?? []) {
+		if (token.type === "planTasks") {
+			block = token.valid ? (byId.get(token.id) ?? null) : null;
+			gone = block === null;
+			if (!token.valid) warn(line, "task block heading reads **ID tasks** or **ID slices**");
+			else if (gone) warn(line, `task block **${token.id} tasks** names no milestone; its bullets are skipped`);
+		} else if (token.type === "planBullet") {
+			const { bold } = token;
+			const isTask = !token.indented && !warned.has(line) && TASK_ID.test(bold);
+			if (isTask && block !== null) {
+				const more = token.more
+					.filter((one) => one.markup === "")
+					.map((one) => ({ text: one.text, line: line + one.at }));
+				const { text, depends, notes } = parseTaskLines([{ text: token.rest, line }, ...more]);
+				block.tasks.push({ id: bold, text, links: linksIn(text), line, dependsOn: depends });
+				warnings.push(...notes);
+				const first = firstLine.get(bold);
+				if (first === undefined) firstLine.set(bold, line);
+				else warnings.push({ line, reason: `duplicate task id ${bold} (first on line ${first})` });
 				continue;
 			}
-			if (/^\s*\*\*([^\s*]+)\s+(?:tasks?|slices?)\*\*/i.test(line)) {
-				finish();
-				warnings.push({ line: lineNo, reason: "task block heading reads **ID tasks** or **ID slices**" });
-				warnedLines.add(lineNo);
-				block = null;
-				blockGone = true;
-				continue;
-			}
-			if (/^\s*$/.test(line)) {
-				finish();
-				continue;
-			}
-			if (/^- \*\*([A-Z0-9]+) — (.+?)\.\*\*\s*(.*)$/.test(line)) {
-				finish();
-				continue;
-			}
-			if (/^\s+- \*\*/.test(line)) {
-				finish();
-				if (!warnedLines.has(lineNo)) {
-					const trimmed = line.trim();
-					const bold = /^- \*\*([^*\n]+)\*\*/.exec(trimmed)?.[1]?.trim() ?? "";
+			if (!warned.has(line)) {
+				if (token.indented) {
 					if (looksLikeTaskId(bold)) {
-						warnings.push({
-							line: lineNo,
-							reason: `task bullet ${bold} is indented; task bullets start at the first column`,
-						});
-						warnedLines.add(lineNo);
+						warn(line, `task bullet ${bold} is indented; task bullets start at the first column`);
 					}
-				}
-				continue;
-			}
-			const bullet = /^- \*\*([^*\n]+)\*\*\s*(.*)$/.exec(line);
-			if (bullet) {
-				finish();
-				const bold = (bullet[1] ?? "").trim();
-				if (!warnedLines.has(lineNo)) {
-					if (!TASK_ID.test(bold)) {
-						if (/[0-9-]/.test(bold)) {
-							warnings.push({
-								line: lineNo,
-								reason: `task bullet has an invalid id (letters, digits, . and - only): ${bold}`,
-							});
-						}
-						warnedLines.add(lineNo);
-						continue;
+				} else if (!isTask) {
+					if (/[0-9-]/.test(bold)) {
+						warn(line, `task bullet has an invalid id (letters, digits, . and - only): ${bold}`);
 					}
-					if (block === null) {
-						if (!blockGone && looksLikeTaskId(bold)) {
-							warnings.push({
-								line: lineNo,
-								reason: `task bullet ${bold} is outside a **M tasks** block`,
-							});
-							warnedLines.add(lineNo);
-						}
-						continue;
-					}
+				} else if (!gone && looksLikeTaskId(bold)) {
+					warn(line, `task bullet ${bold} is outside a **M tasks** block`);
 				}
-				if (block === null || warnedLines.has(lineNo)) continue;
-				pending = {
-					id: bold,
-					line: lineNo,
-					entries: [{ text: (bullet[2] ?? "").trim(), line: lineNo }],
-				};
-				continue;
 			}
-			if (/^\s+\S/.test(line)) {
-				if (pending !== null) {
-					pending.entries.push({ text: line.trim(), line: lineNo });
-					continue;
-				}
-				if (block !== null) {
-					warnings.push({
-						line: lineNo,
-						reason: "indented line follows no task (a blank line or prose ends a task)",
-					});
-					warnedLines.add(lineNo);
-				}
-				continue;
-			}
-			finish();
+			for (const more of token.more) if (more.markup === "") stray(line + more.at);
+		} else if (token.type === "paragraph" || token.type === "table" || token.type === "heading") {
+			token.raw.split("\n").forEach((text, at) => {
+				if (/^\s+\S/.test(text)) stray(line + at);
+			});
 		}
-		finish();
 	}
 
 	const declared = milestones.map((milestone) => milestone.id).sort((a, b) => b.length - a.length);
@@ -259,17 +169,13 @@ export function parsePlan(text: string | null | undefined, lex: PlanLexer): Plan
 	const outsideLooksTask = (bold: string): boolean =>
 		looksLikeTaskId(bold) && (parsedIds.has(bold) || declared.some((id) => bold === id || bold.startsWith(`${id}-`)));
 	// Task-like bullets outside `## Milestones` are plan content the reader leaves out.
-	if (milestoneBody) {
-		const inSection = new Set<number>();
-		for (let at = 0; at < milestoneBody.length; at++) inSection.add(milestoneFirst + at + 1);
-		for (let i = 0; i < lines.length; i++) {
-			const lineNo = i + 1;
-			if (skipped.has(i) || inSection.has(lineNo) || warnedLines.has(lineNo)) continue;
-			const bold = /^- \*\*([^*\n]+)\*\*(?:\s|$)/.exec(lines[i] ?? "")?.[1]?.trim() ?? "";
-			if (outsideLooksTask(bold)) {
-				warnings.push({ line: lineNo, reason: `task bullet ${bold} is outside ## Milestones` });
-				warnedLines.add(lineNo);
-			}
+	if (plan !== null) {
+		const inside = new Set(plan);
+		for (const at of all) {
+			const { token, line } = at;
+			if (token.type !== "planBullet" || token.indented || !token.spaced) continue;
+			if (inside.has(at) || warned.has(line) || !outsideLooksTask(token.bold)) continue;
+			warn(line, `task bullet ${token.bold} is outside ## Milestones`);
 		}
 	}
 
@@ -286,63 +192,111 @@ export function parsePlan(text: string | null | undefined, lex: PlanLexer): Plan
 		}
 	}
 
+	/** The rows of a table section; its missing `|---|` rule warns. */
+	const table = (name: string): TableRow[] => {
+		const { rows, missingRuleAt } = tableRows(section(name) ?? []);
+		if (missingRuleAt !== null) {
+			warnings.push({ line: missingRuleAt, reason: `${name} table has no |---| rule under its header` });
+		}
+		return rows;
+	};
 	const states: Record<string, string> = {};
 	// The Status cell as PLAN.md writes it (`Done 2026-11-20: the setup ran …`), for the milestone page; `states` stays
 	// the one normalized state word the pills and bars compare.
 	const statusText: Record<string, string> = {};
-	const statusSection = sectionAt(lines, headings, "Status");
-	if (statusSection) {
-		const { rows, missingRuleAt } = tableRowsAt(statusSection, spans);
-		if (missingRuleAt !== null) {
-			warnings.push({ line: missingRuleAt, reason: "Status table has no |---| rule under its header" });
-		}
-		for (const row of rows) {
-			const cells = row.cells;
-			if (cells.length < 2) {
-				warnings.push({ line: row.line, reason: "Status row needs a milestone id and a state" });
-				continue;
-			}
-			const id = cells[0] ?? "";
-			if (!/^[A-Z][A-Z0-9]*$/.test(id)) {
-				warnings.push({ line: row.line, reason: `Status row's first cell isn't a milestone id: ${id}` });
-				continue;
-			}
-			const text = String(cells[1] ?? "").trim();
-			const label = stateLabel(text);
-			if (text !== "" && label === "") {
-				warnings.push({ line: row.line, reason: "Status state should start with Done, Open or Not started" });
+	for (const { cells, line } of table("Status")) {
+		const [id = "", state = ""] = cells;
+		if (cells.length < 2) {
+			warnings.push({ line, reason: "Status row needs a milestone id and a state" });
+		} else if (!/^[A-Z][A-Z0-9]*$/.test(id)) {
+			warnings.push({ line, reason: `Status row's first cell isn't a milestone id: ${id}` });
+		} else {
+			const label = stateLabel(state);
+			if (state !== "" && label === "") {
+				warnings.push({ line, reason: "Status state should start with Done, Open or Not started" });
 			}
 			if (label !== "") states[id] = label;
-			statusText[id] = text;
+			statusText[id] = state;
 		}
 	}
 
 	const openWork: OpenWorkRow[] = [];
-	const openSection = sectionAt(lines, headings, "Open work");
-	if (openSection) {
-		const { rows, missingRuleAt } = tableRowsAt(openSection, spans);
-		if (missingRuleAt !== null) {
-			warnings.push({ line: missingRuleAt, reason: "Open work table has no |---| rule under its header" });
+	for (const { cells, line } of table("Open work")) {
+		const [who = "", ...items] = cells;
+		if (who === "") continue;
+		if (items.length === 0) {
+			warnings.push({ line, reason: "Open work row needs a next-step cell and an items cell" });
+			continue;
 		}
-		for (const row of rows) {
-			const cells = row.cells;
-			if (cells.length < 2) {
-				if ((cells[0] ?? "") !== "") {
-					warnings.push({ line: row.line, reason: "Open work row needs a next-step cell and an items cell" });
-				}
-				continue;
-			}
-			const who = cells[0] ?? "";
-			if (!who) continue;
-			const text = cells.slice(1).join(" | ");
-			openWork.push({ who, text, ids: idsIn(text), links: linksIn(text), folders: itemFolders(text) });
-		}
+		const text = items.join(" | ");
+		openWork.push({ who, text, ids: idsIn(text), links: linksIn(text), folders: itemFolders(text) });
 	}
 
-	const plan: Plan = { milestones, states, statusText, openWork, sections, warnings: [] };
+	const names = sections.map((one) => one.name);
+	const read: Plan = { milestones, states, statusText, openWork, sections: names, warnings: [] };
 	const last = Number.MAX_SAFE_INTEGER;
-	plan.warnings = [...warnings, ...dependencyWarnings(plan)].sort((a, b) => (a.line ?? last) - (b.line ?? last));
-	return plan;
+	read.warnings = [...warnings, ...dependencyWarnings(read)].sort((a, b) => (a.line ?? last) - (b.line ?? last));
+	return read;
+}
+
+/** One data row of a pipe table, with the 1-based line it sits on. */
+type TableRow = { cells: string[]; line: number };
+
+/** The cells of a `|` line as written (marked pads a short row and drops extra cells); `\\|` stays in its cell. */
+function cellsOf(line: string): string[] {
+	const cells = [""];
+	for (const [part] of line.trim().matchAll(/\\.|\||[^\\|]+|\\$/g)) {
+		if (part === "|") cells.push("");
+		else cells[cells.length - 1] += part === "\\|" ? "|" : part;
+	}
+	cells.shift();
+	if (cells.length > 1 && cells.at(-1) === "") cells.pop();
+	return cells.map((cell) => cell.trim());
+}
+
+/**
+ * The data rows of a section's pipe tables. marked's table tokens drop their header and rule; a run of `|` lines marked
+ * took as no table keeps its rows (all but the one above a rule), and `missingRuleAt` is the first run without a rule.
+ */
+function tableRows(section: readonly At[]): { rows: TableRow[]; missingRuleAt: number | null } {
+	const rows: TableRow[] = [];
+	let missingRuleAt: number | null = null;
+	let run: TableRow[] = [];
+	let runStart: number | null = null;
+	let ruled = false;
+	const flush = (): void => {
+		if (!ruled) missingRuleAt ??= runStart;
+		rows.push(...run);
+		run = [];
+		runStart = null;
+		ruled = false;
+	};
+	for (const { token, line } of section) {
+		if (token.type !== "paragraph") flush();
+		if (token.type !== "paragraph" && token.type !== "table") continue;
+		const lines = token.raw.split("\n");
+		let inTable = token.type === "table";
+		lines.forEach((text, at) => {
+			const piped = text.trimStart().startsWith("|");
+			if (inTable && piped) {
+				if (at > 1) rows.push({ cells: cellsOf(text), line: line + at });
+				return;
+			}
+			inTable = false;
+			if (!piped) {
+				if (at < lines.length - 1 || text !== "") flush();
+				return;
+			}
+			runStart ??= line + at;
+			const cells = cellsOf(text);
+			if (cells.every((cell) => /^:?-{2,}:?$/.test(cell))) {
+				ruled = true;
+				run.pop();
+			} else run.push({ cells, line: line + at });
+		});
+	}
+	flush();
+	return { rows, missingRuleAt };
 }
 
 /** One requirement a main spec states. */

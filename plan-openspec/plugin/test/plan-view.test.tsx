@@ -646,7 +646,7 @@ describe("project view: plan", () => {
 		await waitFor(() => assert.ok(document.querySelector('[data-openspec-milestone-page="P2"]')));
 	});
 
-	it("shows a readable error when PLAN.md is too deeply nested for marked", async () => {
+	it("reads a deeply nested plan instead of showing an error", async () => {
 		const on = await open();
 		const hostile = `## Milestones\n- **P1 — One.**\n\n${">".repeat(3000)}\n`;
 		on.render(
@@ -658,8 +658,8 @@ describe("project view: plan", () => {
 			/>,
 		);
 		await click(on, '[data-openspec-list="plan"]');
-		await waitFor(() => assert.match(text(), /PLAN\.md is nested too deeply to read/));
-		assert.doesNotMatch(text(), /RangeError|Maximum call stack/);
+		await waitFor(() => assert.ok(document.querySelector('[data-openspec-milestone="P1"]')));
+		assert.doesNotMatch(text(), /PLAN\.md is nested too deeply to read|RangeError|Maximum call stack/);
 	});
 	it("returns to the page left with its scroll", async () => {
 		const on = await open();
