@@ -321,3 +321,54 @@ export function tableRowsAt(
 	rows.sort((a, b) => a.line - b.line);
 	return { rows, missingRuleAt };
 }
+
+/** One source line of a marked block, with its 1-based line and whether a top-level list item starts there. */
+export type BlockLine = {
+	readonly text: string;
+	readonly line: number;
+	readonly inList: boolean;
+	readonly itemStart: boolean;
+};
+
+/** The lines of marked's top-level blocks in order, skipping blanked HTML lines; list items mark their first lines. */
+export function blockLines(
+	spans: readonly BlockSpan[],
+	lines: readonly string[],
+	skipped: ReadonlySet<number>,
+): BlockLine[] {
+	const starts = new Set<number>();
+	const listLines = new Set<number>();
+	let newlines = 0;
+	for (const span of spans) {
+		const token = span.token;
+		const startLine = newlines + 1;
+		if (token.type === "list") {
+			const count = token.raw.split("\n").length - (token.raw.endsWith("\n") ? 1 : 0);
+			for (let at = 0; at < count; at++) listLines.add(startLine + at);
+			let cursor = 0;
+			let line = startLine;
+			for (const item of token.items ?? []) {
+				if (item.raw === "") continue;
+				const at = token.raw.indexOf(item.raw, cursor);
+				if (at < 0) continue;
+				line += newlinesBetween(token.raw, cursor, at);
+				starts.add(line);
+				line += newlineCount(item.raw);
+				cursor = at + item.raw.length;
+			}
+		}
+		newlines += newlineCount(token.raw);
+	}
+	const out: BlockLine[] = [];
+	for (let line = 1; line <= lines.length; line++) {
+		if (skipped.has(line - 1)) continue;
+		out.push({ text: lines[line - 1] ?? "", line, inList: listLines.has(line), itemStart: starts.has(line) });
+	}
+	return out;
+}
+
+function newlinesBetween(text: string, from: number, to: number): number {
+	let count = 0;
+	for (let at = from; at < to; at++) if (text.charCodeAt(at) === 10) count++;
+	return count;
+}
