@@ -18,6 +18,7 @@ export function agentLoosening(base: Settings, next: Settings): string | null {
 	if (next.mode === "like-hermes" && base.mode !== "like-hermes") {
 		return `an agent may not switch to Like Hermes, which saves changes without approval; ${PERSON}.`;
 	}
+	if (next.record && !base.record) return `an agent may not turn recording of messages on; ${PERSON}.`;
 	for (const entry of base.skills.listed) {
 		if (entry.readOnly === true && !isReadOnly(next, entry.profile, entry.name)) {
 			return (

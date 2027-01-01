@@ -321,7 +321,7 @@ type Connection = {
 
 	sessions: {
 		search(ask: { query: string } | { session: string; around: string }): Promise<Result<{ hits: Hit[] }>>;
-		record(turn: { conversation: string; id: string; at: string; messages: Array<{ role: "user" | "assistant"; text: string }> }): Promise<Result>;
+		record(turn: { conversation: string; id: string; at: string; turn?: number; messages: Array<{ role: "user" | "assistant"; text: string }> }): Promise<Result<{ recorded?: boolean }>>; // false: left out for a secret
 		forget(conversation: string): Promise<Result>;
 	};
 };

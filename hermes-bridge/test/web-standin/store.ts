@@ -9,7 +9,7 @@
 // suppression comment on the frozen interface's `Result` differ); when the plugin's frozen `contract.ts` changes, they
 // are copied again.
 
-import { arr, bool, keyed, map, method, nul, obj, type Static, str, union } from "@earendil-works/pi-roam/v1";
+import { arr, bool, keyed, map, method, nul, obj, opt, type Static, str, union } from "@earendil-works/pi-roam/v1";
 import {
 	Change,
 	ConnectionState,
@@ -20,6 +20,8 @@ import {
 	ProfileList,
 	ProfileSkills,
 	ProviderToolEntry,
+	RecordedAt,
+	RecordedConversation,
 	Settings,
 	SkillSchema,
 	SomeSettings,
@@ -41,6 +43,8 @@ export const StandinFixtureSchema = obj({
 	connections: map(obj({ state: ConnectionState, message: str() })),
 	/** The main profile's provider tools (`connection`); each one's `allowed` follows the settings. */
 	providerTools: arr(ProviderToolEntry),
+	/** The conversations with recorded messages (`recorded`). */
+	recorded: arr(RecordedConversation),
 });
 export type StandinFixture = Static<typeof StandinFixtureSchema>;
 
@@ -64,6 +68,7 @@ export function emptyFixture(): StandinFixture {
 		skillsFailure: {},
 		connections: {},
 		providerTools: [],
+		recorded: [],
 	};
 }
 
@@ -108,6 +113,8 @@ export const StandinStore = standinPlugin.local("store", {
 		addCreated: method(obj({ thing: str(), profile: str(), name: str() })),
 		/** Removes thing `thing`'s state. */
 		clear: method(obj({ thing: str() })),
+		/** Removes one recorded conversation of the fixture, or all. */
+		deleteRecorded: method(obj({ thing: str(), only: opt(RecordedAt) })),
 		/** Replaces thing `thing`'s fixture (what `profiles`, `skillsOf` and `connection` answer from). */
 		configure: method(obj({ thing: str(), fixture: StandinFixtureSchema })),
 		/** Prepends `change` to thing `thing`'s change log (newest first). */

@@ -529,6 +529,46 @@ describe("the settings page", () => {
 		assert.deepEqual(page.errors, []);
 	});
 
+	it("recording: the switch, what was recorded without its text, deletion and an error", async () => {
+		const row = (session: string, name: string, count: number) => ({
+			profile: "alpha",
+			session,
+			conversation: "1",
+			name,
+			count,
+			lastAt: "2026-05-04T10:00:00.000Z",
+		});
+		await control.configure({
+			profiles: ["alpha"],
+			canConnect: true,
+			recorded: [row("s1", "Planning", 3), row("s2", "", 1)],
+		});
+		const page = await open();
+		await find('[data-web-recorded="s1"]');
+		assert.match(rowText('[data-web-recorded="s1"]'), /Planning.*3 messages, the last on 2026-05-04/);
+		assert.match(rowText('[data-web-recorded="s2"]'), /Session without a name.*1 message, on 2026-05-04/);
+		assert.match((await find("[data-web-record-mode]")).textContent ?? "", /only Like Hermes records/);
+
+		// The switch is on by default; switching it off is sent, and the note about the mode goes.
+		await page.user.click(page.screen.getByRole("switch", { name: "Record my messages" }));
+		await waitFor(() => assert.deepEqual(sets(page).at(-1), { record: false }));
+		await waitFor(() => assert.equal(document.querySelector("[data-web-record-mode]"), null));
+
+		await page.user.click(await find('[data-web-recorded-delete="s1"]'));
+		await waitFor(() => assert.equal(document.querySelector('[data-web-recorded="s1"]'), null));
+		assert.deepEqual(kindCalls(page, "deleteRecorded").at(-1)![0], {
+			only: { profile: "alpha", session: "s1", conversation: "1" },
+		});
+		await find('[data-web-recorded="s2"]');
+
+		page.calls.refuse(SettingsKind, "deleteRecorded", new Error("deleting recorded messages is not available"));
+		await page.user.click(await find('[data-web-recorded-delete="s2"]'));
+		await waitFor(() =>
+			assert.ok(errorTexts().includes("deleting recorded messages is not available"), errorTexts().join(" | ")),
+		);
+		assert.deepEqual(page.errors, []);
+	});
+
 	it("review model: the conversation's model by default, a chosen model, back to the default, and an error", async () => {
 		const page = await open();
 		await find("[data-web-review-model-default]");

@@ -59,7 +59,8 @@ const THING_FROM = `\`thing\` from ${agentTool(Workspace.name, "things")}, \`con
 /** What an agent may not do, said once for `make` and `configure`. */
 const LIMITS =
 	"You can't loosen anything: not switch to `like-hermes`, not clear a skill's `readOnly` or remove such an entry, " +
-	"not allow a provider tool that isn't allowed now, and in `like-hermes` not widen what is saved without approval. " +
+	"not allow a provider tool that isn't allowed now, not turn `record` on, and in `like-hermes` not widen what is " +
+	"saved without approval. " +
 	"Connecting a profile the place doesn't use needs the right to work on the Pi server's machine. A refused call " +
 	"changes nothing; a person does those things on the place's Settings page, under Hermes.";
 
@@ -86,6 +87,13 @@ const FIELDS = {
 		described(
 			ProviderTools,
 			"The memory provider's tools agents may call; `null`: all of them in like-hermes, else its four default ones.",
+		),
+	),
+	record: opt(
+		described(
+			bool(),
+			"Record what a person types in the main conversation into the memory provider (used only in like-hermes). " +
+				"You may turn it off, never on.",
 		),
 	),
 	reviewModel: opt(
@@ -169,6 +177,7 @@ async function settingsOf(thing: SettingsId, ctx: Ctx<PiRoamPrincipal>): Promise
 		skills: ref.skills.value,
 		providerTools: ref.providerTools.value,
 		reviewModel: ref.reviewModel.value,
+		record: ref.record.value,
 	};
 }
 

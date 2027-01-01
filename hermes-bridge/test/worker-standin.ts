@@ -158,6 +158,11 @@ export function workerStandIn(options?: {
 					await gate("skillChange");
 					return answer;
 				},
+				record: async ({ conversation, messages }) => {
+					record("record");
+					await gate("record");
+					return await timed("record", () => core.record(call(admitted.session, conversation), messages));
+				},
 				search: async ({ conversation, ask }) => {
 					record("search");
 					return await timed("search", () => core.search(call(admitted.session, conversation), ask));

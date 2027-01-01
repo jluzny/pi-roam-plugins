@@ -15,14 +15,16 @@ import { createProfilesBackend } from "./backend.ts";
 import * as rules from "./rules.ts";
 
 export const HermesBridgeStore = hermesBridgePlugin.local("store", {
-	version: 2,
+	version: 3,
 	params: {},
 	members: {
 		/** The settings rows as stored; `composed` makes a row, `readOnly` and `choice` into the settings. */
-		settings: pi.queries(c.Settings, { ofThing: pi.obj({ thing: c.SettingsId }) }),
+		settings: pi.queries(c.StoredSettings, { ofThing: pi.obj({ thing: c.SettingsId }) }),
 		readOnly: pi.queries(c.StoredListedSkill, { ofThing: pi.obj({ thing: c.SettingsId }) }),
 		choice: pi.queries(c.StoredSkillsChoice, { ofThing: pi.obj({ thing: c.SettingsId }) }),
 		created: pi.queries(c.CreatedEntry, { ofThing: pi.obj({ thing: c.SettingsId }) }),
+		/** A row while the thing's recording is switched off. */
+		recordOff: pi.queries(pi.obj({ off: pi.bool() }), { ofThing: pi.obj({ thing: c.SettingsId }) }),
 		changes: pi.queries(c.Change, { ofThing: pi.obj({ thing: c.SettingsId }) }),
 		notices: pi.queries(NoticeEntry, { ofThing: pi.obj({ thing: c.SettingsId }) }),
 	},
@@ -53,6 +55,10 @@ export type Ops = {
 		x: X,
 	): Promise<core.SkillsOfAnswer>;
 	connection(thing: string, x: X): Promise<core.ConnectionsAnswer>;
+	/** The recorded conversations of `thing` with their sessions' names; no text. */
+	recorded(thing: string, x: X): Promise<c.RecordedConversation[]>;
+	deleteRecorded(thing: string, only: core.RecordedAt | undefined, x: X): Promise<null>;
+	record(a: WArgs & { messages: readonly core.Typed[] }, x: X): Promise<iface.Result<{ recorded: number }>>;
 	prompt(a: WArgs & { tools: readonly string[] }, x: X): Promise<core.PromptAnswer>;
 	recall(a: WArgs & { message: string }, x: X): Promise<core.RecallAnswer>;
 	offer(a: WArgs, x: X): Promise<core.OfferAnswer>;
@@ -70,12 +76,14 @@ export type Ops = {
 	): Promise<core.SearchAnswer>;
 };
 
-/** The settings of a stored row: its usable skill choice, with the read-only flags of `marks`. */
+/** The settings of a stored row: its usable skill choice, with the read-only flags of `marks` and the record switch. */
 export const composed = (
-	row: c.Settings,
+	row: c.StoredSettings,
 	marks: readonly { readonly profile: string; readonly name: string }[],
 	saved: c.StoredSkillsChoice | undefined,
-): c.Settings => withReadOnly({ ...row, skills: core.usableSkillChoice(row.skills, row.profile, saved) }, marks);
+	recordOff: boolean,
+): c.Settings =>
+	withReadOnly({ ...row, record: !recordOff, skills: core.usableSkillChoice(row.skills, row.profile, saved) }, marks);
 
 /** `settings` with the read-only flags of `marks` on their listed entries. */
 const withReadOnly = (
@@ -93,7 +101,7 @@ const withReadOnly = (
 	},
 });
 const markFromRow = (r: { profile: string; name: string }) => ({ profile: r.profile, name: r.name });
-const settingsFromRow = (r: tables.SettingsRow): c.Settings => ({
+const settingsFromRow = (r: tables.SettingsRow): c.StoredSettings => ({
 	backend: r.backend,
 	mode: r.mode,
 	profile: r.profile,
@@ -147,6 +155,8 @@ export function serveStore(host: pi.FacetHost<pi.PiRoamPrincipal>): Ops {
 		const rot = self.table(tables.ReadOnlyTable);
 		const cot = self.table(tables.ChoiceTable);
 		const nt = self.table(NoticesTable);
+		const oft = self.table(tables.RecordOffTable);
+		const rt = self.table(tables.RecordedTable);
 		const runtime = self.registry(ServerRuntime);
 		const als = new AsyncLocalStorage<X>();
 		const now = (): X => {
@@ -168,8 +178,10 @@ export function serveStore(host: pi.FacetHost<pi.PiRoamPrincipal>): Ops {
 			if (r === undefined) return undefined;
 			const marks = (await collect(rot.rows(qReadOnly(t), x))).map(markFromRow);
 			const saved = await cot.get({ thing: t as c.SettingsId }, x);
-			return composed(settingsFromRow(r), marks, saved?.skills);
+			const off = await oft.get({ thing: t as c.SettingsId }, x);
+			return composed(settingsFromRow(r), marks, saved?.skills, off !== undefined);
 		};
+		const qRecorded = (t: string) => pi.query(tables.RecordedTable).where((r) => pi.eq(r.thing, t as c.SettingsId));
 		const createdOf = async (t: string, x: X): Promise<c.CreatedEntry[]> =>
 			(await collect(ct.rows(qCreated(t), x))).map(createdFromRow);
 		const changesOf = async (t: string, x: X): Promise<c.Change[]> =>
@@ -195,7 +207,10 @@ export function serveStore(host: pi.FacetHost<pi.PiRoamPrincipal>): Ops {
 					const thing = t as c.SettingsId;
 					const listed = s.skills.listed.map(({ profile, name }) => ({ profile, name }));
 					const skills = { choose: s.skills.choose, listed };
-					tx.put(st, { thing, ...s, skills });
+					const { record, ...fields } = s;
+					tx.put(st, { thing, ...fields, skills });
+					if (record) tx.delete(oft, { thing });
+					else tx.put(oft, { thing });
 					tx.put(cot, { thing, skills });
 					const marked = s.skills.listed.filter((entry) => entry.readOnly === true);
 					for (const old of await collect(tx.rows(rot, qReadOnly(t)))) {
@@ -228,6 +243,14 @@ export function serveStore(host: pi.FacetHost<pi.PiRoamPrincipal>): Ops {
 			putChange: (ch) => saveChange(ch),
 			claimChange: (ch, from) => saveChange(ch, from),
 			listChanges: (t) => changesOf(t, now()),
+			listRecorded: async (t) => [...(await collect(rt.rows(qRecorded(t), now())))],
+			putRecorded: (row) =>
+				self.tx(async (tx) => {
+					if ((await tx.get(st, { thing: row.thing as c.SettingsId })) !== undefined)
+						tx.put(rt, { ...row, thing: row.thing as c.SettingsId, entries: [...row.entries] });
+				}, now()),
+			deleteRecorded: ({ thing, profile, session, conversation }) =>
+				self.tx((tx) => tx.delete(rt, { thing: thing as c.SettingsId, profile, session, conversation }), now()),
 		};
 
 		/** How long a notice's own bookkeeping may wait for reads of the things layer (never a change's). */
@@ -549,6 +572,8 @@ export function serveStore(host: pi.FacetHost<pi.PiRoamPrincipal>): Ops {
 						tx.deleteWhere(ct, (r) => pi.eq(r.thing, t as c.SettingsId));
 						tx.deleteWhere(rot, (r) => pi.eq(r.thing, t as c.SettingsId));
 						tx.delete(cot, { thing: t as c.SettingsId });
+						tx.delete(oft, { thing: t as c.SettingsId });
+						tx.deleteWhere(rt, (r) => pi.eq(r.thing, t as c.SettingsId));
 						tx.deleteWhere(cht, (r) => pi.eq(r.thing, t as c.SettingsId));
 						if (!open) tx.delete(nt, { thing: t as c.SettingsId });
 					}, now());
@@ -582,6 +607,20 @@ export function serveStore(host: pi.FacetHost<pi.PiRoamPrincipal>): Ops {
 					return await engine().skillsOf(await place(t), p);
 				}),
 			connection: (t, x) => inCall(x, async () => engine().connectionInfo(await place(t))),
+			recorded: (t, x) =>
+				inCall(x, async () => {
+					const names = new Map<string, string>();
+					const rows = await engine().recorded(t);
+					for (const { session } of rows) {
+						if (names.has(session)) continue;
+						// Read as the caller: a session they may not see stays unnamed.
+						const name = await rules.sessionName(x, session as pi.SessionId).catch(() => "");
+						names.set(session, name);
+					}
+					return rows.map((row) => ({ ...row, name: names.get(row.session) ?? "" }));
+				}),
+			deleteRecorded: (t, only, x) => inCall(x, async () => settle(await engine().deleteRecorded(t, only))),
+			record: (a, x) => inCall(x, async () => engine().record(await wcall(a), a.messages)),
 			prompt: (a, x) => inCall(x, async () => engine().prompt(await wcall(a), [...a.tools])),
 			recall: (a, x) => inCall(x, async () => engine().recall(await wcall(a), a.message)),
 			offer: (a, x) => inCall(x, async () => engine().offer(await wcall(a))),
@@ -610,6 +649,14 @@ export function serveStore(host: pi.FacetHost<pi.PiRoamPrincipal>): Ops {
 		};
 
 		return {
+			recordOff: self.queries(
+				oft,
+				{ map: () => ({ off: true }) },
+				{
+					ofThing: ({ thing }: { thing: c.SettingsId }) =>
+						pi.query(tables.RecordOffTable).where((r) => pi.eq(r.thing, thing)),
+				},
+			),
 			settings: self.queries(
 				st,
 				{ map: settingsFromRow },

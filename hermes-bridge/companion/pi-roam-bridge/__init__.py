@@ -5,6 +5,9 @@ It uses public Hermes interfaces, except a few internal imports, for memory, lea
   - tools.memory_tool.load_on_disk_store   (built-in memory files and the memory tool)
   - plugins.memory.load_memory_provider    (the configured memory provider; with
                                             agent.memory_manager.MemoryManager, public)
+  - agent.memory_manager._redact_for_provider
+                                            (Hermes's scrub; a message it changes is not recorded, and without
+                                            it nothing is)
   - agent.background_review                 (Hermes's review prompts; without it the plugin uses its own)
   - agent.prompt_builder.SKILLS_GUIDANCE    (Hermes's line about recording skills)
   - tools.skill_usage, tools.skill_manager_tool
@@ -24,6 +27,11 @@ import threading
 from pathlib import Path
 
 DELIM = "\n§\n"
+# The one provider whose stored messages can be found and deleted, and the sources its turn sync writes.
+_DELETABLE = "mnemosyne"
+_TURN_SOURCES = ("conversation", "identity")
+# How long a recorded message may take to be stored before the client is told it may or may not be.
+_RECORD_WAIT = 20
 MAX_CONNECTIONS = 8
 _CORE_PROVIDER_NAMES = {"", "default", "builtin", "built-in", "none"}
 
@@ -468,11 +476,12 @@ def _archive_skill_name(folder_name, frontmatter_name):
 class MemorySlot:
     """One memory manager per conversation, shared by the connections of that conversation."""
 
-    __slots__ = ("conversation", "manager", "provider_error", "refs")
+    __slots__ = ("conversation", "manager", "provider", "provider_error", "refs")
 
     def __init__(self, conversation):
         self.conversation = conversation
         self.manager = None
+        self.provider = None
         self.provider_error = None
         self.refs = 0
 
@@ -510,6 +519,7 @@ class Companion:
             except Exception:
                 pass
         slot.manager = None
+        slot.provider = None
         slot.provider_error = None
 
     def shutdown(self):
@@ -546,7 +556,7 @@ class Companion:
                 "skills": True,
                 "ageing": "backend",
                 "search": True,
-                "record": False,
+                "record": provider_configured,
             },
             "limits": {"memory": memory_limit, "user": user_limit},
         }
@@ -632,6 +642,7 @@ class Companion:
                 pass
             return None
         slot.manager = manager
+        slot.provider = provider
         return manager
 
     def _manager_for(self, conn, purpose, label):
@@ -1238,10 +1249,87 @@ class Companion:
         return _ok(hits=[])
 
     def op_sessions_record(self, args, conn):
-        return _fail("unsupported", "Hermes stores its own conversations")
+        """Hands one message a person typed to the memory provider, as Hermes does after a turn, without a reply."""
+        turn = args.get("turn")
+        turn = turn if isinstance(turn, dict) else {}
+        messages = turn.get("messages")
+        first = messages[0] if isinstance(messages, list) and messages else None
+        text = first.get("text") if isinstance(first, dict) else None
+        if not isinstance(text, str) or not text.strip():
+            return _fail("invalid", "record needs one message with text")
+        number = turn.get("turn")
+        number = number if isinstance(number, int) and number > 0 else 1
+        # The provider's turn sync ignores this setting, so nothing is handed to it while writes are held.
+        if _truthy(_memory_section(_load_config()).get("write_approval"), False):
+            return _fail("held", "Hermes holds memory writes for approval, so messages are not recorded")
+        try:
+            from agent.memory_manager import _redact_for_provider
+
+            if _redact_for_provider(text) != text:
+                return _ok(recorded=False)
+        except Exception:
+            return _fail("unavailable", "Hermes's scrub of secrets is not available, so nothing is recorded")
+        manager, error = self._manager_for(conn, "recording", "recording")
+        if error is not None:
+            return error
+        session = self.slots[conn.conversation].conversation
+
+        def run():
+            manager.on_turn_start(number, text)
+            manager.sync_all(text, "", session_id=session)
+            if not manager.flush_pending(timeout=_RECORD_WAIT):
+                return _fail("uncertain", "the memory provider did not answer in time")
+            return _ok(recorded=True)
+
+        return _Deferred(run)
 
     def op_sessions_forget(self, args, conn):
-        return _fail("unsupported", "Hermes stores its own conversations")
+        """Removes what recording stored for this connection's conversation, summaries of it included."""
+        if args.get("conversation") != conn.conversation:
+            return _fail("invalid", "forget takes the connection's own conversation")
+        if _provider_name() != _DELETABLE:
+            return _fail("unsupported", "deleting recorded messages is not available for this memory provider")
+        manager, error = self._manager_for(conn, "recording", "deletion")
+        if error is not None:
+            return error
+        slot = self.slots[conn.conversation]
+        try:
+            manager.flush_pending(timeout=_RECORD_WAIT)
+            left = self._recorded_ids(slot.provider)
+            for memory_id in left:
+                manager.handle_tool_call("mnemosyne_forget", {"memory_id": memory_id}, session_id=slot.conversation)
+            left = self._recorded_ids(slot.provider)
+        except Exception as exc:
+            return _fail("refused", f"deleting failed: {type(exc).__name__}: {exc}")
+        if left:
+            return _fail("refused", f"{len(left)} recorded entries could not be deleted")
+        return _ok()
+
+    def _recorded_ids(self, provider):
+        """The ids of this conversation's recorded rows and of the summaries made from them."""
+        import sqlite3
+
+        beam = provider._beam
+        session = provider._session_id
+        marks = ",".join("?" * len(_TURN_SOURCES))
+        db = sqlite3.connect(Path(beam.db_path).resolve().as_uri() + "?mode=ro", uri=True, timeout=10)
+        try:
+            ids = set()
+            for table in ("working_memory", "episodic_memory"):
+                query = f"SELECT id FROM {table} WHERE session_id = ? AND source IN ({marks})"
+                ids.update(str(row[0]) for row in db.execute(query, (session, *_TURN_SOURCES)))
+            if not ids:
+                return []
+            summaries = db.execute(
+                "SELECT id, COALESCE(summary_of, '') || ' ' || COALESCE(metadata_json, '') FROM episodic_memory "
+                "WHERE session_id = ?",
+                (session,),
+            ).fetchall()
+        finally:
+            db.close()
+        # A summary goes first: once its originals are gone nothing would say what it was made from.
+        made = [str(key) for key, sources in summaries if str(key) not in ids and any(i in sources for i in ids)]
+        return made + sorted(ids)
 
     def handle(self, op, args, connection=None):
         if op == "open":

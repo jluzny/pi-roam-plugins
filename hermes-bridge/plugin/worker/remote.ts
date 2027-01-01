@@ -11,6 +11,7 @@ import {
 	type OfferAnswer,
 	type PromptAnswer,
 	type RecallAnswer,
+	type RecordAnswer,
 	type SearchAnswer,
 	type SearchAsk,
 	type SkillReadAnswer,
@@ -51,6 +52,7 @@ export function patient(): Bounded {
 type Args = {
 	prompt: { conversation: string; tools: string[] };
 	recall: { conversation: string; message: string };
+	record: { conversation: string; messages: { entry: string; text: string }[] };
 	offer: { conversation: string };
 	skillRead: { conversation: string; name: string; file?: string };
 	skillChange: { conversation: string; toolCall: string; origin: WorkerOrigin; changes: SkillChange[] };
@@ -67,6 +69,7 @@ type Args = {
 type Answers = {
 	prompt: Static<typeof PromptAnswer>;
 	recall: Static<typeof RecallAnswer>;
+	record: Static<typeof RecordAnswer>;
 	offer: Static<typeof OfferAnswer>;
 	skillRead: Static<typeof SkillReadAnswer>;
 	skillChange: Static<typeof ChangeAnswer>;

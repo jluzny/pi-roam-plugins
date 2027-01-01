@@ -193,7 +193,8 @@ for f in \
 	test/hermes-client.test.ts \
 	test/hermes-profile.test.ts \
 	test/hermes-provider.test.ts \
-	test/hermes-learning.test.ts; do
+	test/hermes-learning.test.ts \
+	test/hermes-record.test.ts; do
 	echo "RUN $f"
 	env HOME=/proof PATH="/proof/bin:/usr/bin:/bin" bash /proof/repo/test.sh "$f"
 	rc=$?

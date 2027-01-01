@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Context } from "@earendil-works/pi-roam/v1";
+import type { Location } from "@earendil-works/pi-roam/v1/harness";
 import {
 	TEST_MODEL_PROVIDER,
 	type TestHarness,
@@ -51,6 +52,7 @@ export const CONNECTED: Settings = {
 	skills: { choose: "listed", listed: [{ profile: "main", name: "notes" }] },
 	providerTools: null,
 	reviewModel: null,
+	record: true,
 };
 
 /** Seeds the skill `notes` in `profile` (`main` by default) with its description. */
@@ -91,6 +93,8 @@ export async function startReviewWorld(
 		readonly also?: { readonly server: readonly string[]; readonly worker: readonly string[] };
 		/** The worker follows the session's agent thing for its settings, as a real session does. */
 		readonly followed?: boolean;
+		/** Where the session's conversations work (needed for a prompt template on that machine). */
+		readonly location?: (server: TestServer) => Promise<Location>;
 	},
 	context: Context,
 ): Promise<ReviewWorld> {
@@ -115,6 +119,7 @@ export async function startReviewWorld(
 			{
 				plugins: [root, ...(options.also?.worker ?? [])],
 				...(options.followed === true ? { settings: "agent thing" as const } : {}),
+				...(options.location === undefined ? {} : { location: await options.location(server) }),
 			},
 			context,
 		);

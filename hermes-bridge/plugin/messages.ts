@@ -87,6 +87,17 @@ export const messages = hermesBridgePlugin.messages({
 		providerToolsWorking: "Reading provider tools…",
 		providerToolsDefaults: "Use the four default tools",
 		providerToolsAll: "Allow all tools",
+		recordHeading: "Your messages",
+		recordLabel: "Record my messages",
+		recordLine:
+			"In Like Hermes, what you type in the main conversation goes into the profile's memory provider, as Hermes records it. Not agents' or schedules' messages, attached files, or a message with a key or a sign-in link.",
+		recordOnlyLikeHermes: "Nothing is recorded in this mode: only Like Hermes records.",
+		recordedNone: "Nothing recorded here yet.",
+		recordedUnnamed: "Session without a name",
+		recordedLine: (count: number, date: string) =>
+			count === 1 ? `1 message, on ${date}` : `${count} messages, the last on ${date}`,
+		recordedDelete: "Delete recorded messages",
+		recordedDeleteOne: (name: string) => `Delete recorded messages of ${name}`,
 		reviewModelHeading: "Review model",
 		reviewModelLine:
 			"The review model reads the conversation, the chosen skills and the memory, and decides what to save. Pick a model the session already uses: a session holds no other, and the review then runs on the conversation's model.",
@@ -234,6 +245,17 @@ export const messages = hermesBridgePlugin.messages({
 		providerToolsWorking: "Anbieter-Werkzeuge werden gelesen…",
 		providerToolsDefaults: "Die vier Standard-Werkzeuge verwenden",
 		providerToolsAll: "Alle Werkzeuge erlauben",
+		recordHeading: "Deine Nachrichten",
+		recordLabel: "Meine Nachrichten aufzeichnen",
+		recordLine:
+			"In „Wie Hermes“ geht das, was du im Hauptgespräch tippst, in den Speicher-Anbieter des Profils, so wie Hermes es aufzeichnet. Nicht aufgezeichnet werden Nachrichten von Agenten oder Zeitplänen, angehängte Dateien und Nachrichten mit einem Schlüssel oder Anmeldelink.",
+		recordOnlyLikeHermes: "In diesem Modus wird nichts aufgezeichnet: Nur „Wie Hermes“ zeichnet auf.",
+		recordedNone: "Hier ist noch nichts aufgezeichnet.",
+		recordedUnnamed: "Sitzung ohne Namen",
+		recordedLine: (count: number, date: string) =>
+			count === 1 ? `1 Nachricht, am ${date}` : `${count} Nachrichten, die letzte am ${date}`,
+		recordedDelete: "Aufgezeichnete Nachrichten löschen",
+		recordedDeleteOne: (name: string) => `Aufgezeichnete Nachrichten von ${name} löschen`,
 		reviewModelHeading: "Überprüfungsmodell",
 		reviewModelLine:
 			"Das Überprüfungsmodell liest das Gespräch, die gewählten Fähigkeiten und den Speicher und entscheidet, was gespeichert wird. Wähle ein Modell, das die Sitzung bereits verwendet: Andere hält sie nicht, und die Überprüfung läuft dann mit dem Modell des Gesprächs.",

@@ -50,8 +50,8 @@ export const BackendChoice = oneOf("off", "hermes");
 export type BackendChoice = Static<typeof BackendChoice>;
 
 /**
- * How an agent's change is handled: `ask-first` waits for a person, `like-hermes` saves at once, `manual` acts only
- * when a person asks (and turns the automatic review off).
+ * How a change is handled: `ask-first` waits for a person, `like-hermes` does what Hermes does and saves at once,
+ * `manual` waits too, acts only when a person asks and turns the automatic review off.
  */
 export const Mode = oneOf("ask-first", "like-hermes", "manual");
 export type Mode = Static<typeof Mode>;
@@ -80,7 +80,8 @@ export const StoredSkillsChoice = obj({ choose: oneOf("all", "listed"), listed: 
 export type StoredSkillsChoice = Static<typeof StoredSkillsChoice>;
 
 /**
- * The provider tools an agent may call, by name; `null` means the provider's four default names
+ * The provider tools an agent may call, by name; `null` means every tool in Like Hermes, else the provider's four
+ * default names
  * (`<provider>_remember`, `_recall`, `_update`, `_forget`).
  */
 export const ProviderTools = union([nul(), arr(str({ min: 1, max: 128 }))]);
@@ -90,6 +91,17 @@ export type ProviderTools = Static<typeof ProviderTools>;
 export const ReviewModel = union([nul(), ModelChoice]);
 export type ReviewModel = Static<typeof ReviewModel>;
 
+/** A settings row's fields (`SettingsTable`): all but `record`, which has its own table. */
+export const StoredSettings = obj({
+	backend: BackendChoice,
+	mode: Mode,
+	profile: ProfileName,
+	skills: SkillsChoice,
+	providerTools: ProviderTools,
+	reviewModel: ReviewModel,
+});
+export type StoredSettings = Static<typeof StoredSettings>;
+
 /** A settings thing's fields. */
 export const Settings = obj({
 	backend: BackendChoice,
@@ -98,8 +110,20 @@ export const Settings = obj({
 	skills: SkillsChoice,
 	providerTools: ProviderTools,
 	reviewModel: ReviewModel,
+	/** Record what a person types in the main conversation, into the memory provider: used only in Like Hermes. */
+	record: bool(),
 });
 export type Settings = Static<typeof Settings>;
+
+/** `SomeSettings` as version 2 had it. */
+const SomeSettingsV2 = obj({
+	backend: opt(BackendChoice),
+	mode: opt(Mode),
+	profile: opt(ProfileName),
+	skills: opt(SkillsChoice),
+	providerTools: opt(ProviderTools),
+	reviewModel: opt(ReviewModel),
+});
 
 /** Some of a settings thing's fields: each field left out stays as it was. */
 export const SomeSettings = obj({
@@ -109,8 +133,24 @@ export const SomeSettings = obj({
 	skills: opt(SkillsChoice),
 	providerTools: opt(ProviderTools),
 	reviewModel: opt(ReviewModel),
+	record: opt(bool()),
 });
 export type SomeSettings = Static<typeof SomeSettings>;
+
+/** One conversation's recorded messages, without their text: which, how many and when the last. */
+export const RecordedConversation = obj({
+	profile: str(),
+	session: str(),
+	conversation: str(),
+	/** The session's name now; `""` when it has none or is gone. */
+	name: str(),
+	count: int({ min: 1 }),
+	lastAt: str(),
+});
+export type RecordedConversation = Static<typeof RecordedConversation>;
+
+/** Which recorded conversation to delete. */
+export const RecordedAt = obj({ profile: str(), session: str(), conversation: str() });
 
 /** `SomeSettings` as version 1 had it. */
 const SomeSettingsV1 = obj({
@@ -130,6 +170,7 @@ export const DEFAULT_SETTINGS: Settings = {
 	skills: { choose: "listed", listed: [] },
 	providerTools: null,
 	reviewModel: null,
+	record: true,
 };
 
 /** Who made a change: an agent, a review, or a person. Undo rows have `origin: "person"`. */
@@ -154,19 +195,23 @@ export const JsonSchema = unknown() as Schema<Json>;
 /**
  * A change's `forward` or `reverse` (both stored as JSON; see `Change`), by part:
  * - memory: `{ target, changes }`, the memory file and the memory changes;
- * - skills: `{ changes }`, the skill changes (all for the one skill);
- * - provider: `{ name, args }`, the provider tool and its arguments (its reverse is `null`: no Undo).
+ * - skills: `{ changes }`, the skill changes (all for the one skill), or `{ mark: "archive", name }` for a deleted
+ *   skill, whose reverse is `{ mark: "restore", name }`;
+ * - provider: `{ name, args }`, the provider tool and its arguments. A saved remember whose entry is proved new has
+ *   the forget call as its reverse; every other provider change has `null`: no Undo.
  * A reverse of a skill `create` is `{ mark: "archive", name }` (the skill is archived, not deleted).
  */
 export type ChangeForward =
 	| { readonly target: Target; readonly changes: MemoryChange[] }
 	| { readonly changes: SkillChange[] }
+	| { readonly mark: "archive"; readonly name: string }
 	| { readonly name: string; readonly args: Json };
 /** What Undo sends (see `ChangeForward`); `null` in `Change.reverse` means there is no Undo. */
 export type ChangeReverse =
+	| { readonly name: string; readonly args: Json }
 	| { readonly target: Target; readonly changes: MemoryChange[] }
 	| { readonly changes: SkillChange[] }
-	| { readonly mark: "archive"; readonly name: string };
+	| { readonly mark: "archive" | "restore"; readonly name: string };
 
 /**
  * One change of a place's memory, skills or a provider call.
@@ -236,13 +281,16 @@ export const MemoryChangeSchema = union([
 	obj({ do: lit("patch"), old: str(), text: str() }),
 	obj({ do: lit("remove"), old: str() }),
 ]);
-/** A skill change, as `interface.ts`'s `SkillChange`. */
-export const SkillChangeSchema = union([
+const SKILL_EDITS = [
 	obj({ do: lit("create"), name: str(), category: opt(str()), content: str() }),
 	obj({ do: lit("patch"), name: str(), file: opt(str()), old: str(), text: str() }),
 	obj({ do: lit("write-file"), name: str(), file: str(), content: str() }),
 	obj({ do: lit("remove-file"), name: str(), file: str() }),
-]);
+] as const;
+/** A change of a skill's files: every `SkillChange` but `delete`. */
+export const SkillEditSchema = union([...SKILL_EDITS]);
+/** A skill change, as `interface.ts`'s `SkillChange`; `delete` is for agents in Like Hermes. */
+export const SkillChangeSchema = union([...SKILL_EDITS, obj({ do: lit("delete"), name: str() })]);
 /** A skill, as `interface.ts`'s `Skill`. */
 export const SkillSchema = obj({
 	name: str(),
@@ -413,7 +461,7 @@ const SettingsKindV1 = hermesBridgePlugin.thing("settings", {
 });
 
 /**
- * The served kind (version 2): skills may be marked read-only, and a session's agents get their own ticks, never the
+ * Version 2: skills may be marked read-only, and a session's agents get their own ticks, never the
  * people's `edit` (no approve, reject, undo or change log for an agent):
  * - `inspect` (agents, Viewer): the `read` members and `choices`;
  * - `setup` (agents, Admin): `inspect` and `configure`, which changes the fields given under the Settings page's rules
@@ -423,12 +471,12 @@ const SettingsKindV1 = hermesBridgePlugin.thing("settings", {
  * - agents need Admin to delete, move, hide or show one (`placeAtLeast`). Such a kind's thing still shows where
  *   "Inherit things" is off; the server leaves a setting from above out there itself (`server/rules.ts`).
  */
-export const SettingsKind = SettingsKindV1.evolve(
+const SettingsKindV2 = SettingsKindV1.evolve(
 	(edit) =>
 		edit
 			.state("skills", SkillsChoice)
-			.args("set", SomeSettings)
-			.addMethod("configure", SomeSettings, nul())
+			.args("set", SomeSettingsV2)
+			.addMethod("configure", SomeSettingsV2, nul())
 			.addMethod("choices", obj({ at: opt(WorkspaceId) }), Choices)
 			.addTick("inspect", { label: messages.message("tickInspect"), gives: ["read", "choices"] })
 			.addTick("setup", { label: messages.message("tickSetup"), gives: ["inspect", "configure"] }),
@@ -439,8 +487,43 @@ export const SettingsKind = SettingsKindV1.evolve(
 		// Deleting or moving one, or hiding and showing it, can loosen what agents may do: Admin for agents, who as
 		// Editors of their own session could otherwise delete its setting. People need what they needed before.
 		placeAtLeast: { people: editor, agents: admin },
-		input: SomeSettings,
+		input: SomeSettingsV2,
 	},
+);
+
+/**
+ * The served kind (version 3): recording what a person types. `record` is read with the other fields and set with
+ * them (an agent may only turn it off, `core/agent.ts`); `recorded` lists the conversations with recorded messages and
+ * `deleteRecorded` removes them (one, or all), both for people with Edit alone.
+ */
+export const SettingsKind = SettingsKindV2.evolve(
+	(edit) =>
+		edit
+			.addState("record", bool())
+			.args("set", SomeSettings)
+			.args("configure", SomeSettings)
+			.addMethod("recorded", obj({}), arr(RecordedConversation))
+			.addMethod("deleteRecorded", obj({ only: opt(RecordedAt) }), nul())
+			.changeTick("read", {
+				gives: ["backend", "mode", "profile", "skills", "providerTools", "reviewModel", "created", "record"],
+			})
+			.changeTick("edit", {
+				gives: [
+					"read",
+					"set",
+					"approve",
+					"reject",
+					"undo",
+					"removeCreated",
+					"changes",
+					"profiles",
+					"skillsOf",
+					"connection",
+					"recorded",
+					"deleteRecorded",
+				],
+			}),
+	{ input: SomeSettings },
 );
 
 /** A settings thing's id. */
@@ -495,6 +578,8 @@ export const OfferAnswer = union([
 		skills: bool(),
 		search: bool(),
 		providerTools: arr(ProviderToolEntry),
+		/** Like Hermes: when Hermes's reviews come due; absent with an older companion. */
+		learning: opt(obj({ memoryEvery: int(), skillEvery: int(), reviews: bool() })),
 	}),
 	FailureSchema,
 ]);
@@ -502,7 +587,8 @@ export const OfferAnswer = union([
  * The answer to `review`: what a review needs, read fresh and not from the prompt's cache (`automatic` is false in
  * Manual; `model` is the review's model or `null` for the conversation's; `text` holds the chosen skills, the memory
  * entries and the changes already made or waiting from this conversation; `files` are the memory files it may change;
- * `remember` is the allowed provider tool ending in `_remember`, only when the profile has no memory file), or a
+ * `remember` is the allowed provider tool ending in `_remember`, only when the profile has no memory file and the place
+ * is not in Like Hermes), or a
  * Failure.
  */
 export const ReviewAnswer = union([
@@ -513,6 +599,13 @@ export const ReviewAnswer = union([
 		text: str(),
 		files: arr(TargetSchema),
 		remember: union([nul(), str()]),
+		/** The provider's recall tool, for the review to look for what is known before it saves. */
+		recall: union([nul(), str()]),
+		/** Like Hermes: the review gets no provider tool, and follows `prompts`, Hermes's own, where they could be read. */
+		like: bool(),
+		prompts: union([nul(), obj({ memory: str(), skill: str(), combined: str() })]),
+		/** What the review note says when Like Hermes had to use the plugin's own instructions. */
+		fallback: union([nul(), str()]),
 	}),
 	FailureSchema,
 ]);
@@ -538,6 +631,9 @@ export const SkillReadAnswer = union([
 /** The answer to a history search: the hits, or a Failure. */
 export const SearchAnswer = union([obj({ ok: lit(true), hits: arr(HitSchema) }), FailureSchema]);
 
+/** What a `record` call did. */
+export const RecordAnswer = union([obj({ ok: lit(true), recorded: int({ min: 0 }) }), FailureSchema]);
+
 /**
  * The worker's remote (`hermes-bridge.worker`), for a session's worker only (`admission` carries the session from the
  * caller's principal, never from a request, so no request names a place or a profile). Every method takes the
@@ -551,7 +647,7 @@ export const SearchAnswer = union([obj({ ok: lit(true), hits: arr(HitSchema) }),
  * defaults, or the place's `providerTools`); any other is refused without a call.
  */
 export const HermesBridgeWorker = hermesBridgePlugin.remote("worker", {
-	version: 1,
+	version: 2,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({ session: SessionId }),
@@ -575,7 +671,7 @@ export const HermesBridgeWorker = hermesBridgePlugin.remote("worker", {
 			}),
 			ChangeAnswer,
 		),
-		/** Calls one allowed provider tool: ran with its value (a tool ending in `_recall` runs unlogged), waiting, rejected, or a Failure. `toolCall` is the harness task id (`api.taskId`), not the model's call id; `origin` is set by the worker's code (`"agent"` or `"review"`), never by the model. */
+		/** Calls one allowed provider tool (a review also the recall tool): ran with its value (a `<provider>_recall` runs unlogged), waiting, rejected, or a Failure. `toolCall` is the harness task id (`api.taskId`), not the model's call id; `origin` is set by the worker's code (`"agent"` or `"review"`), never by the model. */
 		providerCall: method(
 			obj({ conversation: str(), toolCall: str({ min: 1 }), origin: WorkerOrigin, name: str(), args: JsonSchema }),
 			CallAnswer,
@@ -587,6 +683,8 @@ export const HermesBridgeWorker = hermesBridgePlugin.remote("worker", {
 			obj({ conversation: str(), toolCall: str({ min: 1 }), origin: WorkerOrigin, changes: arr(SkillChangeSchema) }),
 			ChangeAnswer,
 		),
+		/** Records what a person typed in `conversation` (each entry once), where the place records: how many were, or a Failure. */
+		record: method(obj({ conversation: str(), messages: arr(obj({ entry: str(), text: str() })) }), RecordAnswer),
 		/** Searches sessions: the hits, or a Failure. */
 		search: method(obj({ conversation: str(), ask: SearchAsk }), SearchAnswer),
 	},
