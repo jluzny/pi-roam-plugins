@@ -8,18 +8,20 @@ Inbox. For Pi Roam 1.12.
 ![Dark, with an answer written](docs/card-dark.png)
 
 - Writing marks the field; choosing an option marks the option and keeps what you wrote. What is marked is what Submit
-  sends. Command or Control with Enter in the field sends too.
+  sends. Command or Control with Enter sends from anywhere in the form, also on a question without choices; not while
+  an input method is composing, and a focused Decline is left alone.
 - The agent gets the text as you wrote it, as the question's ordinary answer, and the card says who answered what.
 - What you wrote is kept while the page stays open, also from the card to the Inbox.
-- Questions without choices, answered ones and Decline are Pi's own. So is a question no conversation asked: a
-  plugin's server code may count on getting one of its choices.
+- Questions without choices keep Pi's own form, with the shortcut added. Answered questions and Decline are Pi's own,
+  and so is a question no conversation asked: a plugin's server code may count on getting one of its choices.
 
 ## How it works
 
 Pi's server refuses an answer that is none of the choices, in one place: `validateAnswer` of `pi.things.question`.
 `server.ts` wraps that function while the plugin is on, so a written answer is checked as one to a question without
 choices. Its length (1 to 4,000 characters), who may answer, the deadline and the first answer winning are still
-checked by Pi, which stores and delivers the answer itself. `web.tsx` wraps the form Pi registered for its questions.
+checked by Pi, which stores and delivers the answer itself. `web.tsx` wraps the form Pi registered for its questions;
+a question without choices keeps Pi's own form, inside a thin wrapper that only adds the shortcut.
 
 Pi has no setting for either, so both are found by name. Pi updates itself: when one is gone or has another shape, it is
 left alone. The server tells the page whether it takes a written answer (`own.ts`), and without that the card is Pi's

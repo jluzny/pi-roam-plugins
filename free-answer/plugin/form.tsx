@@ -26,18 +26,53 @@ type Draft = { readonly marked: string; readonly own: string };
 const OWN = "own";
 const NOTHING: Draft = { marked: "", own: "" };
 
+/** Command or Control with Enter sends, unless the key repeats or an input method is composing. */
+function sendKey(event: KeyboardEvent<HTMLElement>): boolean {
+	const native = event.nativeEvent;
+	if (event.key !== "Enter" || (!event.metaKey && !event.ctrlKey)) return false;
+	if (event.repeat || native.isComposing || native.keyCode === 229) return false;
+	// A focused Decline must not send the answer by surprise: swallow the shortcut and leave the button its own Enter.
+	const button = event.target instanceof Element ? event.target.closest("button") : null;
+	if (button instanceof HTMLButtonElement && button.type !== "submit") {
+		event.preventDefault();
+		return false;
+	}
+	return true;
+}
+
+/** Pi's own form with the answer shortcut, for a question without choices; it draws nothing of its own. */
+function shortcutForm(BuiltIn: ComponentType<QuestionProps>): ComponentType<QuestionProps> {
+	return function QuestionWithShortcut(props: QuestionProps) {
+		const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+			if (!sendKey(event)) return;
+			const form = event.currentTarget.querySelector("form");
+			if (form === null) return;
+			event.preventDefault();
+			form.requestSubmit();
+		};
+		return (
+			// biome-ignore lint/a11y/noStaticElementInteractions: a shortcut for the form inside, which keeps the focus.
+			<div onKeyDown={onKeyDown}>
+				<BuiltIn {...props} />
+			</div>
+		);
+	};
+}
+
 /** Pi's question form (`BuiltIn`) with the field; what was typed is kept while the page stays, the Inbox's included. */
 export function freeAnswerForm(
 	BuiltIn: ComponentType<QuestionProps>,
 	holds: () => boolean,
 ): ComponentType<QuestionProps> {
 	const drafts = new Map<RequestId, Draft>();
+	const WithShortcut = shortcutForm(BuiltIn);
 	return function QuestionWithField(props: QuestionProps) {
 		const { input, canAnswer, refreshing, session } = props;
 		// Only an agent's question: a plugin's own server code may count on getting one of its choices. A reread keeps the
 		// field mounted with its caret, as Pi's own text question does.
-		const offered = holds() && session !== undefined && Array.isArray(input.choices) && (canAnswer || refreshing);
-		if (!offered) return <BuiltIn {...props} />;
+		const asked = holds() && session !== undefined && (canAnswer || refreshing);
+		const offered = asked && Array.isArray(input.choices);
+		if (!offered) return asked && input.choices === undefined ? <WithShortcut {...props} /> : <BuiltIn {...props} />;
 		return (
 			<Otherwise shows={<BuiltIn {...props} />}>
 				<ChoicesAndField {...props} choices={[...new Set(input.choices)]} drafts={drafts} />
@@ -85,17 +120,19 @@ function ChoicesAndField({
 	const wrong = canAnswer && (refused || tooLong);
 	const error = wrong ? t("invalid") : canAnswer && failed ? t("failed") : undefined;
 	const describedBy = error === undefined ? undefined : errorId;
-	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+	const onTextKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
 		// The caret's keys are the field's, not the radios'.
 		if (/^(Arrow|Home|End)/.test(event.key)) event.stopPropagation();
-		if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-			event.preventDefault();
-			event.currentTarget.form?.requestSubmit();
-		}
+	};
+	const onFormKeyDown = (event: KeyboardEvent<HTMLFormElement>) => {
+		if (!sendKey(event)) return;
+		event.preventDefault();
+		event.currentTarget.requestSubmit();
 	};
 	return (
 		<Form
 			data-free-answer=""
+			onKeyDown={onFormKeyDown}
 			onFormSubmit={() => {
 				if (!canAnswer || pending) return;
 				if (!valid) {
@@ -148,7 +185,7 @@ function ChoicesAndField({
 									aria-describedby={describedBy}
 									aria-label={t("own")}
 									disabled={pending}
-									onKeyDown={onKeyDown}
+									onKeyDown={onTextKeyDown}
 									onValueChange={(own) => change({ marked: OWN, own })}
 									placeholder={t("placeholder")}
 									rows={1}
