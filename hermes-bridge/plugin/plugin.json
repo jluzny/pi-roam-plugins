@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "hermes-bridge",
+	"version": "0.1.0",
+	"title": "Hermes",
+	"description": "A Hermes profile's memory and skills for Pi Roam's agents: read and change skills, recall memory.",
+	"icon": "menu_book"
+}

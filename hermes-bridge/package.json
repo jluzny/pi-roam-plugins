@@ -1,0 +1,9 @@
+{
+	"name": "hermes-bridge-checks",
+	"private": true,
+	"type": "module",
+	"license": "MIT",
+	"engines": {
+		"node": ">=26.15.1"
+	}
+}

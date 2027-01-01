@@ -1,0 +1,145 @@
+# How it works
+
+The settings, the tools for agents, approval, what is protected and what is not, and the limits of the Hermes bridge.
+
+The plugin is named `hermes-bridge` and shown as **Hermes**. It connects one place (a project, or Pi) to one Hermes
+profile through the companion plugin `pi-roam-bridge` (`hermes-bridge/companion/pi-roam-bridge` in the repository),
+which runs inside Hermes. The plugin starts `hermes -p <profile> pi-roam-bridge` itself and stops it when idle.
+
+## Where text goes
+
+- Memory: the profile's memory (`memory` and `user` entries, the text Hermes's own prompt carries), through Hermes's
+  memory interface; and a provider's memory tools when the profile has one (by default the `<provider>_remember`,
+  `_recall`, `_update` and `_forget` tools that exist).
+- Skills: the profile's `skills/` folder: a skill's `SKILL.md` and the files of its `references/`, `templates/` and
+  `scripts/` folders. A chosen skill is read and patched in place.
+- Per place, in Pi Roam's own store: the settings, the change log, review notes, the waiting notice and the skills
+  `/learn` created.
+- A skill's scripts belong to the profile; this plugin runs none of them.
+- Recall: each message a person sends goes to the profile's memory provider, if it has one, in every mode. A provider
+  may be a cloud service.
+- Session search is on for every connected place, in every mode; no setting turns it off.
+
+## Settings
+
+- **Backend**: `hermes` connects the place to its profile; `off` disconnects it and starts nothing.
+- **Mode**: `ask-first` waits for a person's approval. `like-hermes` saves an agent's change at once (provider tools
+  run at once with no Undo; a review's memory rewrites and removals, and its provider tools other than `_remember` and
+  `_recall`, still wait). `manual` waits for approval as `ask-first` does, tells agents to change things only when a
+  person asks (an instruction, not a lock) and turns the automatic review off.
+- **Profile**: the Hermes profile the place shares (the default profile, or one of its named profiles).
+- **Skills**: `all` shares the main profile's enabled skills plus the listed skills of other profiles; `listed` shares
+  only the chosen ones. Two chosen skills can't share a name (under `all`, a name the main profile gets later is used
+  by neither until the listed one is unticked).
+- **Read-only** (per listed skill): agents and reviews can read it and can't change it, or add or remove its files.
+- **Provider tools**: `null` allows the four usual provider memory tools that exist, or an exact list.
+- **Review model**: the model a review uses; `null` uses the conversation's model. Choose a model the session already
+  uses (its own, or one a conversation or subagent of it has): Pi Roam gives a session's worker no other, and no plugin
+  can ask for one. A review with any other model runs on the conversation's model, and its note says so.
+
+Where "Inherit things" is off, **Enable here** on the inherited setting doesn't turn Hermes on, for people either:
+make a setting at that place instead (enable the Pi server's machine there too).
+
+## Agents setting it up
+
+Besides people on the Settings page, a session's agents can set a place up, with tools in the settings kind's own
+namespace. They are there in every session, also where the bridge is off, and work for another place too.
+
+| Tool | Needs | What it does |
+| --- | --- | --- |
+| `hermes_bridge__settings__config({ thing?, workspace? })` | Read (see below) | the setting, whether it applies, the profiles with companion state and skill names, the provider tool names |
+| `hermes_bridge__settings__make({ workspace?, backend?, mode?, profile?, skills?, providerTools?, reviewModel? })` | Admin at the place | a setting there, starting from the one in effect (one per place) |
+| `hermes_bridge__settings__configure({ thing, ...the same fields })` | Admin where it lives | only the fields given; all or nothing |
+
+The server holds them to the Settings page's rules (connecting a profile the place doesn't use needs the right to work
+on the Pi server's machine; an unknown profile, a missing companion or an unknown skill is refused), and with these
+tools an agent can't loosen anything:
+
+- not to `like-hermes` (`ask-first` and `manual` both save nothing without a person, so it may switch between them);
+- no setting made where Hermes was turned off (Disable here, or Inherit things off);
+- no read-only flag cleared, and no entry that has one removed;
+- no provider tool allowed that isn't allowed now (it may narrow the list);
+- in `like-hermes`, nothing more saved without approval: no other profile, no switch to `all`, no added writable skill,
+  no turning the connection on.
+
+Deleting, moving, hiding or showing a setting needs Admin of an agent (Editor of people, as before). An agent that
+has Admin can still do those, which can make a place follow a looser setting from above.
+
+Where "Inherit things" is off, an agent gets nothing of a setting from above (no profile, no skill names) without
+Admin at the place it asks from.
+
+No agent has a tool or a method to approve, reject, undo or read the change log; those stay with people who have Edit.
+`config` lists profile and skill names (no skill text, no memory) and starts a companion for each profile it lists.
+
+## One learner per place
+
+Keep one automatic learner per place: the automatic review in `like-hermes` and `ask-first`. `manual` is
+connection-only (no automatic review) and may run beside another learning plugin; the place's agents then see two
+sets of memory and skill tools. Never run two automatic learners in one place.
+
+## Tools and commands
+
+Agents get these tools where the place's offer allows them: `hermes_bridge__skill_read`,
+`hermes_bridge__skill_change`, `hermes_bridge__memory_change`, `hermes_bridge__memory_call` and
+`hermes_bridge__history_search`.
+
+Two slash commands: `/learn <source>` creates a skill from a source the person names, and `/refine` reviews this
+conversation now (in every mode).
+
+## Waiting for approval
+
+In `ask-first` a change waits for a person's approval. The people who may approve there (Editor at the place whose
+settings thing it is) get one notice in their Pi Roam Inbox: one notice per place, however many changes wait. Its card
+counts the place's waiting changes live and links to the change log, where approving and rejecting stay. The notice
+names no memory or skill text and no skill name. It is Pi Roam's own Inbox request, so the plugin needs no alert
+plugin.
+
+The server keeps the notice right on its own (`hermes-bridge.notice` is its word on which notice to close): one open
+notice while changes wait with the bridge on, none when nothing waits (approved, rejected, the bridge turned off, the
+place removed). It reconciles at start, on every change, setting and decision, and every 5 s as a safety net, so a
+notice is raised again when one closed or expired while a change still waits. The page closes only the notice the
+server names, as the signed-in person; that answer grants nothing.
+
+## What read-only does not cover
+
+It is a rule of this plugin's tools at one place. It doesn't bind Hermes's own agents and curator, an agent's shell, or
+another place that connects the same profile without the flag. A setting below is its own: making a setting above
+stricter (read-only, mode, provider tools) does not reach a child setting that overrides it. An agent with Admin can
+delete a place's setting, and its flags go with it.
+
+## Text and history
+
+Memory and skills are Hermes's own files, changed through its memory interface and its skills files. The change log
+shows running, waiting and recent changes; a waiting change is approved or refused there, and a saved text change can
+be undone. Review notes say what a review saved and what it cost.
+
+## What is not protected
+
+- Not a security boundary. An agent keeps its own tools (shell, files) and can read or change anything those allow
+  in the profile's folder, Hermes's memory and skill files included. The text checks, approvals, history and
+  read-only flags cover only changes made through this plugin's tools.
+- A read-only flag belongs to one place's setting and covers only this bridge there: another place on the same profile
+  without it can change the skill, and Hermes's own agents and curator are not bound by it.
+- A setting below another is its own: making the one above stricter does not reach it.
+- An agent with Admin at a place can delete or move its setting, or show a disabled one again, and so make the place
+  follow a looser setting. Pi Roam has no way for a plugin to keep that to people.
+- Skill files are checked as text only; nothing checks what a script does when it is run later.
+- Recall returns whatever the profile's memory provider returns, and it enters the prompt as it is.
+
+## Limits
+
+- Hermes Agent only: there is no local backend and no fallback.
+- One main profile per place; skills of other profiles are listed one by one.
+- A chosen review model works only if the session already uses it (its own model, or a conversation's or subagent's):
+  Pi Roam gives a session's worker no other. Otherwise the review runs on the conversation's model and its note says so.
+- The prompt section is fixed for a conversation once built; recall runs once per person message and waits at most
+  500 ms. The prompt section and the tools wait up to 8 s, so the first request has them also when Hermes has to start.
+  When Hermes fails or does not answer in that time, only that first request waits: later ones wait 500 ms (also in new
+  conversations of the place) until a load succeeds, and show a loading line.
+- A skill change patches text in a skill that exists and was read in the same task; creating a skill is `/learn`'s
+  job. Undo works on text changes; a removed or overwritten file that is not text cannot be undone.
+- Reviews start after 10 person messages or 10 tool results since the last one (`like-hermes` and `ask-first`), run
+  at most 16 steps, and wait for approval before saving memory in `ask-first`; `manual` starts no review, while
+  `/refine` works in every mode. A review never starts another review.
+- Not included: a local backend, curation screens, skill merging, a timeline, import/export, and two backends side
+  by side.

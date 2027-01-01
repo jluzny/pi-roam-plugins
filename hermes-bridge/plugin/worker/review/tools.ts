@@ -1,0 +1,319 @@
+// The review's tools: `skill_read`, `skill_change` and `memory_add` (add only; memory file or `_remember` provider).
+// Calls go through `callRemote` with origin "review" and the review step's tool key; a rejected call returns `rejected`.
+
+import type { Context } from "@earendil-works/pi-roam/v1";
+import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import type { Json, Reason, SkillChange, Target } from "../../interface.ts";
+import { callRemote } from "../remote.ts";
+
+export type ReviewSetup = {
+	readonly automatic: boolean;
+	readonly model: ModelChoice | null;
+	readonly text: string;
+	readonly files: readonly Target[];
+	readonly remember: string | null;
+	readonly rememberArg?: string | null;
+};
+
+export type ReviewChange = {
+	readonly id: string;
+	readonly part: "memory" | "skills" | "provider";
+	readonly name: string | null;
+	readonly scripts: string[];
+	readonly status: "saved" | "waiting" | "rejected";
+};
+
+export type ReviewToolResult = {
+	readonly ok: boolean;
+	readonly model: Json;
+	readonly change?: ReviewChange;
+	readonly saved?: boolean;
+	readonly rejected?: boolean;
+	readonly message?: string;
+};
+
+export function readKey(name: string, file?: string): string {
+	return `${name}\0${file === undefined || file === "SKILL.md" ? "SKILL.md" : file}`;
+}
+
+export function readKeyOf(call: { readonly arguments?: unknown }): string {
+	const args = recordOf(call.arguments);
+	return readKey(
+		typeof args.name === "string" ? args.name : "",
+		typeof args.file === "string" ? args.file : undefined,
+	);
+}
+
+/** The argument name the allowed `_remember` tool's parameter schema uses for the text. */
+export function rememberArgument(
+	tools: readonly { readonly name: string; readonly parameters: unknown }[],
+): string | null {
+	const tool = tools.find((entry) => entry.name.endsWith("_remember"));
+	if (tool === undefined) return null;
+	const schema = recordOf(tool.parameters);
+	const properties = recordOf(schema.properties);
+	const keys = Object.keys(properties);
+	const required = Array.isArray(schema.required)
+		? schema.required.filter((key): key is string => typeof key === "string" && key in properties)
+		: [];
+	const order = [
+		...new Set([
+			...required,
+			...("content" in properties ? ["content"] : []),
+			...("text" in properties ? ["text"] : []),
+			...keys,
+		]),
+	];
+	const plain = (key: string): boolean => {
+		const property = recordOf(properties[key]);
+		return (property.type === undefined || property.type === "string") && property.enum === undefined;
+	};
+	return order.find(plain) ?? order.find((key) => recordOf(properties[key]).type === "string") ?? order[0] ?? "text";
+}
+
+export const REVIEW_TOOLS = [
+	{
+		name: "skill_read",
+		description:
+			"Reads one chosen skill, or one of its support files, as it is now. A patch of a skill or file needs a " +
+			"successful read of that skill or file in this review first. Answers `{ ok, content, files }`.",
+		parameters: {
+			type: "object",
+			properties: {
+				name: { type: "string", description: "The skill's name, as the current state lists it." },
+				file: {
+					type: "string",
+					description: "A support file such as references/notes.md; leave out for SKILL.md.",
+				},
+			},
+			required: ["name"],
+			additionalProperties: false,
+		},
+	},
+	{
+		name: "skill_change",
+		description:
+			"Changes one chosen skill as one call, all or nothing: `create` a new skill (with `content`), `patch` the " +
+			"skill's text or a `file` (`old` copied exactly, replaced by `text`), `write-file` a file, or `remove-file` " +
+			"a file. Put a new skill and all its files into one call. Answers `{ ok, kind, id }`: `saved`, `waiting` " +
+			"for a person's approval, or `rejected`.",
+		parameters: {
+			type: "object",
+			properties: {
+				changes: {
+					type: "array",
+					description: "All changes of one skill, in order.",
+					items: {
+						type: "object",
+						properties: {
+							do: { type: "string", enum: ["create", "patch", "write-file", "remove-file"] },
+							name: { type: "string" },
+							category: { type: "string" },
+							content: { type: "string" },
+							file: { type: "string" },
+							old: { type: "string" },
+							text: { type: "string" },
+						},
+						required: ["do", "name"],
+						additionalProperties: false,
+					},
+				},
+			},
+			required: ["changes"],
+			additionalProperties: false,
+		},
+	},
+	{
+		name: "memory_add",
+		description:
+			"Adds one short entry to memory. It can only add; it cannot change or remove an entry. `target` is " +
+			"`memory` or `user` when the profile has memory files; when it has none, the entry goes to the profile's " +
+			"memory provider instead. Answers `{ ok, kind, id? }`.",
+		parameters: {
+			type: "object",
+			properties: {
+				text: { type: "string", description: "The entry to add." },
+				target: {
+					type: "string",
+					enum: ["memory", "user"],
+					description: "Which memory file, when there are files.",
+				},
+			},
+			required: ["text"],
+			additionalProperties: false,
+		},
+	},
+];
+
+function recordOf(value: unknown): Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value)
+		? (value as Record<string, unknown>)
+		: {};
+}
+
+function fail(answer: { readonly reason: Reason; readonly message: string }): ReviewToolResult {
+	return { ok: false, model: { ok: false, reason: answer.reason, message: answer.message } };
+}
+
+function failure(reason: Reason, message: string): ReviewToolResult {
+	return fail({ reason, message });
+}
+
+function changed(
+	id: string,
+	part: ReviewChange["part"],
+	name: string | null,
+	scripts: string[],
+	status: ReviewChange["status"],
+): ReviewToolResult {
+	return { ok: true, model: { ok: true, kind: status, id }, saved: true, change: { id, part, name, scripts, status } };
+}
+
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+function scriptsOf(changes: readonly SkillChange[]): string[] {
+	const scripts = new Set<string>();
+	for (const change of changes) {
+		if ("file" in change && typeof change.file === "string" && change.file.startsWith("scripts/"))
+			scripts.add(change.file);
+	}
+	return [...scripts];
+}
+
+function parseSkillChanges(raw: unknown): SkillChange[] | string {
+	if (!Array.isArray(raw) || raw.length === 0) return "changes must be a non-empty array";
+	const changes: SkillChange[] = [];
+	for (const item of raw) {
+		const e = recordOf(item);
+		const doValue = typeof e.do === "string" ? e.do : "";
+		const name = typeof e.name === "string" ? e.name : "";
+		if (name.trim() === "") return "each change needs a skill name";
+		if (doValue === "create") {
+			if (typeof e.content !== "string") return "create needs content";
+			const category = typeof e.category === "string" && e.category !== "" ? e.category : undefined;
+			changes.push({ do: "create", name, ...(category === undefined ? {} : { category }), content: e.content });
+		} else if (doValue === "patch") {
+			if (typeof e.old !== "string" || typeof e.text !== "string") return "patch needs old and text";
+			const file = typeof e.file === "string" && e.file !== "" ? e.file : undefined;
+			changes.push({ do: "patch", name, ...(file === undefined ? {} : { file }), old: e.old, text: e.text });
+		} else if (doValue === "write-file") {
+			if (typeof e.file !== "string" || e.file === "" || typeof e.content !== "string") {
+				return "write-file needs file and content";
+			}
+			changes.push({ do: "write-file", name, file: e.file, content: e.content });
+		} else if (doValue === "remove-file") {
+			if (typeof e.file !== "string" || e.file === "") return "remove-file needs file";
+			changes.push({ do: "remove-file", name, file: e.file });
+		} else {
+			return `unknown skill_change do "${doValue}"`;
+		}
+	}
+	return changes;
+}
+
+export async function executeReviewTool(
+	call: { readonly name: string; readonly arguments?: unknown },
+	tool: {
+		readonly conversation: string;
+		readonly toolCall: string;
+		readonly setup: ReviewSetup;
+		readonly reads: Set<string>;
+		readonly context: Context;
+	},
+): Promise<ReviewToolResult> {
+	const args = recordOf(call.arguments);
+	const conversation = tool.conversation;
+	try {
+		if (call.name === "skill_read") {
+			const name = typeof args.name === "string" ? args.name : "";
+			if (name.trim() === "") return failure("invalid", "skill_read needs a skill name");
+			const file = typeof args.file === "string" && args.file !== "" ? args.file : undefined;
+			const answer = await callRemote(
+				"skillRead",
+				{ conversation, name, ...(file === undefined ? {} : { file }) },
+				tool.context,
+			);
+			if (!answer.ok) return fail(answer);
+			tool.reads.add(readKey(name, file));
+			return { ok: true, model: { ok: true, content: answer.content, files: [...answer.files] } };
+		}
+		if (call.name === "skill_change") {
+			const changes = parseSkillChanges(args.changes);
+			if (typeof changes === "string") return failure("invalid", changes);
+			const created = new Set(changes.filter((change) => change.do === "create").map((change) => change.name));
+			for (const change of changes) {
+				if (change.do === "create") continue;
+				if (change.do === "patch") {
+					if (tool.reads.has(readKey(change.name, change.file))) continue;
+					const where =
+						change.file === undefined ? `skill "${change.name}"` : `"${change.name}" file "${change.file}"`;
+					return failure("refused", `Read ${where} with skill_read before changing it in this review.`);
+				}
+				if (created.has(change.name)) continue;
+				if (tool.reads.has(readKey(change.name)) || tool.reads.has(readKey(change.name, change.file))) continue;
+				return failure(
+					"refused",
+					`Read skill "${change.name}" or file "${change.file}" with skill_read before changing it in this review.`,
+				);
+			}
+			const answer = await callRemote(
+				"skillChange",
+				{ conversation, toolCall: tool.toolCall, origin: "review", changes },
+				tool.context,
+			);
+			if (!answer.ok) return fail(answer);
+			return changed(answer.id, "skills", changes[0]?.name ?? null, scriptsOf(changes), answer.kind);
+		}
+		if (call.name === "memory_add") {
+			if ("old" in args || "changes" in args || ("do" in args && args.do !== "add")) {
+				return failure("refused", "memory_add can only add one entry; it cannot patch or remove an entry.");
+			}
+			const text = typeof args.text === "string" ? args.text : "";
+			if (text.trim() === "") return failure("invalid", "memory_add needs non-empty text");
+			if (tool.setup.files.length === 0) {
+				const remember = tool.setup.remember;
+				if (remember === null)
+					return failure("unsupported", "This profile has no memory file and no remember tool.");
+				const field = tool.setup.rememberArg ?? "text";
+				const answer = await callRemote(
+					"providerCall",
+					{ conversation, toolCall: tool.toolCall, origin: "review", name: remember, args: { [field]: text } },
+					tool.context,
+				);
+				if (!answer.ok) return fail(answer);
+				if (answer.kind === "done") {
+					return {
+						ok: true,
+						model: { ok: true, kind: "done", value: answer.value },
+						saved: true,
+						change: { id: tool.toolCall, part: "provider", name: null, scripts: [], status: "saved" },
+					};
+				}
+				return changed(answer.id, "provider", null, [], answer.kind);
+			}
+			const target =
+				typeof args.target === "string" ? args.target : tool.setup.files.includes("memory") ? "memory" : "user";
+			if (target !== "memory" && target !== "user") return failure("invalid", "target must be memory or user");
+			if (!tool.setup.files.includes(target)) {
+				return failure("unsupported", `Memory file "${target}" is not available for this profile.`);
+			}
+			const answer = await callRemote(
+				"memoryChange",
+				{ conversation, toolCall: tool.toolCall, origin: "review", target, changes: [{ do: "add", text }] },
+				tool.context,
+			);
+			if (!answer.ok) return fail(answer);
+			return changed(answer.id, "memory", null, [], answer.kind);
+		}
+		return failure(
+			"refused",
+			`Unknown tool "${call.name}"; only skill_read, skill_change and memory_add are available.`,
+		);
+	} catch (error) {
+		if (tool.context.abortSignal?.aborted === true) throw error;
+		const message = `Remote call failed: ${errorText(error)}`;
+		return { ok: false, rejected: true, message, model: { ok: false, reason: "refused", message } };
+	}
+}

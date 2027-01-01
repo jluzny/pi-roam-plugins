@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "test.model-code",
+	"version": "0.0.0",
+	"title": "Request code for the faux model provider",
+	"description": "Test only: gives the providers plugin's worker the request code of the test model provider's kind."
+}

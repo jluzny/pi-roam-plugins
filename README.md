@@ -1,6 +1,6 @@
 # Pi Roam plugins
 
-Nine plugins for [Pi Roam](https://pi.dev/roam): get told when an agent needs you, let work go on after a usage limit,
+Ten plugins for [Pi Roam](https://pi.dev/roam): get told when an agent needs you, let work go on after a usage limit,
 and see your project's plan beside the chat.
 
 ## The plugins
@@ -102,6 +102,18 @@ Write your own answer under the choices of an agent's question: in the card, its
 
 </td>
 </tr>
+<tr>
+<td width="300"><a href="hermes-bridge/plugin/README.md"><img src="docs/images/hermes-bridge.png" width="280" alt="Connected to a Hermes profile, changes ask first"></a></td>
+<td>
+
+**[Hermes](hermes-bridge/plugin/README.md)**
+
+Agents use a Hermes Agent profile's memory and skills, and what they learn goes back, with your approval.
+
+*Needs Hermes Agent on Pi's machine. Installed separately.*
+
+</td>
+</tr>
 </table>
 
 Press a picture for more. The plugins don't depend on each other: use all of them or only a few. The pictures show an
@@ -118,7 +130,8 @@ Pi's computer:
 pi-roam plugin install https://github.com/jluzny/pi-roam-plugins
 ```
 
-This adds all nine. Turn off the ones you don't want on the **Plugins** page.
+This adds nine of them: all but **Hermes**, which you install from a clone, as [its page](hermes-bridge/plugin/README.md)
+says. Turn off the ones you don't want on the **Plugins** page.
 
 > [!IMPORTANT]
 > Plugins run with the same rights as Pi itself. Look through the code before you install it, here and anywhere else.
@@ -141,6 +154,8 @@ Several of these are other people's work, some with changes made here:
 - **Web tools** by [Irfan Sofyana Putra](https://github.com/irfansofyana/my-pi-roam)
 - **Maki memory** is a port of the memory plugin in Tony Solomonik's [maki](https://github.com/tontinton/maki).
 - **Free answer** by [Mirko Bozzetto](https://github.com/mirkobozzetto/pi-roam-setup).
+- **Hermes** adapts its review prompt and `/learn` guide from
+  [Hermes Agent](https://github.com/NousResearch/hermes-agent) by Nous Research (MIT).
 - **Agent switcher** builds on [Dan Bachelder's threads](https://github.com/dbachelder/pi-roam-threads).
 
 If you made one of these and want something credited differently, open a pull request.

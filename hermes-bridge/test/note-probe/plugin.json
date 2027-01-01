@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "hermes-bridge.note-probe",
+	"version": "0.1.0",
+	"title": "Review note probe",
+	"description": "A test page root that draws the review note of the Hermes bridge plugin, for screenshots.",
+	"icon": "menu_book"
+}

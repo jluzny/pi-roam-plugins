@@ -1,0 +1,96 @@
+# Hermes
+
+A [Hermes Agent](https://github.com/NousResearch/hermes-agent) profile's memory and skills for Pi Roam's agents. What
+they learn goes back into Hermes, and with "Ask first" you approve it before it is saved.
+
+![The Hermes setting of a place: connected to a profile, changes ask first, only chosen skills](docs/screenshot.png)
+
+## What you get
+
+- Each place (a project, or all of Pi) is connected to one Hermes profile, or to none. Nothing is connected until you
+  choose.
+- Agents see the profile's memory and the skills you tick, can read and change those skills, change memory, use the
+  memory provider's tools and search the profile's past sessions.
+- After a while a review looks at the conversation and proposes what to remember or how to improve a skill. `/refine`
+  asks for a review now; `/learn <source>` makes a skill from files, a link or what you just did.
+- Changes are listed with who made them, and saved text changes can be undone.
+
+## What you need
+
+- Pi Roam 1.12 or newer, with Node.js 26.15.1 or newer.
+- Hermes Agent on the same machine as Pi, with `hermes` on the `PATH` of the process that runs Pi (or
+  `HERMES_BRIDGE_HERMES` set to the program).
+- A clone of this repository, for the plugin and its Hermes companion.
+
+## Install
+
+1. Give each Hermes profile you want to share the companion, a small Hermes plugin. For the default profile, from the
+   clone:
+
+   ```sh
+   mkdir -p ~/.hermes/plugins
+   cp -r hermes-bridge/companion/pi-roam-bridge ~/.hermes/plugins/
+   hermes plugins enable pi-roam-bridge
+   ```
+
+   For a profile of your own named `<name>`, copy to `~/.hermes/profiles/<name>/plugins/` and run
+   `hermes -p <name> plugins enable pi-roam-bridge`. A running Hermes gateway needs no restart.
+
+2. Install the plugin:
+
+   ```sh
+   pi-roam plugin install "$PWD/hermes-bridge/plugin"
+   ```
+
+3. Open the **Hermes** setting in Pi's settings (or add one to a project), pick a profile and press **Connect**.
+   Connecting a profile needs the right to work on Pi's machine, as anyone who may do that can read its files anyway.
+
+To update, pull the clone, copy the companion again and apply the change in Pi.
+
+## Settings
+
+| Setting | Choices |
+| --- | --- |
+| Profile | the default profile or a named one; disconnect to turn Hermes off here |
+| Mode | **Ask first** (default), **Like Hermes** or **Manual**, explained below |
+| Skills | only the ticked ones (default: none), or all of the profile's; other profiles' skills can be ticked too; each can be read-only |
+| Memory provider tools | the provider's remember, recall, update and forget by default, or your own choice |
+| Review model | the conversation's model, or another one the session already uses |
+
+The modes:
+
+- **Ask first:** changes to memory and skills wait for your approval. Recall runs without asking.
+- **Like Hermes:** changes are saved at once. Changes to the text of memory and skills can be undone; the memory
+  provider's tools (such as remember, update and forget) run at once and **have no Undo**. A review's rewrites and
+  removals of memory, and its provider tools other than remember and recall, still wait for you.
+- **Manual:** changes wait for approval as in **Ask first**, and there is no automatic review. Agents are also told to
+  change things only when you ask; that is an instruction to them, not a lock.
+
+Agents get tools to read and change skills and memory, and, with Admin on a place, to set Hermes up there. They can
+never approve a change, and those setup tools can't loosen a setting. An agent with Admin can still delete or move a
+setting, or show a disabled one again, which can leave a looser one in effect. The exact rules are in
+[how it works](docs/how-it-works.md).
+
+## Good to know
+
+- **It is not a security boundary.** An agent with a shell or file tools can read and change the profile's files
+  directly. Approval, checks, history and read-only cover only changes made through this plugin.
+- **The review model limit:** a session can only use a model it already uses (its own, or one of a conversation or
+  subagent of it). With any other choice the review runs on the conversation's model, and its note says so.
+- The profile's memory and recalled notes go into the prompt of the model in use, and a review sends it the
+  conversation. A review costs tokens.
+- **Each message you send goes to the profile's memory provider** for recall, if the profile has one. A provider may be
+  a cloud service.
+- **Search of the profile's past sessions is on** for every connected place, in every mode; no setting turns it off.
+  What it finds goes to the model in use.
+- A skill change changes the profile's skill everywhere it is used, Hermes included. Scripts run only when an agent
+  runs them, from the profile's folder, on Pi's machine.
+- Hermes must be on Pi's machine. There is no local backend and no fallback when Hermes is not there.
+- Keep one automatic learner per place: don't run another memory-learning plugin beside **Ask first** or **Like Hermes**.
+
+Tested on Linux with Pi Roam 1.12.0, Node.js 26.15.1, Hermes Agent 1.0.8 and the Mnemosyne memory provider 0.7.7.
+
+## Credit
+
+The review prompt and the `/learn` guide are adapted from [Hermes Agent](https://github.com/NousResearch/hermes-agent)
+by Nous Research (MIT, notice in [NOTICE.md](NOTICE.md)).

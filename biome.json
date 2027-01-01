@@ -23,6 +23,17 @@
 			"assist": {
 				"enabled": false
 			}
+		},
+		{
+			"includes": ["hermes-bridge/plugin/interface.ts", "hermes-bridge/test/scenarios.ts"],
+			"linter": {
+				"rules": {
+					"complexity": { "noBannedTypes": "off" },
+					"suspicious": { "noExplicitAny": "off" },
+					"correctness": { "noUnusedVariables": "off" },
+					"style": { "useTemplate": "off" }
+				}
+			}
 		}
 	]
 }

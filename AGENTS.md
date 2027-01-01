@@ -64,6 +64,14 @@ Ordinary folders, linked to their upstream's history. Keep their `LICENSE` (the 
   root README (`docs/images/<name>.png`, 640x480). They show invented data, in the light theme, and have alt text.
 - In subtrees keep upstream's README, but for the picture, unless ours differs a lot: each change makes merges harder.
 - `mnemosyne/` is retired: kept for its history and tests, not in `chord.plugins`, so no Pi installs it.
+- `hermes-bridge/` is on purpose not in `chord.plugins`: a listed plugin loads on every machine that takes the next pin,
+  with or without Hermes, and on a machine that already has a local copy of the same name it clashes (Pi refuses both).
+  Install it from a folder, `hermes-bridge/plugin`. Its name stays `hermes-bridge` (no `local.`): stored settings
+  belong to that name.
+- `hermes-bridge` tests: its `test/*.test.ts` run with the others; those that need Hermes skip there and run only in
+  `hermes-bridge/sandbox/run.sh` (needs bubblewrap and Hermes's source, `HERMES_SRC`). Its guard also needs a running
+  Pi Roam server and a running Hermes process on the machine, and fails without them: it checks the run didn't disturb
+  them. Its component tests run from its folder: `./test.sh test/component/*.test.tsx`.
 - After a Pi Roam update look first at `switcher`, which reads marks in Pi's own page.
 
 ## Setup
