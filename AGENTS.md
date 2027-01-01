@@ -44,8 +44,9 @@ Ordinary folders, linked to their upstream's history. Keep their `LICENSE` (the 
 | `web-tools/plugin/` | <https://github.com/irfansofyana/my-pi-roam> `plugins/web-tools/` (name stays `web-tools`) |
 | `compaction/` | <https://github.com/jan-bures/pi-roam-plugins> `compaction/` |
 | `plan-openspec/plugin/` | <https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins> `openspec-view/` (plugin name is `local.plan-openspec`) |
+| `free-answer/plugin/` | <https://github.com/mirkobozzetto/pi-roam-setup> `free-answer/` |
 
-- From upstream: `scripts/upstream.sh alerts|compaction|openspec|tasks|web-tools`, on a clean tree; then resolve, check and test.
+- From upstream: `scripts/upstream.sh alerts|compaction|free-answer|openspec|tasks|web-tools`, on a clean tree; then resolve, check and test.
 - Never squash or rebase away the link and upstream merge commits: they are the next update's base.
 - Commit general fixes apart from our own (IBKR or owner-specific) changes, so they can go upstream.
 - To upstream: `git format-patch --relative=<folder>`, then `git am --directory=<upstream folder>` in a GitHub fork of

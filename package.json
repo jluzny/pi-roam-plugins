@@ -12,6 +12,7 @@
 			"alerts/plugin",
 			"auto-resume/plugin",
 			"compaction/plugin",
+			"free-answer/plugin",
 			"maki-memory/plugin",
 			"plan-openspec/plugin",
 			"switcher/plugin",
@@ -34,7 +35,7 @@
 		"test": "npm run test:server && npm run test:page",
 		"test:unit": "./scripts/test.sh --unit",
 		"test:file": "./scripts/test.sh",
-		"test:server": "PI_ROAM_BROWSER_TESTS= ./heavy.sh node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-concurrency=3 --test-timeout=240000 \"*/test/*.test.ts\" \"plan-openspec/plugin/test/*.test.ts\" \"tasks/plugin/test/*.test.ts\" \"web-tools/plugin/test/*.test.ts\"",
+		"test:server": "PI_ROAM_BROWSER_TESTS= ./heavy.sh node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-concurrency=3 --test-timeout=240000 \"*/test/*.test.ts\" \"free-answer/plugin/test/*.test.ts\" \"plan-openspec/plugin/test/*.test.ts\" \"tasks/plugin/test/*.test.ts\" \"web-tools/plugin/test/*.test.ts\"",
 		"test:page": "./heavy.sh node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/page --test --test-concurrency=3 --test-timeout=240000 \"*/test/*.test.tsx\" \"plan-openspec/plugin/test/*.test.tsx\" \"tasks/plugin/test/*.test.tsx\"",
 		"test:browser": "./scripts/test.sh --browser"
 	}

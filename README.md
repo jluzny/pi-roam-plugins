@@ -1,6 +1,6 @@
 # Pi Roam plugins
 
-Eight plugins for [Pi Roam](https://pi.dev/roam): get told when an agent needs you, let work go on after a usage limit,
+Nine plugins for [Pi Roam](https://pi.dev/roam): get told when an agent needs you, let work go on after a usage limit,
 and see your project's plan beside the chat.
 
 ## The plugins
@@ -92,6 +92,16 @@ Project notes that agents keep between sessions, shared with [maki](https://gith
 
 </td>
 </tr>
+<tr>
+<td width="300"><a href="free-answer/plugin/README.md"><img src="docs/images/free-answer.png" width="280" alt="A question with two choices, and a field for another answer"></a></td>
+<td>
+
+**[Free answer](free-answer/plugin/README.md)**
+
+Write your own answer under the choices of an agent's question: in the card, its sheet and the Inbox.
+
+</td>
+</tr>
 </table>
 
 Press a picture for more. The plugins don't depend on each other: use all of them or only a few. The pictures show an
@@ -108,7 +118,7 @@ Pi's computer:
 pi-roam plugin install https://github.com/jluzny/pi-roam-plugins
 ```
 
-This adds all eight. Turn off the ones you don't want on the **Plugins** page.
+This adds all nine. Turn off the ones you don't want on the **Plugins** page.
 
 > [!IMPORTANT]
 > Plugins run with the same rights as Pi itself. Look through the code before you install it, here and anywhere else.
@@ -130,6 +140,7 @@ Several of these are other people's work, some with changes made here:
 - **Task list** by [Shariq Riaz](https://github.com/shariqriazz/pi-roam-power-pack)
 - **Web tools** by [Irfan Sofyana Putra](https://github.com/irfansofyana/my-pi-roam)
 - **Maki memory** is a port of the memory plugin in Tony Solomonik's [maki](https://github.com/tontinton/maki).
+- **Free answer** by [Mirko Bozzetto](https://github.com/mirkobozzetto/pi-roam-setup).
 - **Agent switcher** builds on [Dan Bachelder's threads](https://github.com/dbachelder/pi-roam-threads).
 
 If you made one of these and want something credited differently, open a pull request.
