@@ -20,8 +20,7 @@ person's message, so the failed run's first entry stays the same.
 For other providers, and when an endpoint does not answer, a stated reset in the error text is used if there is one
 (OpenCode Go's "resets in 18d 12h", Codex's "Try again in ~N min", a `resets_at` or `resets_in_seconds` field, and
 Radius's text). Otherwise it waits 5, 15, 30, then 60 minutes. While an endpoint reports a window still closed without its own reset, a
-reset stated in the error text that is still ahead is kept, looked at hourly, and counts no attempt (a change from the
-first design, which would have spent the attempts and blocked after about six hours). Billing, credit and
+reset stated in the error text that is still ahead is kept, looked at hourly, and counts no attempt. Billing, credit and
 authentication errors are never resumed; nor is a provider with a custom base URL contacted for usage. Other 4xx
 responses, context-length and content-policy errors, invalid requests, TLS certificate errors and runs cancelled or
 aborted by a person are never resumed; an unclear text is never resumed. When a TLS certificate error reaches the
@@ -77,7 +76,7 @@ window has a usable percent is **no known limits in the answer** in Settings and
 ## One alert per failure, with Alerts
 
 When **Alerts** is installed and on, a usage limit alerts once instead of once per retry; overloads, server errors and
-dropped connections alert as today. **Paused until 02:00** is added only for a limit, when the error text states a
+dropped connections alert as they do without auto-resume. **Paused until 02:00** is added only for a limit, when the error text states a
 reset time. An automatic retry that fails again without doing any work is silent only when it fails the same kind as
 the failure just announced (limit after limit, overload after overload, trouble after trouble); a retry that hits
 another kind alerts. A resumed run that worked, a person's Resume now (also when an earlier automatic note was left),
@@ -87,8 +86,10 @@ model's limit, another kind of failure, or a limit with no stated reset does. Wh
 or a worker out of reach) one alert says **Stopped: couldn't resume; needs you**. A finished run after a resume gets the
 normal **Finished** alert, and any failure for another reason alerts as it does without auto-resume, except that an
 overload or trouble give-up sends only the Stopped alert. With Alerts absent or off, or with auto-resume switched off,
-alerts are unchanged. Auto-resume imports Alerts' contract file by relative path (bundled as its own copy; the
-contract binds by name and version), so it needs no npm dependency and Alerts stays optional at runtime.
+alerts are unchanged. Auto-resume keeps its own copy of Alerts' notice contract (`alerts-notice.ts`), so it needs no
+dependency and Alerts stays optional at runtime. A contract binds by name, version and fingerprint, so the copy must stay
+exact: `test/package.test.ts` checks it against Alerts' own contract. Should Alerts change its notice, released copies
+no longer match it, their sends fail, and Alerts' own alert comes at every retry.
 
 Alerts records an event key before its lookups and the run key only just before pushing, and never retries a push
 that failed; auto-resume follows that. If a lookup fails, the run key stays open and the worker's own alert arrives. If

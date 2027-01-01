@@ -14,7 +14,11 @@ export const TestEndpoints = alertsPlugin.registry<ExtraEndpoints, ExtraEndpoint
 /** The name this plugin's maker declares: for another plugin's optional check that alerts is installed and on. */
 export const ALERTS_PLUGIN_NAME = alertsPlugin.name;
 
-/** What another plugin's server code may tell alerts: a session event to send, or an event key to keep quiet. */
+/**
+ * What another plugin's server code may tell alerts: a session event to send, or an event key to keep quiet.
+ * Another plugin keeps a copy and binds to it by name, version and fingerprint: never edit this v1; add a version
+ * with `evolve`.
+ */
 export const Notice = alertsPlugin.local("notice", {
 	version: 1,
 	params: {},

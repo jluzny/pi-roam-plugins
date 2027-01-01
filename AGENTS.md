@@ -34,8 +34,8 @@ entry pinned to a full commit. A git source loads every plugin its repository li
 - In a fork, keep general fixes in their own commits on a branch; keep the licence.
 
 ### Subtrees here
-Ordinary folders, linked to their upstream's history. Keep their `LICENSE` (the root one covers `alerts` and
-`compaction`).
+Ordinary folders, linked to their upstream's history. Keep their `LICENSE` (the root one covers `compaction`; Alerts has a
+copy of it in its folder for its own repository).
 
 | Folder | Upstream repository and folder |
 | --- | --- |
@@ -53,6 +53,56 @@ Ordinary folders, linked to their upstream's history. Keep their `LICENSE` (the 
   the upstream repository (made at the first pull request). Nothing is sent without the owner's yes.
 - openspec's server tests need a real `openspec` on `PATH`: mise's shim has no version in temporary folders.
   `PATH=$(dirname "$(cd <project> && mise which openspec)"):$PATH`.
+
+## Auto-resume's own repository
+`auto-resume/plugin/` is also the root of <https://github.com/jluzny/pi-roam-auto-resume>, installed from GitHub. Its
+README is the new repository's front page: links in it and in `docs/` stay inside the plugin folder, and its pictures
+live in `auto-resume/plugin/docs/`. Its tests and development stay here and need Alerts.
+
+- The plugin folder stands alone: nothing in it imports outside it, and it keeps its own copy of Alerts' notice contract
+  (`alerts-notice.ts`, which binds by name, version and fingerprint: never edit `Notice` v1; add a version with
+  `evolve`). `auto-resume/test/package.test.ts` guards both, and that `package.json`, `plugin.json` and
+  `CHANGELOG.md` agree.
+- Never install both it and the collection on one Pi: Pi refuses the second one (the whole collection if that is the
+  second).
+- A release, by hand, from a clean, pushed `main` here:
+  1. Set the version in `auto-resume/plugin/package.json` and `plugin.json`, add the `CHANGELOG.md` entry, run the tests,
+     commit, push.
+  2. `S=$(git subtree split --prefix=auto-resume/plugin)`
+  3. `git push https://github.com/jluzny/pi-roam-auto-resume.git $S:refs/heads/main $S:refs/tags/v0.2.0` (the tag is
+     `v` and the version just set)
+  4. Install it from GitHub on a throwaway Pi.
+- The split takes a second, and a later split fast-forwards an earlier one, so never force-push. Push only releases
+  there: an install without `@v<version>` follows `main`.
+- `package.json` keeps `private: true` until npm day: then remove it and run `npm publish` in the plugin folder.
+
+## Alerts' own repository
+`alerts/plugin/` is also the root of <https://github.com/jluzny/pi-roam-alerts>, installed from GitHub. It is Jan Bureš's
+plugin (MIT, keep his `LICENSE`), with the changes made here listed in its README. Its tests and development stay here.
+
+- Its plugin name is `jluzny.alerts` (the collection's copy too): its service worker lives under
+  `/x/jluzny.alerts/push/`, its settings thing and store are named after it, and Auto-resume's `alerts-notice.ts` binds
+  to that name. Renaming it again starts its devices and settings afresh.
+- The folder stands alone: nothing in it imports outside it, and `alerts/test/package.test.ts` guards that, the links,
+  the manifests and the licence. Its README is the new repository's front page.
+- Don't install it beside the collection or beside Jan Bureš's original: the collection's copy is refused (the whole
+  collection when the collection is the second), but his original has another name, so it and this one would both run.
+- `alerts/` stays the git subtree of <https://github.com/jan-bures/pi-roam-plugins>: change as little as possible there
+  so `scripts/upstream.sh alerts` merges cleanly, and resolve its `plugin.json`, `README.md` and `package.json` with
+  ours.
+- A release, by hand, from a clean, pushed `main` here — not `git subtree split`: `alerts/` is a subtree of another
+  repository, and the split of it would carry the whole collection's trees. Make one commit of the folder's tree alone,
+  with the previous release as its parent so the push fast-forwards:
+  1. Set the version in `alerts/plugin/package.json` and `plugin.json`, add the `CHANGELOG.md` entry, run the tests,
+     commit, push.
+  2. `P=$(git ls-remote https://github.com/jluzny/pi-roam-alerts.git refs/heads/main | cut -f1)` (empty for the first
+     release), then `R=$(git commit-tree HEAD:alerts/plugin ${P:+-p $P} -m "vX.Y.Z")` (`X.Y.Z` the version just set).
+  3. `git push https://github.com/jluzny/pi-roam-alerts.git $R:refs/heads/main $R:refs/tags/vX.Y.Z`
+  4. Install it from GitHub on a throwaway Pi.
+- Never force-push there: with the previous release as parent each push is a fast-forward. Push only releases: an
+  install without `@v<version>` follows `main`. `package.json` keeps `private: true` until npm day.
+- Peer range `^1.12.0`: Alerts was built and tried on Pi Roam 1.12; older releases were not tried. Auto-resume's stays
+  `^1.11.0`, which it was tried on.
 
 ## Documentation
 - `README.md` files are for people deciding whether to use a plugin and how: what it does for them, one picture, install,
@@ -89,7 +139,9 @@ Ordinary folders, linked to their upstream's history. Keep their `LICENSE` (the 
   (always `tsc --noEmit`; the root tsconfig already emits nothing).
 - Prefer no dependencies: Node has crypto, fetch, WebSocket and SQLite built in. If you truly need a package, put it in
   `<name>/plugin/package.json` and install it there with `--ignore-scripts`, and say so in your report.
-- `plugin.json` needs `version`; names are `local.<name>`, kebab case; `pi.` is refused.
+- `plugin.json` needs `version`; names are `local.<name>`, kebab case; `pi.` is refused. Two exceptions, because they are
+  also published on their own repositories and their stored settings belong to those names: Auto-resume is
+  `jluzny.auto-resume` and Alerts is `jluzny.alerts`.
 - `RequestId` and other ids may be type-only: `str<RequestId>()`. `invalid()` takes a fixed set of reasons (`"args"`).
 - A registry is read from an object's `self` (`contribute(host, id, (self) => …)`), never from the facet's setup.
 - Agent tools that only switch on and off: `toolSwitches`, `serveToolSwitches`, `switchedTools`, `switchesTools`,

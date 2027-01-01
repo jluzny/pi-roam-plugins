@@ -1,10 +1,37 @@
 {
-	"name": "pi-auto-resume",
-	"version": "0.1.0",
+	"name": "pi-roam-auto-resume",
+	"version": "0.2.0",
 	"private": true,
-	"type": "module",
+	"description": "Resumes a session's main agent after a usage limit, overload, server error or dropped connection.",
+	"keywords": [
+		"pi-roam-plugin",
+		"pi-roam",
+		"auto-resume",
+		"rate-limit"
+	],
+	"homepage": "https://github.com/jluzny/pi-roam-auto-resume#readme",
+	"bugs": "https://github.com/jluzny/pi-roam-auto-resume/issues",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/jluzny/pi-roam-auto-resume.git"
+	},
 	"license": "MIT",
+	"type": "module",
+	"files": [
+		"plugin.json",
+		"*.ts",
+		"*.tsx",
+		"*.module.css",
+		"docs",
+		"README.md",
+		"CHANGELOG.md",
+		"LICENSE",
+		"LICENSE-THIRD-PARTY"
+	],
+	"engines": {
+		"node": ">=26.15.1"
+	},
 	"peerDependencies": {
-		"@earendil-works/pi-roam": "^1.10.0"
+		"@earendil-works/pi-roam": "^1.11.0"
 	}
 }

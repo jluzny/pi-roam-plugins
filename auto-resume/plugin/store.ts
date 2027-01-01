@@ -38,8 +38,8 @@ import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { builtInKindOf, ModelId, ModelProvider, ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { ServerRuntime, Things, thingAs } from "@earendil-works/pi-roam/v1/server";
 import { CheckSchedule } from "@earendil-works/pi-roam/v1/server/providers";
-// Imported by relative path as a bundled copy; contracts still bind by name and version.
-import { ALERTS_PLUGIN_NAME, Notice } from "../../alerts/plugin/contract.server.ts";
+// A copy of Alerts' notice contract inside this folder, so it stands alone; contracts bind by name and version.
+import { ALERTS_PLUGIN_NAME, Notice } from "./alerts-notice.ts";
 import { parseTimeValue } from "./classify.ts";
 import { UsageSources } from "./contract.server.ts";
 import {

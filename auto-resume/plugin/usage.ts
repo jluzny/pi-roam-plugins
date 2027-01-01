@@ -11,7 +11,7 @@ import type { Reading } from "./rules.ts";
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
 /** The user agent every request names: this plugin, not a browser or an app. */
-export const USER_AGENT = "pi-roam-auto-resume/0.1";
+export const USER_AGENT = "pi-roam-auto-resume/0.2";
 
 /** The read budget of the ported readers. */
 const TIMEOUT_MS = 15_000;

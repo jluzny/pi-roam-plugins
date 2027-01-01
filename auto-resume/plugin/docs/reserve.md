@@ -96,7 +96,7 @@ are held is kept in memory only; the worker's `left` or the end of its gate obje
 | Case | What happens |
 | --- | --- |
 | A real limit first, then its resume meets the line | The resume is `sent` and the continued run is held; the paused row keeps its one try |
-| A real limit after release, or in an operational session | The existing auto-resume path, as today |
+| A real limit after release, or in an operational session | The existing auto-resume path |
 | Alerts | None while held. The usual Finished alert after a long run, waiting included |
 | Server restart during a hold | Held again about 3 s after the restart, then one answer, one user entry, no row |
 | Plugin apply that changes this plugin | One request per held conversation goes out; the next is held by the new code |

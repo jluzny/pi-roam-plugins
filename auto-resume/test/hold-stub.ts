@@ -2,7 +2,7 @@
 // the stub server derives the gate's state from, in place of the reserve store's.
 import { bool, EpochMs, method, nul, obj, opt, plugin } from "@earendil-works/pi-roam/v1";
 
-const holdStubPlugin = plugin("local.auto-resume");
+const holdStubPlugin = plugin("jluzny.auto-resume");
 
 /** What the scripted gate reads: whether a hold is possible at all, and the session's Resume-now pass (0: none). */
 export const HoldStub = holdStubPlugin.local("hold-stub", {

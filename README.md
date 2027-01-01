@@ -14,7 +14,8 @@ and see your project's plan beside the chat.
 
 Your phone or computer tells you when an agent needs you, fails or finishes, also when Pi isn't open.
 
-*Needs Pi over https.*
+*Needs Pi over https. 0.2.0 changes its name to jluzny.alerts: devices and switches start fresh, so turn alerts on
+again on each device.*
 
 </td>
 </tr>
@@ -25,6 +26,9 @@ Your phone or computer tells you when an agent needs you, fails or finishes, als
 **[Auto-resume](auto-resume/plugin/README.md)**
 
 A session stopped by a usage limit or a dropped connection goes on by itself.
+
+*0.2.0 changes its name to jluzny.auto-resume: Resume automatically is on again, the reserve and your marked
+projects are empty.*
 
 </td>
 </tr>
@@ -132,6 +136,12 @@ pi-roam plugin install https://github.com/jluzny/pi-roam-plugins
 
 This adds nine of them: all but **Hermes**, which you install from a clone, as [its page](hermes-bridge/plugin/README.md)
 says. Turn off the ones you don't want on the **Plugins** page.
+
+**Auto-resume** and **Alerts** are also published on their own, as
+[jluzny/pi-roam-auto-resume](https://github.com/jluzny/pi-roam-auto-resume) and
+[jluzny/pi-roam-alerts](https://github.com/jluzny/pi-roam-alerts), for a Pi that should have only those. Install one
+version or the other, never both: Pi refuses the second copy of a plugin, and the whole collection when the collection
+is the second. Jan Bureš's original Alerts has another name, so it and our Alerts would both run: keep one.
 
 > [!IMPORTANT]
 > Plugins run with the same rights as Pi itself. Look through the code before you install it, here and anywhere else.

@@ -251,7 +251,7 @@ In "Ask first" a change waits for a person's approval, and the person should not
   the change log and links to the settings thing's Settings face.
 - **A removed settings thing**: its open notice stays in the Inbox and its row stays too, so the server names it for
   the card to close; nothing is raised for a thing that is gone, and the row goes once the notice is closed.
-- **No alert plugin needed**: the notice is Pi Roam's own Inbox request (the Inbox's count badge). `local.alerts`
+- **No alert plugin needed**: the notice is Pi Roam's own Inbox request (the Inbox's count badge). `jluzny.alerts`
   fires only for a request card a session's worker places in a conversation; a server-raised, place-wide notice is not
   one, and coupling the plugin to that plugin would make it a dependency.
 

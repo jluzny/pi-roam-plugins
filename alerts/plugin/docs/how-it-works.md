@@ -17,7 +17,7 @@ What makes an alert, how it reaches a device, how it works with Auto-resume, and
   (`send` or keep an event key silent) that auto-resume's server calls; `send` can record another event key with the
   alert before pushing. Alerts does not require auto-resume.
 - `push/` is Web Push on Node's crypto alone: RFC 8291 (encryption), RFC 8292 (VAPID), RFC 8030 (delivery).
-- `service-worker.ts` is a worker of its own under `/x/local.alerts/push/`. Pi's `/sw.js` is untouched.
+- `service-worker.ts` is a worker of its own under `/x/jluzny.alerts/push/`. Pi's `/sw.js` is untouched.
 
 Environment variables, mainly for tests: `PI_ALERTS_FINISHED_AFTER_MS`, `PI_ALERTS_SETTLE_MS`.
 
@@ -31,6 +31,15 @@ Environment variables, mainly for tests: `PI_ALERTS_FINISHED_AFTER_MS`, `PI_ALER
 - A push service sees when an alert is sent, its size and this Pi's address (the contact RFC 8292 asks for), never its
   text. A lock screen does show the text: an answer's first line is whatever the agent wrote.
 - A browser signed out of Pi gets no more alerts.
+
+## Its name and its own repository
+
+Its plugin name is `jluzny.alerts`, and this folder is also the root of <https://github.com/jluzny/pi-roam-alerts>. It was
+`local.alerts` before 0.2.0: a rename starts it fresh, because its settings thing, its store, the vault key it makes and
+its service worker's scope (`/x/jluzny.alerts/push/`) all carry the name. A browser's old sign-up under
+`/x/local.alerts/push/` stays in the browser, gets no push (nothing sends to it) and does no harm; the new plugin has a
+new key and no devices until each device is turned on again. Going back to 0.2.0's predecessor finds the old devices,
+key and service worker as they were.
 
 ## Times in an alert
 
