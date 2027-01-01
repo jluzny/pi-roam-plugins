@@ -223,7 +223,7 @@ export function SettingsPart({
 		setExtra((before) => (before.includes(name) ? before : [...before, name]));
 	};
 	const toggleTool = (name: string, on: boolean) => {
-		const next = toggledTools(connection?.providerTools ?? [], providerTools, name, on);
+		const next = toggledTools(connection?.providerTools ?? [], providerTools, mode, name, on);
 		void toolsAction.overlap((ctx) => edit!.set({ providerTools: next }, ctx));
 	};
 	const useDefaultTools = () => {
@@ -295,6 +295,7 @@ export function SettingsPart({
 				onDefaults={edit === undefined ? undefined : useDefaultTools}
 				onToggle={edit === undefined ? undefined : toggleTool}
 				pending={toolsAction.pending}
+				mode={mode}
 				setting={providerTools}
 				tools={connection?.providerTools}
 			/>

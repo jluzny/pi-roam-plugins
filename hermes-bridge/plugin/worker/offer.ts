@@ -26,6 +26,7 @@ export function sameOffer(a: Offer, b: Offer): boolean {
 		a.mode === b.mode &&
 		a.skills === b.skills &&
 		a.search === b.search &&
+		JSON.stringify(a.learning) === JSON.stringify(b.learning) &&
 		a.files.length === b.files.length &&
 		a.files.every((file, index) => file === b.files[index]) &&
 		JSON.stringify(a.providerTools) === JSON.stringify(b.providerTools)

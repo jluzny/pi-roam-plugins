@@ -1,10 +1,15 @@
 """pi-roam-bridge: the companion Hermes plugin for the Pi Roam Hermes bridge.
 
 `hermes -p <profile> pi-roam-bridge` runs a JSON-line bridge on the original stdout.
-It uses public Hermes interfaces, except two internal imports for memory:
+It uses public Hermes interfaces, except a few internal imports, for memory, learning and skill locks:
   - tools.memory_tool.load_on_disk_store   (built-in memory files and the memory tool)
   - plugins.memory.load_memory_provider    (the configured memory provider; with
                                             agent.memory_manager.MemoryManager, public)
+  - agent.background_review                 (Hermes's review prompts; without it the plugin uses its own)
+  - agent.prompt_builder.SKILLS_GUIDANCE    (Hermes's line about recording skills)
+  - tools.skill_usage, tools.skill_manager_tool
+                                            (the folder a skill's lock and pin are filed under; `hermes curator
+                                            archive` checks no lock)
 """
 
 from __future__ import annotations
@@ -110,6 +115,17 @@ def _memory_section(config):
     return section if isinstance(section, dict) else {}
 
 
+def _truthy(value, default):
+    if value is None:
+        return default
+    try:
+        from utils import is_truthy_value
+
+        return bool(is_truthy_value(value, default=default))
+    except Exception:
+        return str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
 def _config_int(section, key, default):
     try:
         return int(section.get(key, default))
@@ -142,6 +158,60 @@ def _parse(raw):
     return parsed if isinstance(parsed, dict) else None
 
 
+def _skill_keys(name):
+    """Every name Hermes may have filed a skill's pin or lock under: the name itself and the folder it resolves to."""
+    from tools import skill_usage
+    from tools.skill_manager_tool import _find_skill
+
+    keys = {name, name.rsplit("/", 1)[-1]}
+    found = _find_skill(name)
+    if found:
+        keys.add(found["path"].name)
+    # The folder `curator archive` would move, which is found by the skill's own name.
+    folder = skill_usage._find_skill_dir(name)
+    if folder:
+        keys.add(folder.name)
+    return keys
+
+
+def _archive_refusal(name):
+    """Why a skill must not be archived: `curator archive` looks at no lock, and at a pin only under the name given."""
+    try:
+        from tools import skill_usage
+
+        keys = _skill_keys(name)
+        if any(skill_usage.is_locked(key) for key in keys):
+            return _fail("locked", f"skill '{name}' is locked by the user")
+        if any(skill_usage.get_record(key).get("pinned") for key in keys):
+            return _fail("pinned", f"skill '{name}' is pinned")
+    except Exception as exc:
+        return _fail("refused", f"skill '{name}' is not archived, its lock could not be checked: {type(exc).__name__}: {exc}")
+    return None
+
+
+def _flagged_skills():
+    """`locked` and `pinned` by the names skills are listed under, also where Hermes filed them under the folder."""
+    flags = {}
+    try:
+        from tools import skill_usage
+        from tools.skill_manager_tool import _find_skill
+
+        for key, record in skill_usage.load_usage().items():
+            marked = {flag for flag in ("locked", "pinned") if record.get(flag)}
+            if not marked:
+                continue
+            names = {key}
+            found = _find_skill(key)
+            if found:
+                folder = found["path"]
+                names.add(skill_usage.read_skill_name(folder / "SKILL.md", fallback=folder.name))
+            for name in names:
+                flags.setdefault(name, set()).update(marked)
+    except Exception:
+        pass
+    return flags
+
+
 def _run_curator(argv):
     return subprocess.run(
         [sys.executable, sys.argv[0], "curator", *argv],
@@ -172,6 +242,7 @@ def _memory_reason(parsed, error_text):
         or "exceed the limit" in low
         or "over_budget" in low
         or "free at least" in low
+        or "the whole store holds" in low
     ):
         return "over-limit"
     if (
@@ -579,6 +650,52 @@ class Companion:
             return None, _fail("unavailable", slot.provider_error or "memory provider unavailable")
         return manager, None
 
+    def op_learning(self, args, conn):
+        """What Hermes does to learn with this profile: Like Hermes copies it. Everything is read fresh."""
+        config = _load_config()
+
+        def section(name, source=config):
+            value = source.get(name) if isinstance(source, dict) else None
+            return value if isinstance(value, dict) else {}
+
+        def number(name, key):
+            return max(0, _config_int(section(name), key, 10))
+
+        review = section("background_review", section("auxiliary"))
+        learning = {
+            "prompts": None,
+            "memoryEvery": number("memory", "nudge_interval"),
+            "skillEvery": number("skills", "creation_nudge_interval"),
+            "reviews": _truthy(review.get("enabled"), True),
+            "skillApproval": _truthy(section("skills").get("write_approval"), False),
+            "memoryGuidance": "",
+            "skillGuidance": "",
+        }
+        try:
+            from agent import background_review
+
+            learning["prompts"] = {
+                "memory": str(background_review._MEMORY_REVIEW_PROMPT),
+                "skill": str(background_review._SKILL_REVIEW_PROMPT),
+                "combined": str(background_review._COMBINED_REVIEW_PROMPT),
+            }
+        except Exception:
+            pass
+        try:
+            from agent.prompt_builder import SKILLS_GUIDANCE
+
+            learning["skillGuidance"] = str(SKILLS_GUIDANCE)
+        except Exception:
+            pass
+        if _provider_name(config):
+            try:
+                manager, error = self._manager_for(conn, "guidance", "guidance")
+                if error is None:
+                    learning["memoryGuidance"] = str(manager.build_system_prompt() or "")
+            except Exception:
+                pass
+        return _ok(learning=learning)
+
     def op_memory_read(self, args, conn):
         loader = _try_store_loader()
         if loader is None:
@@ -794,9 +911,11 @@ class Companion:
         for row in rows:
             if isinstance(row, dict) and isinstance(row.get("name"), str):
                 rows_by_name[row["name"]] = row
+        flags = _flagged_skills()
         skills = []
         for entry in prepared:
             row = {}
+            marked = set().union(*(flags.get(key, ()) for key in entry["candidates"]))
             for key in entry["candidates"]:
                 found = rows_by_name.get(key)
                 if isinstance(found, dict):
@@ -806,8 +925,8 @@ class Companion:
                 "name": entry["name"],
                 "description": entry["description"],
                 "state": str(row.get("state") or "active"),
-                "pinned": bool(row.get("pinned")),
-                "locked": bool(row.get("locked")),
+                "pinned": bool(row.get("pinned")) or "pinned" in marked,
+                "locked": bool(row.get("locked")) or "locked" in marked,
                 "managed": row.get("created_by") == "agent" or bool(row.get("agent_created")),
                 "uses": int(row.get("use_count") or 0),
             }
@@ -1026,6 +1145,10 @@ class Companion:
         return _Deferred(lambda: self._finish_skills_mark(name, mark))
 
     def _finish_skills_mark(self, name, mark):
+        if mark == "archive":
+            refusal = _archive_refusal(name)
+            if refusal is not None:
+                return refusal
         try:
             proc = _run_curator([mark, name])
         except Exception as exc:
@@ -1132,6 +1255,7 @@ class Companion:
             return _ok()
         conn = self.connections[connection]
         table = {
+            "learning": self.op_learning,
             "memory.read": self.op_memory_read,
             "memory.change": self.op_memory_change,
             "memory.recall": self.op_memory_recall,

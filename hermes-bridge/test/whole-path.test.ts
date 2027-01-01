@@ -565,6 +565,14 @@ describe("the whole path in the sandbox", { skip: SKIP }, () => {
 			const newDescription = `New review skill ${tag}.`;
 			const memory = `whole-review-memory-${tag} the review learned this`;
 			seedSkill("default", skill, `# ${skill}\n${oldLine}\n`, oldDescription);
+			// Like Hermes follows the profile: its own reviews on (the sandbox has them off), both counters due at 10.
+			const configPath = join(HERMES_HOME, "config.yaml");
+			const config = readFileSync(configPath, "utf8");
+			writeFileSync(
+				configPath,
+				`${config.replace("background_review:\n    enabled: false", "background_review:\n    enabled: true")}` +
+					"skills:\n  creation_nudge_interval: 10\n",
+			);
 			const world = await make(
 				{ skills: { choose: "listed", listed: [{ profile: "default", name: skill }] } },
 				context,
@@ -695,6 +703,7 @@ describe("the whole path in the sandbox", { skip: SKIP }, () => {
 			} finally {
 				await world.close();
 				removeSkill("default", skill);
+				writeFileSync(configPath, config);
 			}
 		},
 	);

@@ -125,13 +125,14 @@ describe("an agent never loosens the settings", () => {
 	});
 
 	it("lets an agent narrow the provider tools only", () => {
+		const asked = (providerTools: string[] | null) => ({ mode: "ask-first" as const, providerTools });
 		const tools = ["memory_remember", "memory_recall", "memory_update", "memory_forget", "memory_admin"].map(
 			(name) => ({ name }),
 		);
 		const refused = (base: string[] | null, next: string[] | null, offered: typeof tools | null = tools) =>
-			assert.match(toolWidening(base, next, offered)!, /provider tool/i);
+			assert.match(toolWidening(asked(base), asked(next), offered)!, /provider tool/i);
 		const ok = (base: string[] | null, next: string[] | null, offered: typeof tools | null = tools) =>
-			assert.equal(toolWidening(base, next, offered), null);
+			assert.equal(toolWidening(asked(base), asked(next), offered), null);
 		ok(null, null, null);
 		ok(null, []);
 		ok(null, ["memory_recall"]);
@@ -150,6 +151,15 @@ describe("an agent never loosens the settings", () => {
 		refused(["memory_recall"], null, null);
 		refused(["memory_recall"], null, []);
 		refused(null, ["memory_recall"], null);
+	});
+
+	it("in Like Hermes no choice is every tool: keeping it is fine, naming more than an explicit list is not", () => {
+		const tools = ["memory_remember", "memory_recall", "memory_sleep"].map((name) => ({ name }));
+		const like = (providerTools: string[] | null) => ({ mode: "like-hermes" as const, providerTools });
+		assert.equal(toolWidening(like(null), like(["memory_sleep"]), tools), null);
+		assert.equal(toolWidening(like(null), { mode: "ask-first", providerTools: null }, tools), null);
+		assert.match(toolWidening(like(["memory_recall"]), like(null), tools)!, /provider tool/i);
+		assert.match(toolWidening(like(["memory_recall"]), like(["memory_sleep"]), tools)!, /provider tool/i);
 	});
 
 	it("keeps a read-only flag a change leaves out; false clears it", () => {

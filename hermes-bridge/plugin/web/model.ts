@@ -7,6 +7,7 @@ import type {
 	Connections,
 	CreatedEntry,
 	ListedSkill,
+	Mode,
 	ProfileList,
 	ProfileSkills,
 	ProviderToolEntry,
@@ -205,22 +206,24 @@ export function matchesSkill(skill: { readonly name: string; readonly descriptio
 	return skill.name.toLowerCase().includes(wanted) || (skill.description ?? "").toLowerCase().includes(wanted);
 }
 
-/** The names of the provider tools this place allows, from its setting (`null`: the four default names). */
+/** The names of the provider tools this place allows, from its setting (`null`: what its mode gives). */
 export function allowedToolNames(
 	tools: readonly { readonly name: string }[],
 	setting: readonly string[] | null,
+	mode: Mode,
 ): Set<string> {
-	return new Set(allowedProviderTools(tools, setting).map((tool) => tool.name));
+	return new Set(allowedProviderTools(tools, setting, mode).map((tool) => tool.name));
 }
 
 /** The provider-tools setting after `name` is allowed (`on`) or not: the allowed names the provider has, in its order. */
 export function toggledTools(
 	tools: readonly { readonly name: string }[],
 	setting: readonly string[] | null,
+	mode: Mode,
 	name: string,
 	on: boolean,
 ): string[] {
-	const allowed = allowedToolNames(tools, setting);
+	const allowed = allowedToolNames(tools, setting, mode);
 	if (on) allowed.add(name);
 	else allowed.delete(name);
 	return tools.map((tool) => tool.name).filter((each) => allowed.has(each));

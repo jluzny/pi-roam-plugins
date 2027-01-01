@@ -180,10 +180,7 @@ describe("the settings page", () => {
 			),
 		);
 		assert.deepEqual(sets(page).at(-1), { mode: "like-hermes" });
-		assert.match(
-			(await find("[data-web-mode-line]")).textContent ?? "",
-			/saved at once\. Text changes can be undone; memory provider changes can't/,
-		);
+		assert.match((await find("[data-web-mode-line]")).textContent ?? "", /changes are saved at once, deletions too/);
 
 		page.calls.refuse(SettingsKind, "set", new Error("The mode was refused."));
 		await page.user.click(await find("[data-web-mode-pick] button"));
@@ -698,6 +695,31 @@ describe("the settings page", () => {
 			assert.ok(errorTexts().includes("The text changed after this change was made."), errorTexts().join(" | ")),
 		);
 		assert.equal(document.querySelector('[data-web-change="c-file"]')?.getAttribute("data-web-status"), "saved");
+		assert.deepEqual(page.errors, []);
+	});
+
+	it("a saved script change names the script, shows its old and new text and offers Undo", async () => {
+		await control.setSettings({ backend: "hermes", mode: "like-hermes", profile: "alpha" });
+		const page = await open();
+		const file = { name: "deploy", file: "scripts/run.sh" };
+		await control.addChange(
+			changeOf({
+				id: "c-script",
+				part: "skills",
+				profile: "alpha",
+				origin: "review",
+				status: "saved",
+				forward: { changes: [{ do: "write-file", ...file, content: "echo after" }] },
+				reverse: { changes: [{ do: "write-file", ...file, content: "echo before" }] },
+				result: { ok: true },
+			}),
+		);
+		const card = await find('[data-web-change="c-script"]');
+		assert.match(card.textContent ?? "", /Changes a script: scripts\/run\.sh/);
+		assert.equal(card.querySelector('[data-web-text="old"]')?.textContent, "echo before");
+		assert.equal(card.querySelector('[data-web-text="new"]')?.textContent, "echo after");
+		await page.user.click(await find('[data-web-undo="c-script"]'));
+		await waitFor(() => assert.deepEqual(kindCalls(page, "undo").at(-1)?.[0], { id: "c-script" }));
 		assert.deepEqual(page.errors, []);
 	});
 

@@ -1,5 +1,31 @@
 # Changelog
 
+## [Unreleased]
+
+The Hermes companion changed too (0.2.0): copy it into each shared profile again.
+
+### Changed
+
+- **Like Hermes now does what Hermes does.** Agents' and reviews' changes save at once, **updates and deletions too**,
+  without asking; a provider's update, forget, batch and import have **no Undo**. Only a review's patch or removal of a
+  memory file waits. Without a choice of provider tools, agents get all of them.
+- Like Hermes reviews use Hermes's prompts, its counters (`skills.creation_nudge_interval`, `memory.nudge_interval`,
+  `auxiliary.background_review.enabled`) and the whole conversation, and no memory provider tool: without memory files
+  they change skills only.
+- Like Hermes agents get the memory provider's prompt block and Hermes's line about recording skills.
+- Ask first and Manual: a review's provider memory is stored for the whole profile (`scope: global`), the review looks
+  at what memory already has before it adds, and its instructions are stricter.
+- A provider tool counts as recall or remember only by its whole name, `<provider>_recall` or `<provider>_remember`.
+
+### Added
+
+- Like Hermes: an agent can delete a skill. It is archived, and Undo restores it.
+- Undo for a saved provider memory, offered only when the entry is proved to be new.
+
+### Fixed
+
+- Hermes 1.1's message for a memory entry over the limit is reported as over the limit.
+
 ## [0.1.0]
 
 First release: the Hermes connection for Pi Roam.

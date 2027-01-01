@@ -15,7 +15,16 @@ import {
 	type Result,
 	type Target,
 } from "../plugin/interface.ts";
-import { changeCall, direct, MemoryStore, makeCore, settingsOn, skillContent, workerCall } from "./core-testing.ts";
+import {
+	andApproved,
+	changeCall,
+	direct,
+	MemoryStore,
+	makeCore,
+	settingsOn,
+	skillContent,
+	workerCall,
+} from "./core-testing.ts";
 import { disableSkill, type MemoryBackend, memoryBackend, seedSkill } from "./memory-backend.ts";
 
 const PLACE = "thing-1";
@@ -375,7 +384,8 @@ describe("what saves and what waits, through the Core", () => {
 				{ old: "nothing" },
 				"review",
 			);
-			assert.ok(other.ok && other.kind === "waiting", `review memory_forget in ${mode} must wait`);
+			// In Like Hermes it runs (and fails: there is no such fact); elsewhere it waits.
+			assert.equal(other.ok && other.kind === "waiting", !like, `review memory_forget in ${mode}`);
 			await conn.close();
 		}
 	});
@@ -462,7 +472,7 @@ describe("review() and review adopt", () => {
 			},
 		};
 		const store = new MemoryStore();
-		const settings = settingsOn({ mode: "like-hermes" });
+		const settings = settingsOn({ mode: "ask-first" });
 		store.saveSettings(PLACE, settings);
 		const core = makeCore(store, noFiles);
 		const review = await core.review(workerCall(PLACE, settings, "c1"));
@@ -475,6 +485,11 @@ describe("review() and review adopt", () => {
 		const second = await core.review(workerCall(PLACE, narrowed, "c1"));
 		assert.ok(second.ok);
 		if (second.ok) assert.equal(second.remember, null);
+		// Like Hermes, a review has no provider tool at all.
+		const like = { ...settings, mode: "like-hermes" as const };
+		store.saveSettings(PLACE, like);
+		const third = await core.review(workerCall(PLACE, like, "c1"));
+		assert.ok(third.ok && third.remember === null && third.recall === null);
 	});
 
 	it("adopts a review's created skill after a direct save, and not an agent's", async () => {
@@ -607,11 +622,16 @@ describe("Undo", () => {
 
 		// Memory patch.
 		assert.ok((await conn.memory.change("memory", [{ do: "add", text: "alpha one" }], "agent")).ok);
-		const patch = await core.memoryChange(
-			changeCall(PLACE, settings, "c2", "t2"),
-			"memory",
-			[{ do: "patch", old: "alpha one", text: "omega one" }],
-			"agent",
+		const patch = await andApproved(
+			core,
+			PLACE,
+			settings,
+			core.memoryChange(
+				changeCall(PLACE, settings, "c2", "t2"),
+				"memory",
+				[{ do: "patch", old: "alpha one", text: "omega one" }],
+				"agent",
+			),
 		);
 		assert.ok(patch.ok && patch.kind === "saved");
 		assert.ok((await core.undo({ thing: PLACE, settings }, patch.id, "person-1")).ok);
@@ -624,11 +644,16 @@ describe("Undo", () => {
 
 		// Memory remove.
 		assert.ok((await conn.memory.change("memory", [{ do: "add", text: "remove me entry" }], "agent")).ok);
-		const remove = await core.memoryChange(
-			changeCall(PLACE, settings, "c3", "t3"),
-			"memory",
-			[{ do: "remove", old: "remove me entry" }],
-			"agent",
+		const remove = await andApproved(
+			core,
+			PLACE,
+			settings,
+			core.memoryChange(
+				changeCall(PLACE, settings, "c3", "t3"),
+				"memory",
+				[{ do: "remove", old: "remove me entry" }],
+				"agent",
+			),
 		);
 		assert.ok(remove.ok && remove.kind === "saved");
 		const afterRemove = await conn.memory.read();
@@ -701,10 +726,15 @@ describe("Undo", () => {
 			changes: [{ do: "write-file", name: skillName, file: "references/new.md", content: "version one" }],
 		});
 
-		const removeFile = await core.skillChange(
-			changeCall(PLACE, settings, "c8", "t8"),
-			[{ do: "remove-file", name: skillName, file: "references/new.md" }],
-			"agent",
+		const removeFile = await andApproved(
+			core,
+			PLACE,
+			settings,
+			core.skillChange(
+				changeCall(PLACE, settings, "c8", "t8"),
+				[{ do: "remove-file", name: skillName, file: "references/new.md" }],
+				"agent",
+			),
 		);
 		assert.ok(removeFile.ok && removeFile.kind === "saved");
 		const afterRemoveFile = await conn.skills.read(skillName, "references/new.md");
@@ -722,11 +752,16 @@ describe("Undo", () => {
 
 		// Memory patch changed again by someone else.
 		assert.ok((await conn.memory.change("memory", [{ do: "add", text: "base one phrase" }], "agent")).ok);
-		const patch = await core.memoryChange(
-			changeCall(PLACE, settings, "c1", "t1"),
-			"memory",
-			[{ do: "patch", old: "base one phrase", text: "base two phrase" }],
-			"agent",
+		const patch = await andApproved(
+			core,
+			PLACE,
+			settings,
+			core.memoryChange(
+				changeCall(PLACE, settings, "c1", "t1"),
+				"memory",
+				[{ do: "patch", old: "base one phrase", text: "base two phrase" }],
+				"agent",
+			),
 		);
 		assert.ok(patch.ok && patch.kind === "saved");
 		assert.ok(
@@ -954,7 +989,7 @@ describe("repeated key", () => {
 				const base = count();
 
 				if (stop === "after the result") {
-					const first = await entry.run(core, call);
+					const first = await andApproved(core, PLACE, settings, entry.run(core, call));
 					assert.ok(isSaved(first));
 					assert.equal(count() - base, 1);
 					const fresh = makeCore(store, backend);
@@ -982,7 +1017,8 @@ describe("repeated key", () => {
 					}
 					return undefined;
 				};
-				await assert.rejects(entry.run(core, call), /stop (before|after) storing the change/);
+				const run = andApproved(core, PLACE, settings, entry.run(core, call));
+				await assert.rejects(run, /stop (before|after) storing the change/);
 				assert.ok(thrown);
 				store.interceptPut = undefined;
 				const row = [...store.changes.values()][0];
@@ -1313,7 +1349,8 @@ describe("exact state snapshots (Change.after)", () => {
 			const { core, backend, store } = await setup(settings);
 			entry.seed(backend);
 			const base = changeCount(backend, "main", entry.op);
-			const saved = await entry.run(core, changeCall(PLACE, settings, "conv-snap", "tc-snap"));
+			const asked = entry.run(core, changeCall(PLACE, settings, "conv-snap", "tc-snap"));
+			const saved = await andApproved(core, PLACE, settings, asked);
 			assert.ok(saved.ok && saved.kind === "saved", entry.name);
 			const row = store.changeById(saved.id);
 			assert.equal(row?.status, "saved", entry.name);
@@ -2047,15 +2084,13 @@ describe("touched-text snapshots in shared live state", () => {
 			backend.profile("main").memory.memory.push("target crash line");
 			store.interceptPut = (change) => (change.status === "saved" ? "before" : undefined);
 			const call = changeCall(PLACE, settings, "conv-crash-m", "tc-m");
-			await assert.rejects(
-				core.memoryChange(
-					call,
-					"memory",
-					[{ do: "patch", old: "target crash line", text: "target crash line edited" }],
-					"agent",
-				),
-				/stop before storing the change/,
+			const patched = core.memoryChange(
+				call,
+				"memory",
+				[{ do: "patch", old: "target crash line", text: "target crash line edited" }],
+				"agent",
 			);
+			await assert.rejects(andApproved(core, PLACE, settings, patched), /stop before storing the change/);
 			store.interceptPut = undefined;
 			const conn = await direct(backend, "main");
 			assert.ok((await conn.memory.change("memory", [{ do: "add", text: "hermes live after crash" }], "agent")).ok);

@@ -46,8 +46,27 @@ export type Info = {
 	limits: { memory: number; user: number }; // characters
 };
 
+/** How Hermes itself learns with this profile, as its companion reads it: what Like Hermes copies. */
+export type Learning = {
+	/** Hermes's review prompts; `null` when the companion could not read them. */
+	prompts: { memory: string; skill: string; combined: string } | null;
+	/** Person messages between memory reviews, and model responses between skill reviews; `0`: never. */
+	memoryEvery: number;
+	skillEvery: number;
+	/** Whether Hermes reviews by itself (`auxiliary.background_review.enabled`). */
+	reviews: boolean;
+	/** Whether Hermes holds skill writes for approval (`skills.write_approval`). */
+	skillApproval: boolean;
+	/** What Hermes puts into an agent's prompt: the memory provider's block and the line about recording skills. */
+	memoryGuidance: string;
+	skillGuidance: string;
+};
+
 export type Connection = {
 	close(): Promise<void>;
+
+	/** Absent, or `unsupported`, where the companion is older than this. */
+	learning?(): Promise<Result<{ learning: Learning }>>;
 
 	memory: {
 		read(): Promise<Result<{ targets: Array<{ target: Target; entries: string[]; used: number; limit: number }> }>>;
@@ -87,7 +106,8 @@ export type SkillChange =
 	| { do: "create"; name: string; category?: string; content: string }
 	| { do: "patch"; name: string; file?: string; old: string; text: string }
 	| { do: "write-file"; name: string; file: string; content: string }
-	| { do: "remove-file"; name: string; file: string };
+	| { do: "remove-file"; name: string; file: string }
+	| { do: "delete"; name: string }; // the whole skill; the core archives it (a `mark`), a backend never gets it
 
 export type Skill = {
 	name: string;

@@ -126,10 +126,10 @@ describe("provider tools", () => {
 	it("defaults to exactly <provider>_remember, _recall, _update, _forget", () => {
 		assert.equal(providerPrefix(tools), "memory_");
 		assert.deepEqual(
-			allowedProviderTools(tools, null).map((tool) => tool.name),
+			allowedProviderTools(tools, null, "ask-first").map((tool) => tool.name),
 			["memory_remember", "memory_recall", "memory_update", "memory_forget"],
 		);
-		assert.ok(!allowedProviderTools(tools, null).some((tool) => tool.name === "memory_shared_remember"));
+		assert.ok(!allowedProviderTools(tools, null, "ask-first").some((tool) => tool.name === "memory_shared_remember"));
 	});
 
 	it("takes the provider prefix from a different provider's tools", () => {
@@ -143,17 +143,19 @@ describe("provider tools", () => {
 		].map((name) => ({ name, description: "", parameters: null }));
 		assert.equal(providerPrefix(acme), "acme_");
 		assert.deepEqual(
-			allowedProviderTools(acme, null).map((tool) => tool.name),
+			allowedProviderTools(acme, null, "ask-first").map((tool) => tool.name),
 			["acme_remember", "acme_recall", "acme_update", "acme_forget"],
 		);
 	});
 
 	it("allows exactly the names in the settings array that the provider has", () => {
 		assert.deepEqual(
-			allowedProviderTools(tools, ["memory_shared_remember", "memory_recall", "memory_missing"]).map((t) => t.name),
+			allowedProviderTools(tools, ["memory_shared_remember", "memory_recall", "memory_missing"], "like-hermes").map(
+				(t) => t.name,
+			),
 			["memory_recall", "memory_shared_remember"],
 		);
-		assert.deepEqual(allowedProviderTools(tools, []), []);
+		assert.deepEqual(allowedProviderTools(tools, [], "like-hermes"), []);
 	});
 
 	it("refuses a disallowed provider tool without a call, and leaves no change", async () => {
@@ -185,77 +187,60 @@ describe("provider tools", () => {
 
 describe("what saves and what waits (the table, every cell)", () => {
 	const modes = ["ask-first", "manual", "like-hermes"] as const;
+	const origins = ["agent", "review"] as const;
+	const add = { do: "add" as const, text: "x" };
+	const patch = { do: "patch" as const, old: "a", text: "b" };
+	const remove = { do: "remove" as const, old: "a" };
 
-	it("memory add/patch/remove: waits in ask-first and manual, saves in like-hermes", () => {
+	it("memory: waits in ask-first and manual; in like-hermes only a review's patch or removal waits", () => {
 		for (const mode of modes) {
-			for (const change of [
-				{ do: "add" as const, text: "x" },
-				{ do: "patch" as const, old: "a", text: "b" },
-				{ do: "remove" as const, old: "a" },
-			]) {
-				const want = mode === "like-hermes" ? "save" : "wait";
-				assert.equal(
-					decideChange({ part: "memory", mode, origin: "agent", changes: [change] }),
-					want,
-					`${mode} ${change.do}`,
-				);
+			for (const origin of origins) {
+				for (const changes of [[add], [patch], [remove], [add, patch], [add, remove]]) {
+					const rewrites = changes.some((change) => change.do !== "add");
+					const saves = mode === "like-hermes" && !(origin === "review" && rewrites);
+					assert.equal(
+						decideChange({ part: "memory", mode, origin, changes }),
+						saves ? "save" : "wait",
+						`${mode} ${origin} ${changes.map((each) => each.do).join("+")}`,
+					);
+				}
 			}
 		}
 	});
 
-	it("skills create/patch/files: waits in ask-first and manual, saves in like-hermes", () => {
+	it("skills: waits in ask-first and manual; in like-hermes everything saves", () => {
 		for (const mode of modes) {
-			assert.equal(
-				decideChange({ part: "skills", mode, origin: "agent" }),
-				mode === "like-hermes" ? "save" : "wait",
-			);
-		}
-	});
-
-	it("a provider tool ending in _recall runs unlogged in every mode", () => {
-		for (const mode of modes) {
-			assert.equal(decideChange({ part: "provider", mode, origin: "agent", tool: "memory_recall" }), "run-unlogged");
-			assert.equal(decideChange({ part: "provider", mode, origin: "review", tool: "x_recall" }), "run-unlogged");
-		}
-	});
-
-	it("any other provider tool: waits in ask-first and manual, runs logged in like-hermes", () => {
-		for (const mode of modes) {
-			for (const tool of ["memory_remember", "memory_shared_remember", "memory_update", "memory_forget"]) {
-				assert.equal(
-					decideChange({ part: "provider", mode, origin: "agent", tool }),
-					mode === "like-hermes" ? "run-logged" : "wait",
-					`${mode} ${tool}`,
-				);
+			for (const origin of origins) {
+				assert.equal(decideChange({ part: "skills", mode, origin }), mode === "like-hermes" ? "save" : "wait");
 			}
 		}
 	});
 
-	it("a review follows the table; in like-hermes only memory add, skill changes and _remember run", () => {
+	it("provider: _recall runs unlogged everywhere; in like-hermes every call runs, reads without a row", () => {
 		for (const mode of modes) {
-			const like = mode === "like-hermes";
-			const add = { do: "add" as const, text: "x" };
-			const patch = { do: "patch" as const, old: "a", text: "b" };
-			const remove = { do: "remove" as const, old: "a" };
-			assert.equal(decideChange({ part: "memory", mode, origin: "review", changes: [add] }), like ? "save" : "wait");
-			assert.equal(decideChange({ part: "memory", mode, origin: "review", changes: [patch] }), "wait");
-			assert.equal(decideChange({ part: "memory", mode, origin: "review", changes: [remove] }), "wait");
-			assert.equal(decideChange({ part: "memory", mode, origin: "review", changes: [add, patch] }), "wait");
-			assert.equal(decideChange({ part: "skills", mode, origin: "review" }), like ? "save" : "wait");
-			assert.equal(
-				decideChange({ part: "provider", mode, origin: "review", tool: "memory_recall" }),
-				"run-unlogged",
-			);
-			assert.equal(
-				decideChange({ part: "provider", mode, origin: "review", tool: "memory_remember" }),
-				like ? "run-logged" : "wait",
-			);
-			assert.equal(
-				decideChange({ part: "provider", mode, origin: "review", tool: "memory_shared_remember" }),
-				like ? "run-logged" : "wait",
-			);
-			for (const tool of ["memory_update", "memory_forget", "memory_stats"]) {
-				assert.equal(decideChange({ part: "provider", mode, origin: "review", tool }), "wait", `${mode} ${tool}`);
+			for (const origin of origins) {
+				const decide = (tool: string) => decideChange({ part: "provider", mode, origin, tool });
+				const like = mode === "like-hermes";
+				assert.equal(decide("memory_recall"), "run-unlogged");
+				for (const tool of ["get", "triple_query", "scratchpad_read", "stats", "sync_status", "persona_list"]) {
+					assert.equal(decide(`memory_${tool}`), like ? "run-unlogged" : "wait", `${mode} ${tool}`);
+				}
+				assert.equal(decide("memory_recall_canonical"), like ? "run-unlogged" : "wait");
+				for (const tool of [
+					"remember",
+					"shared_remember",
+					"update",
+					"forget",
+					"batch",
+					"import",
+					"export",
+					"sleep",
+					"apply_pending",
+					"scratchpad_clear",
+					"triple_add",
+				]) {
+					assert.equal(decide(`memory_${tool}`), like ? "save" : "wait", `${mode} ${origin} ${tool}`);
+				}
 			}
 		}
 	});

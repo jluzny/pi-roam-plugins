@@ -15,6 +15,7 @@ import type {
 	Hit,
 	Info,
 	Json,
+	Learning,
 	MemoryChange,
 	Origin,
 	Result,
@@ -712,6 +713,17 @@ class HermesConnection implements Connection {
 			await this.bridge.request("close", {}, name);
 		}
 		this.name = null;
+	}
+
+	/** What Hermes does with this profile's learning; `unsupported` from a companion older than this. */
+	async learning(): Promise<Result<{ learning: Learning }>> {
+		const answer = await this.call<Record<string, unknown>>("learning", {});
+		if (answer.ok !== true) return answer;
+		const raw = (answer as unknown as { learning?: Partial<Learning> }).learning;
+		if (raw === undefined || typeof raw.skillEvery !== "number") {
+			return failure("refused", "the companion's answer about learning could not be read");
+		}
+		return { ok: true, learning: raw as Learning };
 	}
 
 	readonly memory = {

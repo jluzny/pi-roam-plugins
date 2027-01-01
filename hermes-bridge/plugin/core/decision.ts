@@ -1,16 +1,19 @@
-// What saves and what waits (docs/design.md §4): the one table of how a call is handled, by mode, origin and part. Pure.
+// What saves and what waits (docs/design.md §4): the one table of how a call is handled, by mode and part. Pure.
+//
+// `like-hermes` does what Hermes does: everything saves at once, but a review's patch or removal of a memory file.
+// `ask-first` and `manual` save nothing without a person.
 
 import type { Mode, WorkerOrigin } from "../contract.ts";
 import type { MemoryChange } from "../interface.ts";
+import { isReadTool, isRecallTool } from "./tools.ts";
 
 /**
  * What happens to a call:
- * - `save`: run now and record it with Undo (a saved change);
+ * - `save`: run now and record it (a saved change, with Undo where it can be undone);
  * - `wait`: record it as `waiting` for a person to approve;
- * - `run-unlogged`: call the backend without a change row (a provider tool ending in `_recall`);
- * - `run-logged`: call the backend now, record it as saved, with no Undo (another provider tool in `like-hermes`).
+ * - `run-unlogged`: call the backend without a change row (it only reads).
  */
-export type Decision = "save" | "wait" | "run-unlogged" | "run-logged";
+export type Decision = "save" | "wait" | "run-unlogged";
 
 export type DecisionInput =
 	| {
@@ -23,21 +26,15 @@ export type DecisionInput =
 	| { readonly part: "provider"; readonly mode: Mode; readonly origin: WorkerOrigin; readonly tool: string };
 
 /**
- * One call's decision (`docs/design.md` §4): memory and skills wait in `ask-first` and `manual` and save in `like-hermes`;
- * a provider tool ending in `_recall` runs unlogged in every mode; another provider tool waits in `ask-first` and
- * `manual` and runs logged (no Undo) in `like-hermes`. A review follows the same table, except that in `like-hermes`
- * its memory `patch`/`remove` and its provider tools other than `_recall`/`_remember` still wait.
+ * One call's decision (`docs/design.md` §4). A provider's `_recall` runs unlogged in every mode. Everything else waits
+ * in `ask-first` and `manual`. In `like-hermes` it saves, and what only reads runs unlogged.
  */
 export function decideChange(input: DecisionInput): Decision {
-	if (input.part === "provider") {
-		if (input.tool.endsWith("_recall")) return "run-unlogged";
-		if (input.mode !== "like-hermes") return "wait";
-		if (input.origin === "review" && !input.tool.endsWith("_remember")) return "wait";
-		return "run-logged";
-	}
+	if (input.part === "provider" && isRecallTool(input.tool)) return "run-unlogged";
 	if (input.mode !== "like-hermes") return "wait";
-	if (input.part === "memory" && input.origin === "review" && !input.changes.every((change) => change.do === "add")) {
-		return "wait";
+	if (input.part === "provider") return isReadTool(input.tool) ? "run-unlogged" : "save";
+	if (input.part === "memory" && input.origin === "review") {
+		return input.changes.every((change) => change.do === "add") ? "save" : "wait";
 	}
 	return "save";
 }

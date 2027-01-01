@@ -15,13 +15,16 @@ import {
 	JsonSchema,
 	MemoryChangeSchema,
 	SkillChangeSchema,
+	SkillEditSchema,
 	TargetSchema,
 	type WorkerOrigin,
 } from "../contract.ts";
 import { modeInstruction } from "../core/index.ts";
+import { declares, isRememberTool } from "../core/tools.ts";
 import type { Json, MemoryChange, SkillChange, Target } from "../interface.ts";
 import type { Offer } from "./offer.ts";
 import { callRemote } from "./remote.ts";
+import { ReviewCursorDoc } from "./review/task.ts";
 
 /** The code-mode namespace of the Hermes bridge's tools. */
 export const NAMESPACE = "hermes_bridge";
@@ -86,6 +89,22 @@ function modeNote(offer: Offer): string {
 	return line === undefined ? "" : ` ${line}`;
 }
 
+/** What an agent must know in Like Hermes: its changes don't wait (`core/decision.ts`). */
+function likeNote(offer: Offer, what: string): string {
+	return offer.mode === "like-hermes" ? ` In Like Hermes ${what}` : "";
+}
+
+/** What `memory_call` says about the provider's remember tool: what its scope means. */
+function rememberNote(offer: Offer): string {
+	const remember = offer.providerTools.find((tool) => isRememberTool(tool.name));
+	const scope =
+		remember !== undefined && declares(remember.parameters, "scope")
+			? ` For \`${remember.name}\`, \`scope\` "global" is recalled in every session of the profile, "session" (the ` +
+				"default) only in this conversation."
+			: "";
+	return scope + likeNote(offer, "every call runs at once; an update, a forget, a batch or an import has no Undo.");
+}
+
 /** The tools the place's `offer` allows, in a fixed order. */
 export function toolsFor(offer: Offer): CodeModeTool[] {
 	if (offer.state !== "ready") return [];
@@ -123,15 +142,27 @@ function changeToolOf<P extends object>(
 function changeTool(kind: "skill" | "memory", offer: Offer): CodeModeTool {
 	const base = (api: Api) => ({ conversation: conversationOf(api), toolCall: taskOf(api), origin });
 	if (kind === "skill") {
+		// Deleting needs a companion that can say whether Hermes holds skill writes.
+		const deletes = offer.mode === "like-hermes" && offer.learning !== undefined;
 		return changeToolOf<{ changes: SkillChange[] }>(
 			TOOL_NAMES.skillChange,
 			"Changes one chosen skill, as one call all or nothing: `create` a new skill (with its `content`), `patch` " +
 				"the skill's text or a `file` (`old` once replaced by `text`), `write-file` a file, or `remove-file` a " +
-				"file. All changes of one call are for one skill (its name in every change). Creating a skill that exists " +
-				"but is not chosen fails, and a skill marked read-only refuses every change. Answers `{ kind, id, message }`: `saved`, `waiting` for a person's approval, or " +
-				`\`rejected\`; \`message\` says what to tell the person.${modeNote(offer)}`,
-			obj({ changes: described(arr(SkillChangeSchema), "The changes, all for one skill.") }),
-			async ({ changes }, api, context) => await callRemote("skillChange", { ...base(api), changes }, context),
+				`file${deletes ? ", or `delete` the whole skill (alone in its call)" : ""}. All changes of one call are for ` +
+				"one skill (its name in every change). Creating a skill that exists but is not chosen fails, and a skill " +
+				"marked read-only refuses every change. Answers `{ kind, id, message }`: `saved`, `waiting` for a person's " +
+				`approval, or \`rejected\`; \`message\` says what to tell the person.${modeNote(offer)}` +
+				likeNote(offer, "changes, removals and deletes save at once; a deleted skill is archived."),
+			obj({
+				changes: described(
+					arr(deletes ? SkillChangeSchema : (SkillEditSchema as unknown as typeof SkillChangeSchema)),
+					"The changes, all for one skill.",
+				),
+			}),
+			async ({ changes }, api, context) => {
+				if (offer.mode === "like-hermes") await reviewedUntilNow("skills", api, context);
+				return await callRemote("skillChange", { ...base(api), changes }, context);
+			},
 		);
 	}
 	const files = offer.files;
@@ -140,14 +171,27 @@ function changeTool(kind: "skill" | "memory", offer: Offer): CodeModeTool {
 		`Changes one memory file of the profile (${files.map((file) => `\`${file}\``).join(" or ")}), all or ` +
 			"nothing: `add` an entry (`text`), `patch` an entry (`old` once replaced by `text`), or `remove` the one " +
 			"entry containing `old`. Answers `{ kind, id, message }`: `saved`, `waiting` for a person's approval, or " +
-			`\`rejected\`; \`message\` says what to tell the person.${modeNote(offer)}`,
+			`\`rejected\`; \`message\` says what to tell the person.${modeNote(offer)}` +
+			likeNote(offer, "every change saves at once."),
 		obj({
 			target: described(files.length === 1 ? oneOf(files[0]!) : TargetSchema, "The memory file to change."),
 			changes: described(arr(MemoryChangeSchema), "The changes to the memory file."),
 		}),
-		async ({ target, changes }, api, context) =>
-			await callRemote("memoryChange", { ...base(api), target, changes }, context),
+		async ({ target, changes }, api, context) => {
+			if (offer.mode === "like-hermes") await reviewedUntilNow("memory", api, context);
+			return await callRemote("memoryChange", { ...base(api), target, changes }, context);
+		},
 	);
+}
+
+/** As Hermes: an agent that changes a skill or a memory file has just learned, so the next review counts from here. */
+async function reviewedUntilNow(what: "memory" | "skills", api: Api, context: Context): Promise<void> {
+	await api.commit(async (tx) => {
+		const until = await tx.latestEntryId(api.conversationId);
+		if (until === undefined) return;
+		const doc = await tx.doc(ReviewCursorDoc, api.conversationId);
+		doc[what] = until;
+	}, context);
 }
 
 function skillReadTool(): CodeModeTool {
@@ -197,7 +241,8 @@ function memoryCallTool(offer: Offer): CodeModeTool {
 			`matching the tool's parameters). Allowed tools:\n${list}\n` +
 			'Answers `{ kind: "done", value }` with the tool\'s value, `{ kind: "waiting", id, message }` for a ' +
 			'person\'s approval, or `{ kind: "rejected", id, message }`.' +
-			modeNote(offer),
+			modeNote(offer) +
+			rememberNote(offer),
 		parameters: obj({
 			name: described(nameSchema, "One of the allowed provider tools listed in this tool's description."),
 			args: opt(described(JsonSchema, "The tool's arguments, a JSON object matching its parameters.")),

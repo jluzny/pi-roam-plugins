@@ -4,7 +4,7 @@
 
 import type { Connection, Failure, Json, MemoryChange, Result, Skill, SkillChange, Target } from "../interface.ts";
 import { failure } from "../interface.ts";
-import { isArchiveReverse, sameJson, skillFilePath } from "./changes.ts";
+import { isArchiveReverse, isRestoreReverse, sameJson, skillFilePath } from "./changes.ts";
 import { classifySkill } from "./skills.ts";
 
 export type MemoryEntry = { before: string | null; after: string | null };
@@ -69,6 +69,7 @@ export function snapshotMatches(current: SkillState, expected: SkillState): bool
 
 /** The file a skill change touches: `SKILL.md` for create and for a patch without a file, else the support path. */
 export function touchedFile(change: SkillChange): string | null {
+	if (change.do === "delete") return null;
 	if (change.do === "create") return "SKILL.md";
 	if (change.do === "patch") {
 		if (change.file === undefined || change.file === null) return "SKILL.md";
@@ -237,6 +238,7 @@ function skillStep(
 		working["SKILL.md"] = change.content;
 		return { ok: true, reverse: null };
 	}
+	if (change.do === "delete") return bad("a skill is deleted in a call of its own");
 	const path = touchedFile(change);
 	if (path === null) return { ok: false, failure: failure("invalid", `invalid file path: ${String(change.file)}`) };
 	if (change.do === "patch") {
@@ -319,6 +321,7 @@ export function planSkillFiles(
 export function reversedState(after: Snapshot, reverse: Json | null): SkillState | undefined {
 	if (reverse === null || !isSkillState(after)) return undefined;
 	if (isArchiveReverse(reverse)) return { name: after.name, existence: "missing" };
+	if (isRestoreReverse(reverse)) return { name: after.name, existence: "present" };
 	if (after.files === undefined) return undefined;
 	const rev = reverse as { changes?: SkillChange[] };
 	if (!Array.isArray(rev.changes)) return undefined;

@@ -197,8 +197,9 @@ describe("the Hermes bridge's tools on a worker", () => {
 	});
 
 	it("memory_call lists the allowed provider tools with their parameters and calls them", async () => {
+		const providerTools = ["memory_remember", "memory_recall", "memory_update", "memory_forget"];
 		const world = await make({
-			settings: { ...CONNECTED, mode: "like-hermes" },
+			settings: { ...CONNECTED, mode: "like-hermes", providerTools },
 			prepare: (inner) => {
 				seedNotes(inner);
 				inner.profile("main").facts.push("The user prefers tea.");
@@ -229,7 +230,7 @@ describe("the Hermes bridge's tools on a worker", () => {
 		});
 		assert.equal((await changesOf(world)).length, 0);
 
-		// A remember saves in Like Hermes, logged, with no Undo.
+		// A remember saves in Like Hermes, logged; no Undo from a provider that gives no entry id.
 		const remembered = await runScript(
 			world,
 			'return { r: await tools.hermes_bridge.memory_call({ name: "memory_remember", args: { text: "The user likes coffee." } }) };',
@@ -283,11 +284,9 @@ describe("the Hermes bridge's tools on a worker", () => {
 			'return { r: await tools.hermes_bridge.memory_call({ name: "memory_shared_remember", args: { text: "Shared fact." } }) };',
 			context,
 		);
+		// In Like Hermes it runs at once, as every tool does.
 		assert.equal(shared.result.isError, false, shared.result.text);
-		assert.deepEqual((shared.value as { r: unknown }).r, {
-			kind: "done",
-			value: { shared: "Shared fact." },
-		});
+		assert.equal((shared.value as { r: { kind: string } }).r.kind, "done");
 		assert.ok(custom.backend.inner.profile("main").sharedFacts.includes("Shared fact."));
 	});
 

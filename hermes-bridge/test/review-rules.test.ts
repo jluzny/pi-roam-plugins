@@ -222,9 +222,15 @@ describe("review rules on the core", () => {
 				},
 			},
 		];
-		for (const entry of cases) {
+		// Like Hermes saves and looks nothing up; Ask first looks for what is known, and the change waits.
+		const runs = (["like-hermes", "ask-first"] as const).flatMap((mode) =>
+			cases
+				.filter((entry) => mode === "ask-first" || entry.name !== "remember")
+				.map((entry) => ({ ...entry, mode, applied: mode === "like-hermes" })),
+		);
+		for (const entry of runs) {
 			const world = await make({
-				settings: { ...CONNECTED, mode: "like-hermes" },
+				settings: { ...CONNECTED, mode: entry.mode },
 				backend: entry.backend(),
 				prepare: (standin) => seedNotes(standin),
 			});
@@ -249,8 +255,10 @@ describe("review rules on the core", () => {
 				release = resolve;
 			});
 			let first = true;
+			const looks = (key: string) => key.endsWith("/recall");
 			const hold = async () => {
-				if (!first) return;
+				// The look for what is known comes first; the gate holds the change.
+				if (!first || (entry.gate === "providerCall" && looks(world.standin.toolCalls.at(-1)!))) return;
 				first = false;
 				reached();
 				await held;
@@ -259,20 +267,26 @@ describe("review rules on the core", () => {
 			assert.equal((await world.harness.ask("/refine", context)).status, "done");
 			await coreRan;
 			assert.equal(world.standin.store.listChanges(world.standin.thing).length, 1);
-			assert.equal(world.standin.store.listChanges(world.standin.thing)[0]!.status, "saved");
+			const status = entry.applied ? "saved" : "waiting";
+			assert.equal(world.standin.store.listChanges(world.standin.thing)[0]!.status, status);
 			await world.harness.restart(context);
 			release();
 			const notes = await waitForNote(world, context);
 			world.standin.gates[entry.gate] = undefined;
 			// The call was made twice with the same key; the core answered the stored result the second time.
-			assert.equal(world.standin.toolCalls.length, 2, `${entry.name}: two calls, one key`);
-			assert.equal(world.standin.toolCalls[0], world.standin.toolCalls[1]);
+			const changed = world.standin.toolCalls.filter((key) => !looks(key));
+			assert.equal(changed.length, 2, `${entry.name}: two calls, one key`);
+			assert.equal(changed[0], changed[1]);
+			// The replayed step reuses what it looked up: looking again would find its own new entry and call it known.
+			const looked = world.standin.toolCalls.length - changed.length;
+			const looks1 = entry.applied || entry.file === "skills" ? 0 : 1;
+			assert.equal(looked, looks1, `${entry.name} ${entry.mode}: at most one look`);
 			const rows = world.standin.store.listChanges(world.standin.thing);
 			assert.equal(rows.length, 1, `${entry.name}: one change row`);
-			assert.equal(rows[0]!.status, "saved");
+			assert.equal(rows[0]!.status, status);
 			assert.equal(rows[0]!.origin, "review");
 			assert.equal(rows[0]!.part, entry.file);
-			entry.check(world);
+			if (entry.applied) entry.check(world);
 			assert.equal(notes.length, 1);
 			assert.equal(notes[0]!.outcome, "done");
 		}
@@ -280,7 +294,7 @@ describe("review rules on the core", () => {
 
 	it("a profile without a memory file puts the fact in remember", async () => {
 		const world = await make({
-			settings: { ...CONNECTED, mode: "like-hermes" },
+			settings: CONNECTED,
 			backend: withAbilities(memoryBackend(), { files: [] }),
 			prepare: (standin) => seedNotes(standin),
 		});
@@ -301,14 +315,13 @@ describe("review rules on the core", () => {
 		assert.equal((await world.harness.ask("go", context)).status, "done");
 		const notes = await waitForNote(world, context);
 		const profile = world.standin.backend.profile("main");
-		assert.ok(profile.facts.includes("Provider fact."));
 		assert.equal(profile.memory.memory.length, 0);
 		assert.ok(world.standin.calls.includes("providerCall"));
 		const rows = world.standin.store.listChanges(world.standin.thing);
 		assert.equal(rows.length, 1);
 		assert.equal(rows[0]!.part, "provider");
 		assert.equal(rows[0]!.origin, "review");
-		assert.equal(rows[0]!.status, "saved");
+		assert.equal(rows[0]!.status, "waiting");
 		assert.equal(notes[0]!.outcome, "done");
 	});
 
