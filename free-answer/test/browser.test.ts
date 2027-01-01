@@ -2,9 +2,9 @@
 // switching the plugin, a server restart, alerts, and the gaps of Pi 1.12. Only the browser's side is a real Chromium;
 // the server and workers are real.
 import assert from "node:assert/strict";
-import { cp, mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -18,8 +18,8 @@ import {
 import { ServerRuntime, WebSocket } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { BROWSER_SKIP, PHONE, SHOTS } from "@earendil-works/pi-roam/v1/testing";
-import { Alerts } from "../../alerts/plugin/contract.ts";
-import { pushService, testBrowser } from "../../alerts/test/push-service.ts";
+import { Alerts } from "../../.alerts/contract.ts";
+import { pushService, testBrowser } from "../../.alerts/test/push-service.ts";
 import type { Ask } from "./helpers.ts";
 import { DEFAULT_ASK, type World, world } from "./world.ts";
 
@@ -27,8 +27,36 @@ const FIELD = "[data-free-answer] textarea";
 const SUBMIT = "[data-free-answer] button[type=submit]";
 const PAINTED = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))";
 
-const ALERTS = fileURLToPath(new URL("../../alerts/plugin/", import.meta.url));
-const FAKE_PUSH = fileURLToPath(new URL("../../alerts/test/fake-push/", import.meta.url));
+const ALERTS = fileURLToPath(new URL("../../.alerts/", import.meta.url));
+const FAKE_PUSH = fileURLToPath(new URL("../../.alerts/test/fake-push/", import.meta.url));
+
+/**
+ * Copies Alerts' plugin and fake push service out of `.alerts/` into `folder`, as two folders of one repository: the
+ * tests lie inside the Alerts repository, where a Pi may not load them beside the root plugin, and a plugin folder may
+ * not start with a dot. The stand-in's contract import is pointed at the copied plugin.
+ */
+async function copiedAlerts(folder: string): Promise<{ alerts: string; fakePush: string }> {
+	const repo = join(folder, "alerts-repo");
+	const skipped = ["test", "scripts", "dev", "node_modules", ".git", "shots"];
+	await cp(ALERTS, join(repo, "alerts", "plugin"), {
+		recursive: true,
+		filter: (source) => {
+			const top = relative(ALERTS, source).split(sep)[0] ?? "";
+			return !skipped.includes(top) && !top.startsWith(".");
+		},
+	});
+	const fakePush = join(repo, "alerts", "test", "fake-push");
+	await cp(FAKE_PUSH, fakePush, { recursive: true });
+	const file = join(fakePush, "server.ts");
+	const source = await readFile(file, "utf8");
+	const rewritten = source.replace(
+		/(from\s+["'])[^"']*contract\.server\.ts(["'])/,
+		"$1../../plugin/contract.server.ts$2",
+	);
+	assert.notEqual(rewritten, source, "the fake push's contract import was rewritten");
+	await writeFile(file, rewritten);
+	return { alerts: join(repo, "alerts", "plugin"), fakePush };
+}
 
 const shot = (w: World, name: string) => w.browser.screenshot(join(SHOTS, `${name}.png`));
 const there = (w: World, selector: string, is = true) =>
@@ -333,10 +361,11 @@ it(
 		const folder = await mkdtemp(join(tmpdir(), "free-answer-alerts-"));
 		const free = join(folder, "free-answer");
 		await cp(fileURLToPath(new URL("../plugin/", import.meta.url)), free, { recursive: true });
+		const copied = await copiedAlerts(folder);
 		let w: World | undefined;
 		try {
 			w = await world({
-				plugins: [free, ALERTS, FAKE_PUSH],
+				plugins: [free, copied.alerts, copied.fakePush],
 				ownServer: "with the alerts plugin beside it",
 				idleMs: 60_000,
 			});

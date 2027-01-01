@@ -1,7 +1,0 @@
-{
-	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
-	"name": "local.auto-resume-fake-usage",
-	"version": "0.1.0",
-	"title": "Fake usage (tests)",
-	"description": "Answers the auto-resume plugin's usage readings from the running test."
-}

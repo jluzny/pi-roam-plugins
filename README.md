@@ -1,34 +1,34 @@
 # Pi Roam plugins
 
-Ten plugins for [Pi Roam](https://pi.dev/roam): get told when an agent needs you, let work go on after a usage limit,
-and see your project's plan beside the chat.
+Ten plugins for [Pi Roam](https://pi.dev/roam): eight in this collection and two in their own repositories. Get told
+when an agent needs you, let work go on after a usage limit, and see your project's plan beside the chat.
 
 ## The plugins
 
 <table>
 <tr>
-<td width="300"><a href="alerts/plugin/README.md"><img src="docs/images/alerts.png" width="280" alt="Alerts settings with three devices"></a></td>
+<td width="300"><a href="https://github.com/jluzny/pi-roam-alerts"><img src="docs/images/alerts.png" width="280" alt="Alerts settings with three devices"></a></td>
 <td>
 
-**[Alerts](alerts/plugin/README.md)**
+**[Alerts](https://github.com/jluzny/pi-roam-alerts)**
 
 Your phone or computer tells you when an agent needs you, fails or finishes, also when Pi isn't open.
 
-*Needs Pi over https. 0.2.0 changes its name to jluzny.alerts: devices and switches start fresh, so turn alerts on
-again on each device.*
+*Own repository: [jluzny/pi-roam-alerts](https://github.com/jluzny/pi-roam-alerts). Install with
+`pi-roam plugin install https://github.com/jluzny/pi-roam-alerts`. Needs Pi over https.*
 
 </td>
 </tr>
 <tr>
-<td width="300"><a href="auto-resume/plugin/README.md"><img src="docs/images/auto-resume.png" width="280" alt="Paused until 19:55, with Resume now and Cancel"></a></td>
+<td width="300"><a href="https://github.com/jluzny/pi-roam-auto-resume"><img src="docs/images/auto-resume.png" width="280" alt="Paused until 19:55, with Resume now and Cancel"></a></td>
 <td>
 
-**[Auto-resume](auto-resume/plugin/README.md)**
+**[Auto-resume](https://github.com/jluzny/pi-roam-auto-resume)**
 
 A session stopped by a usage limit or a dropped connection goes on by itself.
 
-*0.2.0 changes its name to jluzny.auto-resume: Resume automatically is on again, the reserve and your marked
-projects are empty.*
+*Own repository: [jluzny/pi-roam-auto-resume](https://github.com/jluzny/pi-roam-auto-resume). Install with
+`pi-roam plugin install https://github.com/jluzny/pi-roam-auto-resume`.*
 
 </td>
 </tr>
@@ -134,14 +134,9 @@ Pi's computer:
 pi-roam plugin install https://github.com/jluzny/pi-roam-plugins
 ```
 
-This adds nine of them: all but **Hermes**, which you install from a clone, as [its page](hermes-bridge/plugin/README.md)
-says. Turn off the ones you don't want on the **Plugins** page.
-
-**Auto-resume** and **Alerts** are also published on their own, as
-[jluzny/pi-roam-auto-resume](https://github.com/jluzny/pi-roam-auto-resume) and
-[jluzny/pi-roam-alerts](https://github.com/jluzny/pi-roam-alerts), for a Pi that should have only those. Install one
-version or the other, never both: Pi refuses the second copy of a plugin, and the whole collection when the collection
-is the second. Jan Bureš's original Alerts has another name, so it and our Alerts would both run: keep one.
+This adds seven of them: all but **Hermes**, which you install from a clone, as [its page](hermes-bridge/plugin/README.md)
+says, and **Alerts** and **Auto-resume**, which have their own repositories. Turn off the ones you don't want on the
+**Plugins** page.
 
 > [!IMPORTANT]
 > Plugins run with the same rights as Pi itself. Look through the code before you install it, here and anywhere else.

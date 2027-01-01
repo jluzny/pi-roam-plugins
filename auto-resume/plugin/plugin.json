@@ -1,9 +1,0 @@
-{
-	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
-	"name": "jluzny.auto-resume",
-	"version": "0.2.0",
-	"title": "Auto-resume",
-	"description": "Resumes a session's main agent after a usage limit, overload, server error or dropped connection.",
-	"icon": "refresh",
-	"requires": ["pi.harness", "pi.providers", "pi.sessions", "pi.transcript"]
-}

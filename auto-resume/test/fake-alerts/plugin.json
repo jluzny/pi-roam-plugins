@@ -1,7 +1,0 @@
-{
-	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
-	"name": "jluzny.alerts",
-	"version": "0.1.0",
-	"title": "Alerts (test stand-in)",
-	"description": "Records the notices auto-resume sends to alerts, for tests."
-}
