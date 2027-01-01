@@ -23,8 +23,8 @@ which runs inside Hermes. The plugin starts `hermes -p <profile> pi-roam-bridge`
 ## Settings
 
 - **Backend**: `hermes` connects the place to its profile; `off` disconnects it and starts nothing.
-- **Mode**: `ask-first` waits for a person's approval. `like-hermes` saves what takes nothing away at once and holds
-  the rest ([what saves and what waits](#what-saves-and-what-waits)). `manual` waits for approval as `ask-first` does,
+- **Mode**: `ask-first` waits for a person's approval. `like-hermes` does what Hermes does
+  ([what saves and what waits](#what-saves-and-what-waits)). `manual` waits for approval as `ask-first` does,
   tells agents to change things only when a person asks (an instruction, not a lock) and turns the automatic review
   off.
 - **Profile**: the Hermes profile the place shares (the default profile, or one of its named profiles).
@@ -32,7 +32,8 @@ which runs inside Hermes. The plugin starts `hermes -p <profile> pi-roam-bridge`
   only the chosen ones. Two chosen skills can't share a name (under `all`, a name the main profile gets later is used
   by neither until the listed one is unticked).
 - **Read-only** (per listed skill): agents and reviews can read it and can't change it, or add or remove its files.
-- **Provider tools**: `null` allows the four usual provider memory tools that exist, or an exact list.
+- **Provider tools**: `null` allows every tool of the provider in `like-hermes`, and otherwise its four usual memory
+  tools that exist; or an exact list, which holds in every mode.
 - **Review model**: the model a review uses; `null` uses the conversation's model. Choose a model the session already
   uses (its own, or one a conversation or subagent of it has): Pi Roam gives a session's worker no other, and no plugin
   can ask for one. A review with any other model runs on the conversation's model, and its note says so.
@@ -42,34 +43,54 @@ make a setting at that place instead (enable the Pi server's machine there too).
 
 ## What saves and what waits
 
-In `ask-first` and `manual` every write waits; only a recall runs. In `like-hermes` the table is the same for an agent
-and for a review (`/refine` and the automatic one); `/learn` is an agent's skill change.
+In `ask-first` and `manual` every write waits; only a recall runs. In `like-hermes`:
 
-| Write | Saves at once | Waits for a person |
+| Write | Agent (also `/learn`) | Review (automatic and `/refine`) |
 | --- | --- | --- |
-| Memory file | `add` (Undo) | `patch`, `remove`, and a batch that has one |
-| Skill | `create` with its files; `patch` that keeps text; `write-file` of a new or non-empty file (Undo for all) | `remove-file`; a change that leaves a file empty, patches text to nothing or can't be undone |
-| Provider `<name>_recall` | runs, unlogged | |
-| Provider `<name>_remember` | with only its text and arguments that add, no expiry and, where it has a scope, `global` | anything else: `scope: session`, `valid_until`, an argument not known |
-| Every other provider tool | | update, forget, batch, shared remember, and any the plugin doesn't know |
+| Memory file `add` | saves (Undo) | saves (Undo) |
+| Memory file `patch`, `remove` | saves (Undo) | waits, as Hermes stages them (a review has no such tool) |
+| Skill create, patch, write a file, remove a file, emptying | saves (Undo where it can be reversed) | saves |
+| Skill `delete` | saves: the skill is **archived** (Undo restores it) | no such tool |
+| Every memory provider tool | runs (Undo only for a new remember) | no such tool |
 
-So **a script under `scripts/` saves without approval** in `like-hermes`, new or rewritten, and so does a rewrite of a
-whole support file. Skills are never deleted by this plugin: there is no such tool. Undo of a created skill archives it.
-A review's new skill is also handed to Hermes's curator (`adopt`), which may later age it.
+**Updates and deletions run at once, with no question.** A provider's update, forget, batch and import have **no
+Undo**. What only reads (`_get`, `_query`, `_read`, `_stats`, `_status`, `_list`, `_recall…`) leaves no row in the
+change log, so that reads don't push Undo history out of it.
 
-An approved change runs as it was asked for; only a review's remember that already waited without a scope gets
-`global` when it is approved. `<name>` has no `_` in it, so `<name>_shared_remember` is not the
-provider's remember.
+What still holds in `like-hermes`: a text with a secret or an instruction to override is refused; pinned, locked and
+read-only skills refuse what they refused; and where Hermes holds writes for approval (`write_approval`), a write is
+held and a skill can't be deleted. Hermes deletes a skill for good; this plugin archives it instead (`hermes curator
+restore` brings it back too, into the top folder of the skills). A skill can't be created under the name of an archived
+one. A review's new skill is also handed to Hermes's curator (`adopt`), which may later age it.
+
+## What a review does
+
+| | `like-hermes` | `ask-first` |
+| --- | --- | --- |
+| Starts | the skill review after `skills.creation_nudge_interval` model responses since the last one or since the agent changed a skill; the memory review after `memory.nudge_interval` person messages, **only with memory files**; none where `auxiliary.background_review.enabled` is off | after 10 person messages or 10 tool results |
+| Reads | the whole conversation (within 120,000 characters) | what came since the last review |
+| Instructions | Hermes's own prompt for what came due, read from the installed Hermes, then only: which tool is which, that only a person's messages are wishes, and no Pi Roam tool names or home paths in skills | the plugin's own, stricter: saving nothing is usual |
+| Tools | `skill_read`; `skill_change` for skills; `memory_add` (add only) for memory files | `skill_read`, `skill_change`, `memory_add`, which also adds to the provider after looking for what is there |
+
+`/refine` works in every mode, as a combined review in `like-hermes`. Hermes's values are read from the profile, so
+changing them in Hermes changes them here. A companion older than this can't tell them: then `like-hermes` uses the
+plugin's own instructions and timing, says so on the Settings page and in the review note, and offers no skill delete.
+
+## What an agent is told
+
+In `like-hermes` the prompt also gets what Hermes gives its own agents: the memory provider's block (with which Pi Roam
+tool calls its tools) where the agent can call them, and Hermes's line about recording a workflow as a skill where it
+can change skills. With Code Mode, the provider's tools are described only when a script asks for them; with Code Mode
+off, every tool's description and parameters are in every request.
 
 ## What a saved memory reaches
 
-A provider such as Mnemosyne keeps a memory for one conversation unless its scope says otherwise. A review's remember
-is stored with `scope: global` where the tool's parameters have a scope, so every session of the profile recalls it. An
-agent's remember has to name its scope; one without it is refused.
+A provider such as Mnemosyne keeps a memory for one conversation unless its scope says otherwise. An agent's remember
+is passed on as it is: without `scope: global` it stays with its conversation, as in Hermes. In `ask-first` and
+`manual` a review's remember is stored with `scope: global` where the tool's parameters have a scope, and before it
+adds, the review searches the provider: the same text is not added, and similar entries are shown to the model first.
 
-Before it adds, a review searches the provider's memory for the text. The same text is not added. Similar entries are
-shown to the model first, which adds only if none says it. This uses the provider's recall also where the place doesn't
-allow it to agents. A provider without recall is not searched.
+The plugin records no messages into memory by itself, as Hermes's provider does for Hermes's own conversations.
 
 ## Undo of a provider memory
 
@@ -179,8 +200,7 @@ be undone. Review notes say what a review saved and what it cost.
   conversations of the place) until a load succeeds, and show a loading line.
 - A skill change patches text in a skill that exists and was read in the same task; creating a skill is `/learn`'s
   job. Undo works on text changes; a removed or overwritten file that is not text cannot be undone.
-- Reviews start after 10 person messages or 10 tool results since the last one (`like-hermes` and `ask-first`), run
-  at most 16 steps, and wait for approval before saving memory in `ask-first`; `manual` starts no review, while
-  `/refine` works in every mode. A review never starts another review.
+- A review runs at most 16 steps and never starts another review; `manual` starts none, while `/refine` works in every
+  mode. [What a review does](#what-a-review-does) has when it starts and what it saves.
 - Not included: a local backend, curation screens, skill merging, a timeline, import/export, and two backends side
   by side.

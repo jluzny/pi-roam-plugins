@@ -50,7 +50,7 @@ export const BackendChoice = oneOf("off", "hermes");
 export type BackendChoice = Static<typeof BackendChoice>;
 
 /**
- * How a change is handled: `ask-first` waits for a person, `like-hermes` saves what takes nothing away at once,
+ * How a change is handled: `ask-first` waits for a person, `like-hermes` does what Hermes does and saves at once,
  * `manual` waits too, acts only when a person asks and turns the automatic review off.
  */
 export const Mode = oneOf("ask-first", "like-hermes", "manual");
@@ -80,7 +80,8 @@ export const StoredSkillsChoice = obj({ choose: oneOf("all", "listed"), listed: 
 export type StoredSkillsChoice = Static<typeof StoredSkillsChoice>;
 
 /**
- * The provider tools an agent may call, by name; `null` means the provider's four default names
+ * The provider tools an agent may call, by name; `null` means every tool in Like Hermes, else the provider's four
+ * default names
  * (`<provider>_remember`, `_recall`, `_update`, `_forget`).
  */
 export const ProviderTools = union([nul(), arr(str({ min: 1, max: 128 }))]);
@@ -154,7 +155,8 @@ export const JsonSchema = unknown() as Schema<Json>;
 /**
  * A change's `forward` or `reverse` (both stored as JSON; see `Change`), by part:
  * - memory: `{ target, changes }`, the memory file and the memory changes;
- * - skills: `{ changes }`, the skill changes (all for the one skill);
+ * - skills: `{ changes }`, the skill changes (all for the one skill), or `{ mark: "archive", name }` for a deleted
+ *   skill, whose reverse is `{ mark: "restore", name }`;
  * - provider: `{ name, args }`, the provider tool and its arguments. A saved remember whose entry is proved new has
  *   the forget call as its reverse; every other provider change has `null`: no Undo.
  * A reverse of a skill `create` is `{ mark: "archive", name }` (the skill is archived, not deleted).
@@ -162,13 +164,14 @@ export const JsonSchema = unknown() as Schema<Json>;
 export type ChangeForward =
 	| { readonly target: Target; readonly changes: MemoryChange[] }
 	| { readonly changes: SkillChange[] }
+	| { readonly mark: "archive"; readonly name: string }
 	| { readonly name: string; readonly args: Json };
 /** What Undo sends (see `ChangeForward`); `null` in `Change.reverse` means there is no Undo. */
 export type ChangeReverse =
 	| { readonly name: string; readonly args: Json }
 	| { readonly target: Target; readonly changes: MemoryChange[] }
 	| { readonly changes: SkillChange[] }
-	| { readonly mark: "archive"; readonly name: string };
+	| { readonly mark: "archive" | "restore"; readonly name: string };
 
 /**
  * One change of a place's memory, skills or a provider call.
@@ -238,13 +241,16 @@ export const MemoryChangeSchema = union([
 	obj({ do: lit("patch"), old: str(), text: str() }),
 	obj({ do: lit("remove"), old: str() }),
 ]);
-/** A skill change, as `interface.ts`'s `SkillChange`. */
-export const SkillChangeSchema = union([
+const SKILL_EDITS = [
 	obj({ do: lit("create"), name: str(), category: opt(str()), content: str() }),
 	obj({ do: lit("patch"), name: str(), file: opt(str()), old: str(), text: str() }),
 	obj({ do: lit("write-file"), name: str(), file: str(), content: str() }),
 	obj({ do: lit("remove-file"), name: str(), file: str() }),
-]);
+] as const;
+/** A change of a skill's files: every `SkillChange` but `delete`. */
+export const SkillEditSchema = union([...SKILL_EDITS]);
+/** A skill change, as `interface.ts`'s `SkillChange`; `delete` is for agents in Like Hermes. */
+export const SkillChangeSchema = union([...SKILL_EDITS, obj({ do: lit("delete"), name: str() })]);
 /** A skill, as `interface.ts`'s `Skill`. */
 export const SkillSchema = obj({
 	name: str(),
@@ -497,6 +503,8 @@ export const OfferAnswer = union([
 		skills: bool(),
 		search: bool(),
 		providerTools: arr(ProviderToolEntry),
+		/** Like Hermes: when Hermes's reviews come due; absent with an older companion. */
+		learning: opt(obj({ memoryEvery: int(), skillEvery: int(), reviews: bool() })),
 	}),
 	FailureSchema,
 ]);
@@ -504,7 +512,8 @@ export const OfferAnswer = union([
  * The answer to `review`: what a review needs, read fresh and not from the prompt's cache (`automatic` is false in
  * Manual; `model` is the review's model or `null` for the conversation's; `text` holds the chosen skills, the memory
  * entries and the changes already made or waiting from this conversation; `files` are the memory files it may change;
- * `remember` is the allowed provider tool ending in `_remember`, only when the profile has no memory file), or a
+ * `remember` is the allowed provider tool ending in `_remember`, only when the profile has no memory file and the place
+ * is not in Like Hermes), or a
  * Failure.
  */
 export const ReviewAnswer = union([
@@ -517,6 +526,11 @@ export const ReviewAnswer = union([
 		remember: union([nul(), str()]),
 		/** The provider's recall tool, for the review to look for what is known before it saves. */
 		recall: union([nul(), str()]),
+		/** Like Hermes: the review gets no provider tool, and follows `prompts`, Hermes's own, where they could be read. */
+		like: bool(),
+		prompts: union([nul(), obj({ memory: str(), skill: str(), combined: str() })]),
+		/** What the review note says when Like Hermes had to use the plugin's own instructions. */
+		fallback: union([nul(), str()]),
 	}),
 	FailureSchema,
 ]);

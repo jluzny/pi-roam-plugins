@@ -11,7 +11,8 @@ const ALLOWED_SUBDIRS = new Set(["references", "templates", "scripts", "assets"]
 
 export type MemoryForward = { readonly target: Target; readonly changes: MemoryChange[] };
 export type SkillChangesForward = { readonly changes: SkillChange[] };
-export type SkillMark = { readonly mark: "archive"; readonly name: string };
+/** `archive`: a deleted skill, or the Undo of a created one; `restore`: the Undo of a delete. */
+export type SkillMark = { readonly mark: "archive" | "restore"; readonly name: string };
 export type ProviderForward = { readonly name: string; readonly args: Json };
 
 /** A stored `forward`/`reverse` read as its shape; the core wrote it, so it is cast rather than validated again. */
@@ -28,6 +29,12 @@ export function changeKey(session: string, conversation: string, toolCall: strin
 export function isArchiveReverse(value: Json | null): value is SkillMark {
 	if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
 	return (value as { mark?: Json }).mark === "archive" && typeof (value as { name?: Json }).name === "string";
+}
+
+/** Whether `value` is the reverse marker of a skill delete (`{ mark: "restore", name }`). */
+export function isRestoreReverse(value: Json | null): value is SkillMark {
+	if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+	return (value as { mark?: Json }).mark === "restore" && typeof (value as { name?: Json }).name === "string";
 }
 
 /**

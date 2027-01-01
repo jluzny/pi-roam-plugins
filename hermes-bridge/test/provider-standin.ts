@@ -1,9 +1,20 @@
 // A memory provider shaped like Mnemosyne's tools, put in front of the in-memory backend: entries with ids, a `scope`
 // field, `get`, and the exact-text deduplication that answers an id that already exists.
 
-import type { Connection, Json } from "../plugin/interface.ts";
+import type { Connection, Json, Learning } from "../plugin/interface.ts";
 import { failure } from "../plugin/interface.ts";
 import { type MemoryBackend, memoryBackend } from "./memory-backend.ts";
+
+/** What a current companion answers about Hermes's learning, with invented prompts. */
+export const LEARNING: Learning = {
+	prompts: { memory: "PROMPT for memory.", skill: "PROMPT for skills.", combined: "PROMPT for both." },
+	memoryEvery: 10,
+	skillEvery: 15,
+	reviews: true,
+	skillApproval: false,
+	memoryGuidance: "# Memo Memory\nUse memo_recall before asking again.",
+	skillGuidance: "Record a workflow with skill_manage.",
+};
 
 export type Entry = { content: string; scope: string; created_at: string; timestamp: string };
 
@@ -37,6 +48,8 @@ export function providerStandIn(
 		readonly noFiles?: boolean;
 		/** Further tool names the provider offers. */
 		readonly more?: readonly string[];
+		/** What the companion answers about learning; without it the companion is one that can't. */
+		readonly learning?: Partial<Learning>;
 	} = {},
 ): ProviderStandIn {
 	const inner = memoryBackend();
@@ -71,9 +84,16 @@ export function providerStandIn(
 		...(options.get === false
 			? []
 			: [{ name: "memo_get", description: "Read one.", parameters: object(["memory_id"], ["memory_id"]) }]),
-		...["memo_batch", "memo_shared_remember", "memo_shared_recall", "memo_stats", ...(options.more ?? [])].map(
-			(name) => ({ name, description: "Other.", parameters: object(["content", "query"], []) }),
-		),
+		...[
+			"memo_batch",
+			"memo_shared_remember",
+			"memo_shared_recall",
+			"memo_stats",
+			"memo_triple_query",
+			"memo_recall_canonical",
+			"memo_import",
+			...(options.more ?? []),
+		].map((name) => ({ name, description: "Other.", parameters: object(["content", "query"], []) })),
 	];
 	const call = (name: string, args: { [key: string]: Json }): Json => {
 		if (name === "memo_remember") {
@@ -113,7 +133,7 @@ export function providerStandIn(
 		calls,
 		seed: (content, agoMs = 60_000, scope = "global") => add(content, scope, Date.now() - agoMs),
 		writes: () =>
-			calls.map((each) => each.name).filter((name) => !["memo_recall", "memo_get", "memo_stats"].includes(name)),
+			calls.map((each) => each.name).filter((name) => !/_(get|stats|query|recall|recall_canonical)$/.test(name)),
 		async open(at) {
 			const opened = await inner.open(at);
 			if (!opened.ok) return opened;
@@ -121,6 +141,9 @@ export function providerStandIn(
 				close: () => opened.connection.close(),
 				skills: opened.connection.skills,
 				sessions: opened.connection.sessions,
+				...(options.learning === undefined
+					? {}
+					: { learning: async () => ({ ok: true, learning: { ...LEARNING, ...options.learning } }) }),
 				memory: {
 					read: () => opened.connection.memory.read(),
 					change: (target, changes, origin) => opened.connection.memory.change(target, changes, origin),

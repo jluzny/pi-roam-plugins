@@ -15,6 +15,7 @@ import {
 	JsonSchema,
 	MemoryChangeSchema,
 	SkillChangeSchema,
+	SkillEditSchema,
 	TargetSchema,
 	type WorkerOrigin,
 } from "../contract.ts";
@@ -23,6 +24,7 @@ import { declares, isRememberTool } from "../core/tools.ts";
 import type { Json, MemoryChange, SkillChange, Target } from "../interface.ts";
 import type { Offer } from "./offer.ts";
 import { callRemote } from "./remote.ts";
+import { ReviewCursorDoc } from "./review/task.ts";
 
 /** The code-mode namespace of the Hermes bridge's tools. */
 export const NAMESPACE = "hermes_bridge";
@@ -87,24 +89,20 @@ function modeNote(offer: Offer): string {
 	return line === undefined ? "" : ` ${line}`;
 }
 
-/** In Like Hermes, what a change tool's call saves by itself and what waits (`core/decision.ts`). */
-function likeNote(offer: Offer, waits: string): string {
-	return offer.mode === "like-hermes" ? ` In Like Hermes ${waits}` : "";
+/** What an agent must know in Like Hermes: its changes don't wait (`core/decision.ts`). */
+function likeNote(offer: Offer, what: string): string {
+	return offer.mode === "like-hermes" ? ` In Like Hermes ${what}` : "";
 }
 
-/** What `memory_call` says about the provider's remember tool: its scope, and what saves by itself. */
+/** What `memory_call` says about the provider's remember tool: what its scope means. */
 function rememberNote(offer: Offer): string {
 	const remember = offer.providerTools.find((tool) => isRememberTool(tool.name));
-	const scoped = remember !== undefined && declares(remember.parameters, "scope");
-	const scope = scoped
-		? ` For \`${remember.name}\` always pass \`scope\`: "global" is recalled in every session of the profile, ` +
-			'"session" only in this conversation.'
-		: "";
-	const added =
-		remember === undefined
-			? "no call saves by itself"
-			: `only a new \`${remember.name}\`${scoped ? ' with scope "global"' : ""} and no expiry saves at once`;
-	return scope + likeNote(offer, `${added}; updating, forgetting and any other change waits for a person.`);
+	const scope =
+		remember !== undefined && declares(remember.parameters, "scope")
+			? ` For \`${remember.name}\`, \`scope\` "global" is recalled in every session of the profile, "session" (the ` +
+				"default) only in this conversation."
+			: "";
+	return scope + likeNote(offer, "every call runs at once; an update, a forget, a batch or an import has no Undo.");
 }
 
 /** The tools the place's `offer` allows, in a fixed order. */
@@ -144,16 +142,27 @@ function changeToolOf<P extends object>(
 function changeTool(kind: "skill" | "memory", offer: Offer): CodeModeTool {
 	const base = (api: Api) => ({ conversation: conversationOf(api), toolCall: taskOf(api), origin });
 	if (kind === "skill") {
+		// Deleting needs a companion that can say whether Hermes holds skill writes.
+		const deletes = offer.mode === "like-hermes" && offer.learning !== undefined;
 		return changeToolOf<{ changes: SkillChange[] }>(
 			TOOL_NAMES.skillChange,
 			"Changes one chosen skill, as one call all or nothing: `create` a new skill (with its `content`), `patch` " +
 				"the skill's text or a `file` (`old` once replaced by `text`), `write-file` a file, or `remove-file` a " +
-				"file. All changes of one call are for one skill (its name in every change). Creating a skill that exists " +
-				"but is not chosen fails, and a skill marked read-only refuses every change. Answers `{ kind, id, message }`: `saved`, `waiting` for a person's approval, or " +
-				`\`rejected\`; \`message\` says what to tell the person.${modeNote(offer)}` +
-				likeNote(offer, "removing a file or text, or a change that can't be undone, waits for a person."),
-			obj({ changes: described(arr(SkillChangeSchema), "The changes, all for one skill.") }),
-			async ({ changes }, api, context) => await callRemote("skillChange", { ...base(api), changes }, context),
+				`file${deletes ? ", or `delete` the whole skill (alone in its call)" : ""}. All changes of one call are for ` +
+				"one skill (its name in every change). Creating a skill that exists but is not chosen fails, and a skill " +
+				"marked read-only refuses every change. Answers `{ kind, id, message }`: `saved`, `waiting` for a person's " +
+				`approval, or \`rejected\`; \`message\` says what to tell the person.${modeNote(offer)}` +
+				likeNote(offer, "changes, removals and deletes save at once; a deleted skill is archived."),
+			obj({
+				changes: described(
+					arr(deletes ? SkillChangeSchema : (SkillEditSchema as unknown as typeof SkillChangeSchema)),
+					"The changes, all for one skill.",
+				),
+			}),
+			async ({ changes }, api, context) => {
+				if (offer.mode === "like-hermes") await reviewedUntilNow("skills", api, context);
+				return await callRemote("skillChange", { ...base(api), changes }, context);
+			},
 		);
 	}
 	const files = offer.files;
@@ -163,14 +172,26 @@ function changeTool(kind: "skill" | "memory", offer: Offer): CodeModeTool {
 			"nothing: `add` an entry (`text`), `patch` an entry (`old` once replaced by `text`), or `remove` the one " +
 			"entry containing `old`. Answers `{ kind, id, message }`: `saved`, `waiting` for a person's approval, or " +
 			`\`rejected\`; \`message\` says what to tell the person.${modeNote(offer)}` +
-			likeNote(offer, "an add saves at once; a patch or a removal waits for a person."),
+			likeNote(offer, "every change saves at once."),
 		obj({
 			target: described(files.length === 1 ? oneOf(files[0]!) : TargetSchema, "The memory file to change."),
 			changes: described(arr(MemoryChangeSchema), "The changes to the memory file."),
 		}),
-		async ({ target, changes }, api, context) =>
-			await callRemote("memoryChange", { ...base(api), target, changes }, context),
+		async ({ target, changes }, api, context) => {
+			if (offer.mode === "like-hermes") await reviewedUntilNow("memory", api, context);
+			return await callRemote("memoryChange", { ...base(api), target, changes }, context);
+		},
 	);
+}
+
+/** As Hermes: an agent that changes a skill or a memory file has just learned, so the next review counts from here. */
+async function reviewedUntilNow(what: "memory" | "skills", api: Api, context: Context): Promise<void> {
+	await api.commit(async (tx) => {
+		const until = await tx.latestEntryId(api.conversationId);
+		if (until === undefined) return;
+		const doc = await tx.doc(ReviewCursorDoc, api.conversationId);
+		doc[what] = until;
+	}, context);
 }
 
 function skillReadTool(): CodeModeTool {

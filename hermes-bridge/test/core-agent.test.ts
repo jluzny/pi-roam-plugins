@@ -64,14 +64,13 @@ const patchOf = (name: string): SkillChange[] => [{ do: "patch", name, old: `Bod
 describe("an agent never loosens the settings", () => {
 	it("Manual writes exactly what Ask first writes without approval: nothing", () => {
 		const change = [{ do: "add", text: "x" }] as const;
-		const sent = { args: {}, parameters: {} };
 		for (const origin of ["agent", "review"] as const) {
 			const decisions = (mode: Settings["mode"]) => [
 				decideChange({ part: "memory", mode, origin, changes: [...change] }),
-				decideChange({ part: "skills", mode, origin, removes: false }),
-				decideChange({ part: "provider", mode, origin, tool: "memory_remember", ...sent }),
-				decideChange({ part: "provider", mode, origin, tool: "memory_forget", ...sent }),
-				decideChange({ part: "provider", mode, origin, tool: "memory_recall", ...sent }),
+				decideChange({ part: "skills", mode, origin }),
+				decideChange({ part: "provider", mode, origin, tool: "memory_remember" }),
+				decideChange({ part: "provider", mode, origin, tool: "memory_forget" }),
+				decideChange({ part: "provider", mode, origin, tool: "memory_recall" }),
 			];
 			assert.deepEqual(decisions("manual"), ["wait", "wait", "wait", "wait", "run-unlogged"]);
 			assert.deepEqual(decisions("ask-first"), decisions("manual"));
@@ -126,13 +125,14 @@ describe("an agent never loosens the settings", () => {
 	});
 
 	it("lets an agent narrow the provider tools only", () => {
+		const asked = (providerTools: string[] | null) => ({ mode: "ask-first" as const, providerTools });
 		const tools = ["memory_remember", "memory_recall", "memory_update", "memory_forget", "memory_admin"].map(
 			(name) => ({ name }),
 		);
 		const refused = (base: string[] | null, next: string[] | null, offered: typeof tools | null = tools) =>
-			assert.match(toolWidening(base, next, offered)!, /provider tool/i);
+			assert.match(toolWidening(asked(base), asked(next), offered)!, /provider tool/i);
 		const ok = (base: string[] | null, next: string[] | null, offered: typeof tools | null = tools) =>
-			assert.equal(toolWidening(base, next, offered), null);
+			assert.equal(toolWidening(asked(base), asked(next), offered), null);
 		ok(null, null, null);
 		ok(null, []);
 		ok(null, ["memory_recall"]);
@@ -151,6 +151,15 @@ describe("an agent never loosens the settings", () => {
 		refused(["memory_recall"], null, null);
 		refused(["memory_recall"], null, []);
 		refused(null, ["memory_recall"], null);
+	});
+
+	it("in Like Hermes no choice is every tool: keeping it is fine, naming more than an explicit list is not", () => {
+		const tools = ["memory_remember", "memory_recall", "memory_sleep"].map((name) => ({ name }));
+		const like = (providerTools: string[] | null) => ({ mode: "like-hermes" as const, providerTools });
+		assert.equal(toolWidening(like(null), like(["memory_sleep"]), tools), null);
+		assert.equal(toolWidening(like(null), { mode: "ask-first", providerTools: null }, tools), null);
+		assert.match(toolWidening(like(["memory_recall"]), like(null), tools)!, /provider tool/i);
+		assert.match(toolWidening(like(["memory_recall"]), like(["memory_sleep"]), tools)!, /provider tool/i);
 	});
 
 	it("keeps a read-only flag a change leaves out; false clears it", () => {

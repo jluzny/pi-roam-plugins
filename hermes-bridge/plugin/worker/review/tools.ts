@@ -19,6 +19,10 @@ export type ReviewSetup = {
 	readonly rememberArg?: string | null;
 	/** The provider's recall tool; absent in a review that started before there was one. */
 	readonly recall?: string | null;
+	/** Like Hermes, with Hermes's own prompts where the companion could read them. Absent in an older review. */
+	readonly like?: boolean;
+	readonly prompts?: { readonly memory: string; readonly skill: string; readonly combined: string } | null;
+	readonly fallback?: string | null;
 };
 
 export type ReviewChange = {
@@ -145,6 +149,18 @@ export const REVIEW_TOOLS = [
 	},
 ];
 
+/**
+ * The tools of one review. In Like Hermes as Hermes's review has them: `memory_add` only with memory files and when the
+ * memory counter came due, `skill_change` only when the skill counter did (`/refine`: both).
+ */
+export function reviewTools(setup: ReviewSetup, scope: "memory" | "skills" | "combined"): typeof REVIEW_TOOLS {
+	if (setup.like !== true) return REVIEW_TOOLS;
+	return REVIEW_TOOLS.filter((tool) => {
+		if (tool.name === "memory_add") return setup.files.length > 0 && scope !== "skills";
+		return tool.name !== "skill_change" || scope !== "memory";
+	});
+}
+
 /** The texts of a recall's answer: the entries of its `results` or `facts` list. */
 function entriesOf(value: Json): string[] {
 	const answer = recordOf(value);
@@ -226,7 +242,10 @@ function errorText(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
-function scriptsOf(changes: readonly SkillChange[]): string[] {
+/** A review's skill changes: a review never deletes a skill. */
+type SkillEdit = Exclude<SkillChange, { do: "delete" }>;
+
+function scriptsOf(changes: readonly SkillEdit[]): string[] {
 	const scripts = new Set<string>();
 	for (const change of changes) {
 		if ("file" in change && typeof change.file === "string" && change.file.startsWith("scripts/"))
@@ -235,9 +254,9 @@ function scriptsOf(changes: readonly SkillChange[]): string[] {
 	return [...scripts];
 }
 
-function parseSkillChanges(raw: unknown): SkillChange[] | string {
+function parseSkillChanges(raw: unknown): SkillEdit[] | string {
 	if (!Array.isArray(raw) || raw.length === 0) return "changes must be a non-empty array";
-	const changes: SkillChange[] = [];
+	const changes: SkillEdit[] = [];
 	for (const item of raw) {
 		const e = recordOf(item);
 		const doValue = typeof e.do === "string" ? e.do : "";

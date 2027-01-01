@@ -1,5 +1,5 @@
-// A review looks for what memory already has before it adds (`worker/review/tools.ts`): it is shown similar entries
-// first, an entry with the same text is never added again, and what it saves is for the whole profile.
+// A review in Ask first looks for what memory already has before it adds (`worker/review/tools.ts`): it is shown similar
+// entries first, an entry with the same text is never added again, and what it proposes is for the whole profile.
 
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
@@ -38,10 +38,7 @@ describe("a review looks for what is known before it adds", () => {
 		backend: ProviderStandIn,
 		steps: ReadonlyArray<ReturnType<typeof add>>,
 	): Promise<{ world: ReviewWorld; read: Message[][] }> {
-		const world = await startReviewWorld(
-			{ settings: { ...CONNECTED, mode: "like-hermes" }, backend, prepare: seedNotes },
-			context,
-		);
+		const world = await startReviewWorld({ settings: CONNECTED, backend, prepare: seedNotes }, context);
 		worlds.push(world);
 		const counter = scriptCounter();
 		installScripts(
@@ -60,8 +57,12 @@ describe("a review looks for what is known before it adds", () => {
 	}
 
 	const lastResult = (messages: readonly Message[]): string => JSON.stringify(messages.at(-1));
-	const saved = (backend: ProviderStandIn) =>
-		[...backend.entries.values()].map((entry) => [entry.content, entry.scope]);
+	/** What the review proposed: the text and scope of each waiting remember. */
+	const proposed = (world: ReviewWorld) =>
+		world.standin.store.listChanges(world.standin.thing).map((row) => {
+			const { args } = row.forward as unknown as { args: { text?: string; content?: string; scope?: string } };
+			return [row.status, args.content ?? args.text, args.scope];
+		});
 
 	it("shows similar entries and saves nothing until asked again", async () => {
 		const backend = providerStandIn({ noFiles: true });
@@ -73,15 +74,12 @@ describe("a review looks for what is known before it adds", () => {
 		assert.deepEqual(await reviewNotes(world, context), []);
 	});
 
-	it("adds for the whole profile when the same text is sent again", async () => {
+	it("proposes it for the whole profile when the same text is sent again", async () => {
 		const backend = providerStandIn({ noFiles: true });
 		backend.seed("heron ledger is kept in cents");
 		const text = "the heron ledger rounds down";
-		await review(backend, [add(text), add(text)]);
-		assert.deepEqual(saved(backend), [
-			["heron ledger is kept in cents", "global"],
-			[text, "global"],
-		]);
+		const { world } = await review(backend, [add(text), add(text)]);
+		assert.deepEqual(proposed(world), [["waiting", text, "global"]]);
 	});
 
 	it("never adds a text memory already has", async () => {
@@ -99,17 +97,17 @@ describe("a review looks for what is known before it adds", () => {
 		const backend = providerStandIn({ noFiles: true });
 		backend.seed("heron ledger is kept in cents");
 		const text = "the heron ledger rounds down";
-		await review(backend, [add(text, text)]);
-		assert.equal(backend.entries.size, 1);
+		const { world } = await review(backend, [add(text, text)]);
+		assert.deepEqual(proposed(world), []);
 	});
 
-	it("saves at once when nothing similar is there", async () => {
+	it("proposes at once when nothing similar is there", async () => {
 		const backend = providerStandIn({ noFiles: true });
-		await review(backend, [add("the heron ledger rounds down")]);
-		assert.deepEqual(saved(backend), [["the heron ledger rounds down", "global"]]);
+		const { world } = await review(backend, [add("the heron ledger rounds down")]);
+		assert.deepEqual(proposed(world), [["waiting", "the heron ledger rounds down", "global"]]);
 		assert.deepEqual(
-			backend.calls.map((call) => call.name).filter((name) => name !== "memo_get"),
-			["memo_recall", "memo_remember"],
+			backend.calls.map((call) => call.name),
+			["memo_recall"],
 		);
 	});
 });

@@ -947,7 +947,7 @@ describe("the server facet", () => {
 					conversation: "c1",
 					toolCall: "pc-1",
 					origin: "agent",
-					name: "memory_shared_remember",
+					name: "other_shared_remember",
 					args: { text: "x" },
 				},
 				call,
@@ -1082,7 +1082,8 @@ describe("the server facet", () => {
 		);
 		assert.equal((manual as { automatic: boolean }).automatic, false);
 
-		// Like Hermes: a review's memory add saves; its memory patch waits; its other provider tools wait.
+		// Like Hermes: a review's memory add saves and its memory patch waits; the table saves a provider call (which a
+		// review's own tools never make there).
 		await setMode(ws, thing, ed, "like-hermes");
 		const added = await workerCall(server, session, context, (remote, call) =>
 			remote.memoryChange(
@@ -1135,9 +1136,8 @@ describe("the server facet", () => {
 				call,
 			),
 		);
-		assert.equal((updated as { kind: string }).kind, "waiting");
-		assert.ok(backend.inner.profile("rev").facts.includes("review fact"));
-		assert.ok(!backend.inner.profile("rev").facts.includes("review fact two"));
+		assert.equal((updated as { kind: string }).kind, "done");
+		assert.ok(backend.inner.profile("rev").facts.includes("review fact two"));
 
 		const rows = await changesOf(ws, thing, ed);
 		for (const key of ["rev-add", "rev-patch", "rev-rem", "rev-upd"]) {
@@ -1149,7 +1149,7 @@ describe("the server facet", () => {
 		assert.equal(rows.find((row) => row.key.endsWith("/c1/rev-patch"))!.status, "waiting");
 		assert.equal(rows.find((row) => row.key.endsWith("/c1/rev-rem"))!.part, "provider");
 		assert.equal(rows.find((row) => row.key.endsWith("/c1/rev-rem"))!.status, "saved");
-		assert.equal(rows.find((row) => row.key.endsWith("/c1/rev-upd"))!.status, "waiting");
+		assert.equal(rows.find((row) => row.key.endsWith("/c1/rev-upd"))!.status, "saved");
 
 		const before = rows.length;
 		for (const origin of ["person", "agent"] as const) {

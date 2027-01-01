@@ -10,6 +10,7 @@ import {
 	type Cursor,
 	defineExtension,
 	type EntryId,
+	type EntryRecord,
 	GenerationTask,
 	type HookApi,
 	hook,
@@ -24,7 +25,7 @@ import { hermesBridgePlugin } from "../../plugin.ts";
 import type { Offer } from "../offer.ts";
 import { cutMiddle, saidTextOf } from "./input.ts";
 import { REFINE_INSTRUCTION } from "./prompt.ts";
-import { createReviewInTx, EVERY, Review, ReviewCursorDoc, StartReview } from "./task.ts";
+import { createReviewInTx, EVERY, Review, ReviewCursorDoc, type ReviewScope, StartReview } from "./task.ts";
 import { rememberArgument } from "./tools.ts";
 
 export const REFINE_TOOL = "hermes_bridge__refine";
@@ -52,6 +53,31 @@ export function reviewExtensionParts(offer: Offer, deps: ReviewDeps) {
 					if (!reviewOffered(now) || now.mode === "manual") return undefined;
 					const cursor = await api.snapshot(ReviewCursorDoc, api.conversationId, context);
 					const after = cursor?.entry ?? null;
+					const hermes = now.mode === "like-hermes" ? now.learning : undefined;
+					if (hermes !== undefined) {
+						if (!hermes.reviews) return undefined;
+						// As Hermes: person messages for the memory files, model responses for the skills.
+						const memory =
+							now.files.length > 0 &&
+							(await counted(run, cursor?.memory ?? after, hermes.memoryEvery, isPerson, api, context));
+						const skills =
+							now.skills &&
+							(await counted(run, cursor?.skills ?? after, hermes.skillEvery, isResponse, api, context));
+						if (!memory && !skills) return undefined;
+						const scope = memory && skills ? "combined" : memory ? "memory" : "skills";
+						return {
+							tasks: [
+								hookTask(StartReview, {
+									conversation: api.conversationId,
+									after: null,
+									until: run.last,
+									trigger: "automatic" as const,
+									focus: null,
+									scope: scope as ReviewScope,
+								}),
+							],
+						};
+					}
 					const countFrom = laterEntry(after, cursor?.failedAt ?? null);
 					if (!(await reviewDue(run, countFrom, api, context))) return undefined;
 					return {
@@ -84,6 +110,32 @@ async function reviewDue(run: RunSummary, after: EntryId | null, api: HookApi, c
 			if (after !== null && entry.id <= after) return false;
 			if (inputAuthor(entry)?.kind === "person" && ++person >= EVERY) return true;
 			if (ToolResultEntry.is(entry) && ++tools >= EVERY) return true;
+		}
+		cursor = page.next;
+	} while (cursor !== undefined);
+	return false;
+}
+
+const isPerson = (entry: EntryRecord): boolean => inputAuthor(entry)?.kind === "person";
+const isResponse = (entry: EntryRecord): boolean => entry.model?.some((item) => item.role === "assistant") === true;
+
+/** Whether `every` entries that `counts` came after `after`, up to the end of the run; `every` 0: never. */
+async function counted(
+	run: RunSummary,
+	after: EntryId | null,
+	every: number,
+	counts: (entry: EntryRecord) => boolean,
+	api: HookApi,
+	context: Context,
+): Promise<boolean> {
+	if (every <= 0) return false;
+	let seen = 0;
+	let cursor: Cursor | undefined;
+	do {
+		const page = await api.entries({ maxEntryId: run.last, order: "descending" }, 500, cursor, context);
+		for (const entry of page.items) {
+			if (after !== null && entry.id <= after) return false;
+			if (counts(entry) && ++seen >= every) return true;
 		}
 		cursor = page.next;
 	} while (cursor !== undefined);
@@ -162,6 +214,7 @@ function refineTool(deps: ReviewDeps) {
 						trigger: "refine",
 						focus: text === "" ? null : text,
 						rememberArg: rememberArgument(deps.offer().providerTools),
+						...(deps.offer().mode === "like-hermes" ? { scope: "combined" as const } : {}),
 					},
 					{ refineEntry: message.id },
 				);

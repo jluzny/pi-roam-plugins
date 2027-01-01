@@ -1,10 +1,11 @@
 """pi-roam-bridge: the companion Hermes plugin for the Pi Roam Hermes bridge.
 
 `hermes -p <profile> pi-roam-bridge` runs a JSON-line bridge on the original stdout.
-It uses public Hermes interfaces, except two internal imports for memory:
+It uses public Hermes interfaces, except three internal imports, for memory and learning:
   - tools.memory_tool.load_on_disk_store   (built-in memory files and the memory tool)
   - plugins.memory.load_memory_provider    (the configured memory provider; with
                                             agent.memory_manager.MemoryManager, public)
+  - agent.background_review                 (Hermes's review prompts; without it the plugin uses its own)
 """
 
 from __future__ import annotations
@@ -110,6 +111,17 @@ def _memory_section(config):
     return section if isinstance(section, dict) else {}
 
 
+def _truthy(value, default):
+    if value is None:
+        return default
+    try:
+        from utils import is_truthy_value
+
+        return bool(is_truthy_value(value, default=default))
+    except Exception:
+        return str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
 def _config_int(section, key, default):
     try:
         return int(section.get(key, default))
@@ -172,6 +184,7 @@ def _memory_reason(parsed, error_text):
         or "exceed the limit" in low
         or "over_budget" in low
         or "free at least" in low
+        or "the whole store holds" in low
     ):
         return "over-limit"
     if (
@@ -578,6 +591,52 @@ class Companion:
         if manager is None:
             return None, _fail("unavailable", slot.provider_error or "memory provider unavailable")
         return manager, None
+
+    def op_learning(self, args, conn):
+        """What Hermes does to learn with this profile: Like Hermes copies it. Everything is read fresh."""
+        config = _load_config()
+
+        def section(name, source=config):
+            value = source.get(name) if isinstance(source, dict) else None
+            return value if isinstance(value, dict) else {}
+
+        def number(name, key):
+            return max(0, _config_int(section(name), key, 10))
+
+        review = section("background_review", section("auxiliary"))
+        learning = {
+            "prompts": None,
+            "memoryEvery": number("memory", "nudge_interval"),
+            "skillEvery": number("skills", "creation_nudge_interval"),
+            "reviews": _truthy(review.get("enabled"), True),
+            "skillApproval": _truthy(section("skills").get("write_approval"), False),
+            "memoryGuidance": "",
+            "skillGuidance": "",
+        }
+        try:
+            from agent import background_review
+
+            learning["prompts"] = {
+                "memory": str(background_review._MEMORY_REVIEW_PROMPT),
+                "skill": str(background_review._SKILL_REVIEW_PROMPT),
+                "combined": str(background_review._COMBINED_REVIEW_PROMPT),
+            }
+        except Exception:
+            pass
+        try:
+            from agent.prompt_builder import SKILLS_GUIDANCE
+
+            learning["skillGuidance"] = str(SKILLS_GUIDANCE)
+        except Exception:
+            pass
+        if _provider_name(config):
+            try:
+                manager, error = self._manager_for(conn, "guidance", "guidance")
+                if error is None:
+                    learning["memoryGuidance"] = str(manager.build_system_prompt() or "")
+            except Exception:
+                pass
+        return _ok(learning=learning)
 
     def op_memory_read(self, args, conn):
         loader = _try_store_loader()
@@ -1132,6 +1191,7 @@ class Companion:
             return _ok()
         conn = self.connections[connection]
         table = {
+            "learning": self.op_learning,
             "memory.read": self.op_memory_read,
             "memory.change": self.op_memory_change,
             "memory.recall": self.op_memory_recall,

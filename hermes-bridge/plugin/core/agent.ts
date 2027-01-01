@@ -45,19 +45,21 @@ export function agentLoosening(base: Settings, next: Settings): string | null {
 
 /**
  * Why an agent may not change the allowed provider tools from `base` to `next`, or `null`: it may keep or narrow them.
- * `null` as a setting means the provider's four default tools. `tools` are the provider's tools of the profile that
- * results (`null`: they could not be read): without them only a shorter list of the same names is known to be narrower.
+ * `null` as a setting means what the mode gives: every tool in Like Hermes, else the four default ones. `tools` are the
+ * provider's tools of the profile that results (`null`: they could not be read): without them only a shorter list of
+ * the same names is known to be narrower.
  */
 export function toolWidening(
-	base: Settings["providerTools"],
-	next: Settings["providerTools"],
+	base: Pick<Settings, "providerTools" | "mode">,
+	next: Pick<Settings, "providerTools" | "mode">,
 	tools: readonly { readonly name: string }[] | null,
 ): string | null {
-	if (sameJson(base, next)) return null;
-	if (next?.every((name) => base?.includes(name) === true)) return null;
+	if (sameJson(base.providerTools, next.providerTools)) return null;
+	if (next.providerTools?.every((name) => base.providerTools?.includes(name) === true)) return null;
 	const refusal = `an agent may only narrow the provider tools, never allow one that isn't allowed now; ${PERSON}.`;
 	if (tools === null || tools.length === 0) return `${refusal} (The provider's tools could not be read.)`;
-	const granted = new Set([...(base ?? []), ...allowedProviderTools(tools, base).map((tool) => tool.name)]);
-	const wanted = next ?? allowedProviderTools(tools, null).map((tool) => tool.name);
+	const allowed = (of: typeof base) => allowedProviderTools(tools, of.providerTools, of.mode).map((tool) => tool.name);
+	const granted = new Set([...(base.providerTools ?? []), ...allowed(base)]);
+	const wanted = next.providerTools ?? allowed(next);
 	return wanted.every((name) => granted.has(name)) ? null : refusal;
 }

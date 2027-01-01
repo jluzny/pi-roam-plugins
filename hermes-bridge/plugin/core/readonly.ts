@@ -72,10 +72,13 @@ export function protectedByFolder(
 	for (const change of changes) {
 		if ("file" in change && typeof change.file === "string") touched.push(real(`${own}/${change.file}`));
 	}
+	// A delete takes the whole folder, and with it a read-only skill that lies inside.
+	const deletes = changes.some((change) => change.do === "delete");
 	for (const skill of protectedSkills) {
 		if (skill.folder === undefined) continue;
 		const guarded = real(skill.folder);
 		if (touched.some((path) => within(path, guarded))) return skill.name;
+		if (deletes && within(guarded, own)) return skill.name;
 	}
 	return null;
 }

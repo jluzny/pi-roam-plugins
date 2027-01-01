@@ -192,9 +192,9 @@ describe("review regressions", () => {
 		assert.match(later, /later 9/);
 	});
 
-	it("a saved _remember shows one provider change in the note", async () => {
+	it("a _remember shows one provider change in the note", async () => {
 		const world = await make({
-			settings: { ...CONNECTED, mode: "like-hermes" },
+			settings: CONNECTED,
 			backend: withAbilities(memoryBackend(), { files: [] }),
 			prepare: (standin) => seedNotes(standin),
 		});
@@ -217,7 +217,7 @@ describe("review regressions", () => {
 		assert.equal(notes[0]!.outcome, "done");
 		assert.equal(notes[0]!.changes.length, 1, "the remember is listed as a change");
 		assert.equal(notes[0]!.changes[0]!.part, "provider");
-		assert.equal(notes[0]!.changes[0]!.status, "saved");
+		assert.equal(notes[0]!.changes[0]!.status, "waiting");
 		assert.ok(notes[0]!.changes[0]!.id.length > 0);
 	});
 

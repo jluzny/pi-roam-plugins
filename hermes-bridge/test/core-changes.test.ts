@@ -384,7 +384,8 @@ describe("what saves and what waits, through the Core", () => {
 				{ old: "nothing" },
 				"review",
 			);
-			assert.ok(other.ok && other.kind === "waiting", `review memory_forget in ${mode} must wait`);
+			// In Like Hermes it runs (and fails: there is no such fact); elsewhere it waits.
+			assert.equal(other.ok && other.kind === "waiting", !like, `review memory_forget in ${mode}`);
 			await conn.close();
 		}
 	});
@@ -471,7 +472,7 @@ describe("review() and review adopt", () => {
 			},
 		};
 		const store = new MemoryStore();
-		const settings = settingsOn({ mode: "like-hermes" });
+		const settings = settingsOn({ mode: "ask-first" });
 		store.saveSettings(PLACE, settings);
 		const core = makeCore(store, noFiles);
 		const review = await core.review(workerCall(PLACE, settings, "c1"));
@@ -484,6 +485,11 @@ describe("review() and review adopt", () => {
 		const second = await core.review(workerCall(PLACE, narrowed, "c1"));
 		assert.ok(second.ok);
 		if (second.ok) assert.equal(second.remember, null);
+		// Like Hermes, a review has no provider tool at all.
+		const like = { ...settings, mode: "like-hermes" as const };
+		store.saveSettings(PLACE, like);
+		const third = await core.review(workerCall(PLACE, like, "c1"));
+		assert.ok(third.ok && third.remember === null && third.recall === null);
 	});
 
 	it("adopts a review's created skill after a direct save, and not an agent's", async () => {

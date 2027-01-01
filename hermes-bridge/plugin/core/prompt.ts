@@ -80,6 +80,9 @@ export type PromptSectionInput = {
 	readonly userEntries: readonly string[];
 	readonly skills: readonly PromptSkillLine[];
 	readonly tools: readonly string[];
+	/** Like Hermes: the memory provider's own block and Hermes's line about recording skills. */
+	readonly memoryGuidance?: string;
+	readonly skillGuidance?: string;
 };
 
 /**
@@ -101,7 +104,25 @@ export function buildPromptSection(input: PromptSectionInput): string {
 		});
 		blocks.push(`## Skills\n${lines.join("\n")}\n\n${toolNote(input.tools)}`);
 	}
+	blocks.push(...guidanceBlocks(input));
 	return blocks.join("\n\n");
+}
+
+/** What Hermes tells its agents about memory and skills, each only where the agent has the tool it is about. */
+function guidanceBlocks(input: PromptSectionInput): string[] {
+	const find = (name: string) => input.tools.find((tool) => tool === name || tool.endsWith(`__${name}`));
+	const blocks: string[] = [];
+	const memory = find("memory_call");
+	if (memory !== undefined && input.memoryGuidance) {
+		blocks.push(
+			`${input.memoryGuidance}\n\nCall a memory tool named above with \`${memory}\`, passing its \`name\`.`,
+		);
+	}
+	const skill = find("skill_change");
+	if (skill !== undefined && input.skillGuidance) {
+		blocks.push(`${input.skillGuidance} Here \`skill_manage\` is \`${skill}\`.`);
+	}
+	return blocks;
 }
 
 function changeText(text: string): string {
@@ -124,7 +145,7 @@ function changeSummary(change: Change): string | undefined {
 		const forward = change.forward as unknown as { changes?: SkillChange[]; mark?: string; name?: string };
 		if (forward.changes === undefined) return `- ${head}: archive ${String(forward.name)}`;
 		const parts = forward.changes.map((item) => {
-			if (item.do === "create") return `create ${item.name}`;
+			if (item.do === "create" || item.do === "delete") return `${item.do} ${item.name}`;
 			if (item.do === "patch") return `patch ${item.name}${item.file ? ` ${item.file}` : ""}`;
 			return `${item.do} ${item.name} ${item.file}`;
 		});

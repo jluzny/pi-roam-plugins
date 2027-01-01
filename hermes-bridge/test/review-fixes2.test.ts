@@ -95,7 +95,7 @@ describe("review final fixes", () => {
 		const rememberCalls: RememberCall[] = [];
 		const backend = mnemosyneBackend(rememberCalls);
 		const world = await make({
-			settings: { ...CONNECTED, mode: "like-hermes" },
+			settings: CONNECTED,
 			backend,
 			prepare: (standin) => seedNotes(standin),
 		});
@@ -120,14 +120,12 @@ describe("review final fixes", () => {
 			"the finish after the remember",
 		);
 		await waitForReviewIdle(world, context);
-		const remember = rememberCalls.find((call) => call.name === "mnemosyne_remember");
-		assert.ok(remember, "remember was called");
+		const [row] = world.standin.store.listChanges(world.standin.thing);
 		assert.deepEqual(
-			remember.args,
-			{ content: "Mnemosyne fact.", scope: "global" },
+			row!.forward,
+			{ name: "mnemosyne_remember", args: { content: "Mnemosyne fact.", scope: "global" } },
 			"the schema's content argument is sent, for the whole profile",
 		);
-		assert.ok(rawFacts(world).includes("Mnemosyne fact."));
 	});
 
 	it("memory_add uses the user file when only the user file is enabled", async () => {
@@ -273,14 +271,14 @@ describe("review final fixes", () => {
 		await waitForReviewIdle(world, context);
 		const notesSkill = world.standin.backend.profile("main").skills.get("notes")!;
 		assert.equal(notesSkill.files.has("references/blocked.md"), false, "unread write-file was refused");
-		assert.equal(notesSkill.files.has("references/old.md"), true, "a removal waits for a person");
+		assert.equal(notesSkill.files.has("references/old.md"), false, "the removal of the read file ran");
 		assert.equal(notesSkill.files.get("references/new.md"), "new body", "write-file after skill_read applied");
 		const fresh = world.standin.backend.profile("main").skills.get("fresh-skill");
 		assert.ok(fresh, "new skill was created");
 		assert.equal(fresh.files.get("references/x.md"), "x", "its file was written in the same review");
 		const rows = world.standin.store.listChanges(world.standin.thing);
 		assert.equal(rows.length, 3, "only the allowed changes were recorded");
-		assert.equal(rows.filter((row) => row.status === "waiting").length, 1, "the removal of the read file");
+		assert.equal(rows.filter((row) => row.status === "saved").length, 3);
 	});
 
 	it("ReviewNote.summary is a fixed summary from the changes, not the model's text", async () => {
@@ -335,7 +333,3 @@ describe("review final fixes", () => {
 		assert.match(summary, /1 memory/);
 	});
 });
-
-function rawFacts(world: ReviewWorld): string[] {
-	return world.standin.backend.profile("main").facts;
-}

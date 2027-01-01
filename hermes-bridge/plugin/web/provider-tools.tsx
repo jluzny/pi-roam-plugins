@@ -1,5 +1,5 @@
 // The settings page's Provider tools section: the memory provider's tools with a switch for
-// each, and the way back to the four default tool names. What the provider offers comes from the page's `connection`.
+// each, and the way back to no choice. What the provider offers comes from the page's `connection`.
 
 import { Stack } from "@earendil-works/elanor-react";
 import {
@@ -11,6 +11,7 @@ import {
 	useMessages,
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
+import type { Mode } from "../contract.ts";
 import { messages } from "../messages.ts";
 import { allowedToolNames, type ProviderTool } from "./model.ts";
 
@@ -18,21 +19,24 @@ import { allowedToolNames, type ProviderTool } from "./model.ts";
 export type ProviderToolsProps = {
 	/** The provider's tools from the connection, `undefined` until read (or for a reader without Edit). */
 	readonly tools: readonly ProviderTool[] | undefined;
-	/** The stored `providerTools` setting; `null`: the four default names. */
+	/** The place's mode: what `null` allows. */
+	readonly mode: Mode;
+	/** The stored `providerTools` setting; `null`: every tool in Like Hermes, else the four default names. */
 	readonly setting: readonly string[] | null;
 	readonly pending: boolean;
 	readonly error: string | undefined;
 	/** Given only to an editor: allow or disallow tool `name`; `undefined` for a viewer or a read-only face. */
 	readonly onToggle?: (name: string, on: boolean) => void;
-	/** Back to the four default names (`providerTools: null`); only for an editor. */
+	/** Back to no choice (`providerTools: null`); only for an editor. */
 	readonly onDefaults?: () => void;
 };
 
 /** The provider tools with their switches. */
-export function ProviderToolsSection({ tools, setting, pending, error, onToggle, onDefaults }: ProviderToolsProps) {
+export function ProviderToolsSection(props: ProviderToolsProps) {
+	const { tools, mode, setting, pending, error, onToggle, onDefaults } = props;
 	const { t } = useMessages(messages);
 	const list = tools ?? [];
-	const allowed = allowedToolNames(list, setting);
+	const allowed = allowedToolNames(list, setting, mode);
 	const editing = onToggle !== undefined;
 	return (
 		<Stack data-web-provider-tools="" gap="xxSmall">
@@ -77,7 +81,7 @@ export function ProviderToolsSection({ tools, setting, pending, error, onToggle,
 					<ActionRow
 						data={{ "data-web-provider-defaults": "" }}
 						disabled={pending}
-						label={t("providerToolsDefaults")}
+						label={t(mode === "like-hermes" ? "providerToolsAll" : "providerToolsDefaults")}
 						onChoose={onDefaults}
 					/>
 				</RowList>

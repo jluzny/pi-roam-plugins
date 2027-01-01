@@ -180,10 +180,7 @@ describe("the settings page", () => {
 			),
 		);
 		assert.deepEqual(sets(page).at(-1), { mode: "like-hermes" });
-		assert.match(
-			(await find("[data-web-mode-line]")).textContent ?? "",
-			/only added is saved at once, with Undo where it can be undone/,
-		);
+		assert.match((await find("[data-web-mode-line]")).textContent ?? "", /changes are saved at once, deletions too/);
 
 		page.calls.refuse(SettingsKind, "set", new Error("The mode was refused."));
 		await page.user.click(await find("[data-web-mode-pick] button"));

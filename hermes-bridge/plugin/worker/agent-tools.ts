@@ -70,7 +70,7 @@ const FIELDS = {
 		described(
 			Mode,
 			"`ask-first`: changes wait for a person; `manual`: the same, agents change only when asked and no automatic " +
-				"review; `like-hermes`: additions and skill edits are saved at once, removals and memory rewrites wait.",
+				"review; `like-hermes`: everything Hermes would save is saved at once, updates and deletions too.",
 		),
 	),
 	profile: opt(described(ProfileName, 'The main Hermes profile (memory, new skills), from `config`; `""`: none.')),
@@ -83,7 +83,10 @@ const FIELDS = {
 		),
 	),
 	providerTools: opt(
-		described(ProviderTools, "The memory provider's tools agents may call; `null`: its four default ones."),
+		described(
+			ProviderTools,
+			"The memory provider's tools agents may call; `null`: all of them in like-hermes, else its four default ones.",
+		),
 	),
 	reviewModel: opt(
 		described(

@@ -20,7 +20,7 @@ import {
 	toolNote,
 	usableSkills,
 } from "../plugin/core/index.ts";
-import type { MemoryChange, Skill } from "../plugin/interface.ts";
+import type { Skill } from "../plugin/interface.ts";
 import {
 	changeCall,
 	direct,
@@ -126,10 +126,10 @@ describe("provider tools", () => {
 	it("defaults to exactly <provider>_remember, _recall, _update, _forget", () => {
 		assert.equal(providerPrefix(tools), "memory_");
 		assert.deepEqual(
-			allowedProviderTools(tools, null).map((tool) => tool.name),
+			allowedProviderTools(tools, null, "ask-first").map((tool) => tool.name),
 			["memory_remember", "memory_recall", "memory_update", "memory_forget"],
 		);
-		assert.ok(!allowedProviderTools(tools, null).some((tool) => tool.name === "memory_shared_remember"));
+		assert.ok(!allowedProviderTools(tools, null, "ask-first").some((tool) => tool.name === "memory_shared_remember"));
 	});
 
 	it("takes the provider prefix from a different provider's tools", () => {
@@ -143,17 +143,19 @@ describe("provider tools", () => {
 		].map((name) => ({ name, description: "", parameters: null }));
 		assert.equal(providerPrefix(acme), "acme_");
 		assert.deepEqual(
-			allowedProviderTools(acme, null).map((tool) => tool.name),
+			allowedProviderTools(acme, null, "ask-first").map((tool) => tool.name),
 			["acme_remember", "acme_recall", "acme_update", "acme_forget"],
 		);
 	});
 
 	it("allows exactly the names in the settings array that the provider has", () => {
 		assert.deepEqual(
-			allowedProviderTools(tools, ["memory_shared_remember", "memory_recall", "memory_missing"]).map((t) => t.name),
+			allowedProviderTools(tools, ["memory_shared_remember", "memory_recall", "memory_missing"], "like-hermes").map(
+				(t) => t.name,
+			),
 			["memory_recall", "memory_shared_remember"],
 		);
-		assert.deepEqual(allowedProviderTools(tools, []), []);
+		assert.deepEqual(allowedProviderTools(tools, [], "like-hermes"), []);
 	});
 
 	it("refuses a disallowed provider tool without a call, and leaves no change", async () => {
@@ -185,53 +187,59 @@ describe("provider tools", () => {
 
 describe("what saves and what waits (the table, every cell)", () => {
 	const modes = ["ask-first", "manual", "like-hermes"] as const;
-
 	const origins = ["agent", "review"] as const;
-	const memory = (changes: MemoryChange[], mode: Settings["mode"], origin: "agent" | "review") =>
-		decideChange({ part: "memory", mode, origin, changes });
-	const provider = (mode: Settings["mode"], origin: "agent" | "review", tool: string) =>
-		decideChange({
-			part: "provider",
-			mode,
-			origin,
-			tool,
-			args: { text: "x" },
-			parameters: { type: "object", properties: { text: { type: "string" } } },
-		});
+	const add = { do: "add" as const, text: "x" };
+	const patch = { do: "patch" as const, old: "a", text: "b" };
+	const remove = { do: "remove" as const, old: "a" };
 
-	it("memory: waits in ask-first and manual; in like-hermes only a batch of adds saves", () => {
-		const add = { do: "add" as const, text: "x" };
-		const patch = { do: "patch" as const, old: "a", text: "b" };
-		const remove = { do: "remove" as const, old: "a" };
+	it("memory: waits in ask-first and manual; in like-hermes only a review's patch or removal waits", () => {
 		for (const mode of modes) {
 			for (const origin of origins) {
-				const like = mode === "like-hermes";
-				const decide = (changes: Parameters<typeof memory>[0]) => memory(changes, mode, origin);
-				assert.equal(decide([add]), like ? "save" : "wait", `${mode} ${origin} add`);
-				for (const changes of [[patch], [remove], [add, patch], [add, remove]]) {
-					assert.equal(decide(changes), "wait", `${mode} ${origin} ${changes.map((each) => each.do).join("+")}`);
+				for (const changes of [[add], [patch], [remove], [add, patch], [add, remove]]) {
+					const rewrites = changes.some((change) => change.do !== "add");
+					const saves = mode === "like-hermes" && !(origin === "review" && rewrites);
+					assert.equal(
+						decideChange({ part: "memory", mode, origin, changes }),
+						saves ? "save" : "wait",
+						`${mode} ${origin} ${changes.map((each) => each.do).join("+")}`,
+					);
 				}
 			}
 		}
 	});
 
-	it("skills: waits in ask-first and manual; in like-hermes what takes nothing away saves", () => {
+	it("skills: waits in ask-first and manual; in like-hermes everything saves", () => {
 		for (const mode of modes) {
 			for (const origin of origins) {
-				const decide = (removes: boolean) => decideChange({ part: "skills", mode, origin, removes });
-				assert.equal(decide(false), mode === "like-hermes" ? "save" : "wait", `${mode} ${origin}`);
-				assert.equal(decide(true), "wait", `${mode} ${origin} removal`);
+				assert.equal(decideChange({ part: "skills", mode, origin }), mode === "like-hermes" ? "save" : "wait");
 			}
 		}
 	});
 
-	it("a provider's _recall runs unlogged in every mode; only its _remember saves in like-hermes", () => {
+	it("provider: _recall runs unlogged everywhere; in like-hermes every call runs, reads without a row", () => {
 		for (const mode of modes) {
 			for (const origin of origins) {
-				assert.equal(provider(mode, origin, "memory_recall"), "run-unlogged");
-				assert.equal(provider(mode, origin, "memory_remember"), mode === "like-hermes" ? "save" : "wait");
-				for (const tool of ["memory_shared_remember", "memory_update", "memory_forget", "memory_stats"]) {
-					assert.equal(provider(mode, origin, tool), "wait", `${mode} ${origin} ${tool}`);
+				const decide = (tool: string) => decideChange({ part: "provider", mode, origin, tool });
+				const like = mode === "like-hermes";
+				assert.equal(decide("memory_recall"), "run-unlogged");
+				for (const tool of ["get", "triple_query", "scratchpad_read", "stats", "sync_status", "persona_list"]) {
+					assert.equal(decide(`memory_${tool}`), like ? "run-unlogged" : "wait", `${mode} ${tool}`);
+				}
+				assert.equal(decide("memory_recall_canonical"), like ? "run-unlogged" : "wait");
+				for (const tool of [
+					"remember",
+					"shared_remember",
+					"update",
+					"forget",
+					"batch",
+					"import",
+					"export",
+					"sleep",
+					"apply_pending",
+					"scratchpad_clear",
+					"triple_add",
+				]) {
+					assert.equal(decide(`memory_${tool}`), like ? "save" : "wait", `${mode} ${origin} ${tool}`);
 				}
 			}
 		}

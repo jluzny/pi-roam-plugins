@@ -61,6 +61,9 @@ function guardConnection(connection: i.Connection, signal: () => AbortSignal | u
 		memory: wrap(connection.memory),
 		skills: wrap(connection.skills),
 		sessions: wrap(connection.sessions),
+		...(connection.learning === undefined
+			? {}
+			: { learning: () => guardedCall(signal(), () => connection.learning!()) }),
 	};
 }
 

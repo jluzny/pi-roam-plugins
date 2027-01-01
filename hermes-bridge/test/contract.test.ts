@@ -106,6 +106,9 @@ const fixtureServer = defineFacet((host) => {
 				files: [],
 				remember: null,
 				recall: null,
+				like: false,
+				prompts: null,
+				fallback: null,
 			}),
 			memoryChange: async () => ({ ok: true as const, kind: "saved" as const, id: "chg-1" }),
 			providerCall: async () => ({ ok: true as const, kind: "done" as const, value: null }),
@@ -284,6 +287,9 @@ describe("the settings kind on a kind server", () => {
 			files: [],
 			remember: null,
 			recall: null,
+			like: false,
+			prompts: null,
+			fallback: null,
 		});
 		assert.deepEqual(answer.offer, {
 			ok: true,

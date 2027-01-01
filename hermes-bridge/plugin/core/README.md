@@ -7,12 +7,12 @@ Backend-independent rules from `../docs/design.md` §2 and §4, and one `Core` c
 ## Files
 
 - `text.ts` — `TEXT_PATTERNS` (15 patterns, a reason each), `checkText`, `checkJsonText` (all strings in a JSON value).
-- `tools.ts` — `providerPrefix`, `allowedProviderTools` (`null` = the four defaults `<provider>_remember`, `_recall`,
-  `_update`, `_forget` that exist; an array = exactly the listed names that exist), `isRecallTool`, `isRememberTool`
-  (the whole name `<provider>_recall`/`_remember`), and what a remember's parameter schema says: the text's argument,
-  whether a call only adds, the scope a review gets and an agent has to name.
-- `decision.ts` — `decideChange`: the "what saves and what waits" table (`../docs/how-it-works.md`), the same for
-  `agent` and `review`; `modeInstruction(mode)` (manual note).
+- `tools.ts` — `providerPrefix`, `allowedProviderTools(tools, setting, mode)` (`null` = every tool in Like Hermes, else
+  the four defaults `<provider>_remember`, `_recall`, `_update`, `_forget`), which tool recalls and which remembers
+  (the whole name `<provider>_recall`/`_remember`), which only read (no change row in Like Hermes), the argument a
+  remember takes the text in, and the scope a review's remember gets.
+- `decision.ts` — `decideChange`: the "what saves and what waits" table (`../docs/how-it-works.md`), by mode, part and
+  `agent` or `review`; `modeInstruction(mode)` (manual note).
 - `remember.ts` — whether a saved remember's entry is proved new, and so can have an Undo.
 - `skills.ts` — `settingsProblem`, `chosenEntries`, `chosenProblem`, `chosenSkills` (`all` = main profile's enabled
   skills; `listed` resolves per profile and marks `missing`/`archived`/`disabled`; duplicate names are refused),
@@ -102,7 +102,8 @@ is `""`.
 - **`after` snapshots:** memory changes store only the touched entries (`before`/`after` pairs); skill changes store
   the touched files' whole contents (a create also stores `existence: "present"`). A provider call stores `after: null`,
   but for a remember with Undo: `{ get, memory_id, content }`, with the forget call as its `reverse`.
-  A reverse that cannot apply exactly once is stored as `reverse: null` (no Undo), and such a skill change waits.
+  A reverse that cannot apply exactly once is stored as `reverse: null` (no Undo). A skill delete is stored as the
+  `archive` mark with `restore` as its reverse.
 - **Repeated key, `running`/`uncertain`:** look first. Memory compares only the touched entries: the `after` side
   holds -> `saved` with its result; the `before` side holds (e.g. other entries changed meanwhile) -> run the forward
   once; touched entries match neither -> `uncertain`. Skill patch and whole-file changes compare the stored whole-file

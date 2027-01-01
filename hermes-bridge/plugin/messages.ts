@@ -52,7 +52,7 @@ export const messages = hermesBridgePlugin.messages({
 		modeManual: "Manual",
 		modeAskFirstLine: "Memory and skill changes wait for your approval. Memory recall runs directly.",
 		modeLikeHermesLine:
-			"What is only added is saved at once, with Undo where it can be undone. Changing or removing memory, removing a skill file or text, and other memory provider tools wait for your approval.",
+			"As Hermes: agents' and reviews' changes are saved at once, deletions too, and every memory provider tool runs. Deleted skills are archived. Many changes have Undo; memory provider updates, forgets and batches have none.",
 		modeManualLine:
 			"Changes wait for your approval. Agents are told to change things only when a person asks. No automatic review.",
 		skillsHeading: "Skills",
@@ -82,10 +82,11 @@ export const messages = hermesBridgePlugin.messages({
 		skillsRemoveNamed: (name: string) => `Remove ${name}`,
 		providerToolsHeading: "Provider tools",
 		providerToolsNote:
-			"Tools the agents may call at the profile's memory provider. Without a choice, the provider's four usual tools (remember, recall, update, forget) are allowed.",
+			"Tools the agents may call at the profile's memory provider. Without a choice, Like Hermes allows every tool of the provider; the other modes allow its four usual ones (remember, recall, update, forget).",
 		providerToolsNone: "No provider tools: no memory provider with tools is connected to this profile.",
 		providerToolsWorking: "Reading provider tools…",
 		providerToolsDefaults: "Use the four default tools",
+		providerToolsAll: "Allow all tools",
 		reviewModelHeading: "Review model",
 		reviewModelLine:
 			"The review model reads the conversation, the chosen skills and the memory, and decides what to save. Pick a model the session already uses: a session holds no other, and the review then runs on the conversation's model.",
@@ -196,7 +197,7 @@ export const messages = hermesBridgePlugin.messages({
 		modeAskFirstLine:
 			"Änderungen an Speicher und Fähigkeiten warten auf deine Zustimmung. Abrufe aus dem Speicher laufen direkt.",
 		modeLikeHermesLine:
-			"Was nur hinzukommt, wird sofort gespeichert, mit Rückgängig, wo das möglich ist. Ändern oder Entfernen von Speicher, Entfernen von Fähigkeiten-Dateien oder -Text und andere Werkzeuge des Speicher-Anbieters warten auf deine Zustimmung.",
+			"Wie Hermes: Änderungen von Agenten und Überprüfungen werden sofort gespeichert, auch Löschungen, und jedes Werkzeug des Speicher-Anbieters läuft. Gelöschte Fähigkeiten werden archiviert. Viele Änderungen lassen sich rückgängig machen; Aktualisieren, Vergessen und Stapel beim Speicher-Anbieter nicht.",
 		modeManualLine:
 			"Änderungen warten auf deine Zustimmung. Agenten sollen nur auf Anfrage eines Menschen etwas ändern. Keine automatische Überprüfung.",
 		skillsHeading: "Fähigkeiten",
@@ -227,11 +228,12 @@ export const messages = hermesBridgePlugin.messages({
 		skillsRemoveNamed: (name: string) => `${name} entfernen`,
 		providerToolsHeading: "Anbieter-Werkzeuge",
 		providerToolsNote:
-			"Werkzeuge, die Agenten beim Speicher-Anbieter des Profils aufrufen dürfen. Ohne Auswahl sind die vier üblichen Werkzeuge des Anbieters erlaubt (remember, recall, update, forget).",
+			"Werkzeuge, die Agenten beim Speicher-Anbieter des Profils aufrufen dürfen. Ohne Auswahl erlaubt „Wie Hermes“ alle Werkzeuge des Anbieters, die anderen Modi die vier üblichen (remember, recall, update, forget).",
 		providerToolsNone:
 			"Keine Anbieter-Werkzeuge: Mit diesem Profil ist kein Speicher-Anbieter mit Werkzeugen verbunden.",
 		providerToolsWorking: "Anbieter-Werkzeuge werden gelesen…",
 		providerToolsDefaults: "Die vier Standard-Werkzeuge verwenden",
+		providerToolsAll: "Alle Werkzeuge erlauben",
 		reviewModelHeading: "Überprüfungsmodell",
 		reviewModelLine:
 			"Das Überprüfungsmodell liest das Gespräch, die gewählten Fähigkeiten und den Speicher und entscheidet, was gespeichert wird. Wähle ein Modell, das die Sitzung bereits verwendet: Andere hält sie nicht, und die Überprüfung läuft dann mit dem Modell des Gesprächs.",

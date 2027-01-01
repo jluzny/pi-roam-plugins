@@ -68,6 +68,9 @@ describe("a review's script changes", () => {
 			],
 		);
 
+		// The in-memory backend's companion can't tell how Hermes learns, which the note says.
+		assert.match(note!.summary, /companion is older/);
+
 		const { standin } = world;
 		// Read again each time: a change replaces the backend's map.
 		const file = (path: string) => standin.backend.profile("main").skills.get("notes")!.files.get(path);

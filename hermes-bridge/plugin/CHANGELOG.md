@@ -2,22 +2,29 @@
 
 ## [Unreleased]
 
+The Hermes companion changed too (0.2.0): copy it into each shared profile again.
+
 ### Changed
 
-- **Like Hermes saves only what takes nothing away**, for agents and reviews alike. Now waiting for a person: memory
-  patches and removals (also an agent's), removing or emptying a skill file, skill edits that can't be undone, and
-  every memory provider tool but recall and a plain remember (update, forget, batch, shared remember, unknown tools).
+- **Like Hermes now does what Hermes does.** Agents' and reviews' changes save at once, **updates and deletions too**,
+  without asking; a provider's update, forget, batch and import have **no Undo**. Only a review's patch or removal of a
+  memory file waits. Without a choice of provider tools, agents get all of them.
+- Like Hermes reviews use Hermes's prompts, its counters (`skills.creation_nudge_interval`, `memory.nudge_interval`,
+  `auxiliary.background_review.enabled`) and the whole conversation, and no memory provider tool: without memory files
+  they change skills only.
+- Like Hermes agents get the memory provider's prompt block and Hermes's line about recording skills.
+- Ask first and Manual: a review's provider memory is stored for the whole profile (`scope: global`), the review looks
+  at what memory already has before it adds, and its instructions are stricter.
 - A provider tool counts as recall or remember only by its whole name, `<provider>_recall` or `<provider>_remember`.
-- A review's provider memory is stored for the whole profile (`scope: global`) where the provider has a scope, so other
-  sessions recall it. Before, it stayed with the reviewed conversation.
-- An agent's remember has to name its scope.
-- A review looks at what memory already has before it adds, and skips what is known.
-- Stricter review instructions: no passing states, no records of one-off work, nothing the person rejected, no home
-  paths or Pi Roam tool tips in skills.
 
 ### Added
 
+- Like Hermes: an agent can delete a skill. It is archived, and Undo restores it.
 - Undo for a saved provider memory, offered only when the entry is proved to be new.
+
+### Fixed
+
+- Hermes 1.1's message for a memory entry over the limit is reported as over the limit.
 
 ## [0.1.0]
 

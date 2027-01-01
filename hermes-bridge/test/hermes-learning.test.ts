@@ -1,7 +1,9 @@
-// Learning against the real memory provider (Mnemosyne) in the sandbox: what a review saves in one session is
-// recalled in another; Undo deletes only an entry that call made, also after a restart; updates and removals wait.
+// Learning against the real memory provider (Mnemosyne) and Hermes in the sandbox: what is saved globally is recalled
+// in another session; Like Hermes runs updates and deletions at once, copies Hermes's prompts and timing, and archives
+// a deleted skill; Undo deletes only an entry that call made, also after a restart.
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,10 +11,12 @@ import { after, describe, it } from "node:test";
 import { type HermesBackend, hermesBackend } from "../plugin/backends/index.ts";
 import type { Mode } from "../plugin/contract.ts";
 import type { Core } from "../plugin/core/index.ts";
-import type { Json } from "../plugin/interface.ts";
-import { changeCall, MemoryStore, makeCore, settingsOn } from "./core-testing.ts";
+import type { Json, SkillChange } from "../plugin/interface.ts";
+import { changeCall, MemoryStore, makeCore, settingsOn, skillContent, workerCall } from "./core-testing.ts";
 import {
 	expectOk,
+	hermesPython,
+	hermesSrc,
 	makeHome,
 	providerTemplateAvailable,
 	removeHome,
@@ -38,8 +42,8 @@ type World = {
 	close(): Promise<void>;
 };
 
-function start(name: string, mode: Mode = "like-hermes"): World {
-	const home = makeHome(scratch, name, { memory: "mnemosyne", embeddingsOff: true });
+function start(name: string, mode: Mode = "like-hermes", extraConfig = ""): World {
+	const home = makeHome(scratch, name, { memory: "mnemosyne", embeddingsOff: true, extraConfig });
 	const open = () => hermesBackend({ profile: "default", env: sandboxEnv(home.root) });
 	const store = new MemoryStore();
 	const settings = settingsOn({ mode, profile: "default" });
@@ -91,7 +95,7 @@ async function beside(w: World, session: string) {
 }
 
 describe("learning into the real memory provider", { skip: SKIP }, () => {
-	it("a review's memory saved in session A is recalled in session B", { timeout: 120_000 }, async () => {
+	it("a memory saved for the whole profile in session A is recalled in session B", { timeout: 120_000 }, async () => {
 		const w = start("reach");
 		try {
 			const tag = uniqueTag();
@@ -120,26 +124,126 @@ describe("learning into the real memory provider", { skip: SKIP }, () => {
 		}
 	});
 
-	it("an agent says its scope; its update and forget wait and change nothing", { timeout: 120_000 }, async () => {
+	it("in Like Hermes an agent's update, forget and batch run at once", { timeout: 120_000 }, async () => {
 		const w = start("agent-writes");
 		try {
 			const tag = uniqueTag();
-			const silent = await call(w, "session-a", "remember", { content: `stork ${tag}` }, "agent");
-			assert.ok(!silent.ok && silent.reason === "invalid", JSON.stringify(silent));
-			const saved = await call(w, "session-a", "remember", { content: `stork ${tag}`, scope: "global" }, "agent");
-			assert.ok(saved.ok && saved.kind === "done", JSON.stringify(saved));
-			const id = (saved.value as { memory_id: string }).memory_id;
-			for (const origin of ["agent", "review"] as const) {
-				for (const [name, args] of [
-					["update", { memory_id: id, content: "overwritten" }],
-					["forget", { memory_id: id }],
-					["remember", { content: `stork ${tag}`, scope: "global", valid_until: "2000-01-01" }],
-				] as const) {
-					const answer = await call(w, "session-a", name, args, origin);
-					assert.ok(answer.ok && answer.kind === "waiting", `${origin} ${name} ${JSON.stringify(answer)}`);
+			const remember = async (content: string, args: { [key: string]: Json } = { scope: "global" }) => {
+				const saved = await call(w, "session-a", "remember", { content, ...args }, "agent");
+				assert.ok(saved.ok && saved.kind === "done", JSON.stringify(saved));
+				return (saved.value as { memory_id: string }).memory_id;
+			};
+			const run = async (name: string, args: { [key: string]: Json }) => {
+				const answer = await call(w, "session-a", name, args, "agent");
+				assert.ok(answer.ok && answer.kind === "done", `${name} ${JSON.stringify(answer)}`);
+			};
+			// Without a scope it is the provider's own default: this conversation.
+			await remember(`stork ${tag}`, {});
+			assert.doesNotMatch(await found(w, "session-b", `stork ${tag}`), new RegExp(`stork ${tag}`));
+			const id = await remember(`finch ${tag}`);
+			await run("update", { memory_id: id, content: `finch updated ${tag}` });
+			assert.match(await found(w, "session-b", `finch updated ${tag}`), new RegExp(`finch updated ${tag}`));
+			await run("forget", { memory_id: id });
+			assert.doesNotMatch(await found(w, "session-b", `finch updated ${tag}`), new RegExp(`finch updated ${tag}`));
+			const other = await remember(`wren ${tag}`);
+			await run("batch", { operations: [{ action: "forget", memory_id: other }] });
+			assert.doesNotMatch(await found(w, "session-b", `wren ${tag}`), new RegExp(`wren ${tag}`));
+			// Reads are run without a row.
+			const before = rows(w).length;
+			await run("get", { memory_id: other });
+			await run("stats", {});
+			assert.equal(rows(w).length, before);
+			assert.equal(rows(w).filter((row) => row.status !== "saved").length, 0);
+		} finally {
+			await w.close();
+		}
+	});
+
+	it(
+		"offers every tool of the provider, and Hermes's own prompts, timing and guidance",
+		{
+			timeout: 120_000,
+		},
+		async () => {
+			const w = start("parity", "like-hermes", "skills:\n  creation_nudge_interval: 15\n");
+			try {
+				const connection = await beside(w, "session-a");
+				const all = expectOk(await connection.memory.tools(), "tools").tools.map((tool) => tool.name);
+				const offer = await w.core.offer(workerCall(PLACE, w.settings, "1", { session: "session-a" }));
+				assert.ok(offer.ok);
+				assert.deepEqual(
+					offer.providerTools.map((tool) => tool.name),
+					all,
+				);
+				for (const name of ["update", "forget", "batch", "shared_remember", "triple_add", "scratchpad_write"]) {
+					assert.ok(all.includes(`mnemosyne_${name}`), name);
 				}
+				// The sandbox's Hermes has its own reviews switched off.
+				assert.deepEqual(offer.learning, { memoryEvery: 10, skillEvery: 15, reviews: false });
+				const learning = expectOk(await connection.learning!(), "learning").learning;
+				const printed = spawnSync(
+					hermesPython(),
+					[
+						"-c",
+						"import json; from agent import background_review as b; from agent.prompt_builder import SKILLS_GUIDANCE as g; " +
+							"print(json.dumps({'memory': b._MEMORY_REVIEW_PROMPT, 'skill': b._SKILL_REVIEW_PROMPT, " +
+							"'combined': b._COMBINED_REVIEW_PROMPT, 'guidance': g}))",
+					],
+					{
+						cwd: hermesSrc(),
+						env: { ...sandboxEnv(w.home.root), PYTHONDONTWRITEBYTECODE: "1" },
+						encoding: "utf8",
+					},
+				);
+				const { guidance, ...prompts } = JSON.parse(printed.stdout.trim().split("\n").at(-1)!);
+				assert.deepEqual(learning.prompts, prompts);
+				assert.equal(learning.skillGuidance, guidance);
+				assert.match(learning.memoryGuidance, /# Mnemosyne Memory/);
+				assert.equal(learning.skillApproval, false);
+				const review = await w.core.review(workerCall(PLACE, w.settings, "1", { session: "session-a" }));
+				assert.ok(review.ok);
+				assert.deepEqual([review.remember, review.recall, review.fallback], [null, null, null]);
+			} finally {
+				await w.close();
 			}
-			assert.match(await found(w, "session-b", `stork ${tag}`), new RegExp(`stork ${tag}`));
+		},
+	);
+
+	const skillChange = (w: World, changes: SkillChange[]) =>
+		w.core.skillChange(changeCall(PLACE, w.settings, "1", `t${++calls}`), changes, "agent");
+
+	it("deletes a skill into Hermes's archive, and Undo restores it", { timeout: 120_000 }, async () => {
+		const w = start("delete");
+		try {
+			const name = `heron-${uniqueTag()}`;
+			const created = await skillChange(w, [{ do: "create", name, content: skillContent(name, "Body.") }]);
+			assert.ok(created.ok && created.kind === "saved", JSON.stringify(created));
+			const listed = async () => {
+				const connection = await beside(w, "session-list");
+				return expectOk(await connection.skills.list({ archived: false }), "list").skills.map(
+					(skill) => skill.name,
+				);
+			};
+			assert.ok((await listed()).includes(name));
+			const deleted = await skillChange(w, [{ do: "delete", name }]);
+			assert.ok(deleted.ok && deleted.kind === "saved", JSON.stringify(deleted));
+			assert.ok(!(await listed()).includes(name));
+			const undone = await w.core.undo({ thing: PLACE, settings: w.settings }, rows(w).at(-1)!.id);
+			assert.ok(undone.ok, JSON.stringify(undone));
+			assert.ok((await listed()).includes(name));
+		} finally {
+			await w.close();
+		}
+	});
+
+	it("keeps Hermes's write approval: a skill write is held and a delete refused", { timeout: 120_000 }, async () => {
+		const w = start("approval", "like-hermes", "skills:\n  write_approval: true\n");
+		try {
+			const name = `teal-${uniqueTag()}`;
+			const created = await skillChange(w, [{ do: "create", name, content: skillContent(name, "Body.") }]);
+			assert.ok(!created.ok && created.reason === "held", JSON.stringify(created));
+			const connection = await beside(w, "session-a");
+			assert.equal(expectOk(await connection.learning!(), "learning").learning.skillApproval, true);
 		} finally {
 			await w.close();
 		}

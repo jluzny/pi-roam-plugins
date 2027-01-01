@@ -25,16 +25,16 @@ import type { Reason } from "../../interface.ts";
 import { hermesBridgePlugin } from "../../plugin.ts";
 import { callRemote } from "../remote.ts";
 import { buildReviewMessage, cutMiddle } from "./input.ts";
-import { REVIEW_SYSTEM_PROMPT } from "./prompt.ts";
+import { hermesInstructions, systemPromptOf } from "./prompt.ts";
 import {
 	checkedKey,
 	executeReviewTool,
 	type Looked,
-	REVIEW_TOOLS,
 	type ReviewChange,
 	type ReviewSetup,
 	type ReviewToolResult,
 	readKeyOf,
+	reviewTools,
 } from "./tools.ts";
 
 export const REVIEW_TASK_NAME = hermesBridgePlugin.id("review");
@@ -43,6 +43,9 @@ export const EVERY = 10;
 export const MAX_STEPS = 16;
 export const TOOL_RESULT_MESSAGE_LIMIT = 20_000;
 
+/** What a review in Like Hermes looks for, as Hermes: which of its counters came due. */
+export type ReviewScope = "memory" | "skills" | "combined";
+
 export type ReviewInput = {
 	readonly conversation: ConversationId;
 	readonly after: EntryId | null;
@@ -50,9 +53,20 @@ export type ReviewInput = {
 	readonly trigger: "automatic" | "refine";
 	readonly focus: string | null;
 	readonly rememberArg?: string | null;
+	/** Like Hermes: the whole conversation is reviewed, for this. */
+	readonly scope?: ReviewScope;
 };
 
-export const ReviewCursorDoc = defineDoc<{ entry: EntryId | null; refine: EntryId | null; failedAt: EntryId | null }>({
+/** `memory` and `skills`: where Like Hermes counts from, until the first of them `entry`. */
+export type ReviewCursor = {
+	entry: EntryId | null;
+	refine: EntryId | null;
+	failedAt: EntryId | null;
+	memory?: EntryId | null;
+	skills?: EntryId | null;
+};
+
+export const ReviewCursorDoc = defineDoc<ReviewCursor>({
 	kind: hermesBridgePlugin.id("review-cursor"),
 	version: 1,
 	scope: "conversation",
@@ -97,8 +111,11 @@ export async function createReviewInTx(
 	if (await liveReview(tx, input.conversation)) return false;
 	const doc = await tx.doc(ReviewCursorDoc, input.conversation);
 	const previous = doc.entry ?? null;
-	const after = input.trigger === "automatic" && previous !== null && previous < input.until ? previous : input.after;
+	const since = input.trigger === "automatic" && input.scope === undefined;
+	const after = since && previous !== null && previous < input.until ? previous : input.after;
 	doc.entry = input.until;
+	if (input.scope !== "skills") doc.memory = input.until;
+	if (input.scope !== "memory") doc.skills = input.until;
 	doc.failedAt = null;
 	if (options.refineEntry !== undefined) doc.refine = options.refineEntry;
 	await tx.createTask(
@@ -170,7 +187,8 @@ export const Review = defineTask<ReviewInput, ReviewState, null, object>({
 				answer = memo.answer;
 				results = [...memo.results];
 			} else {
-				const raced = await callModel(runtime, model, thinking, replay.messages, context);
+				const scope = task.input.scope ?? "combined";
+				const raced = await callModel(runtime, model, thinking, setup, scope, replay.messages, context);
 				if (!raced.ok) {
 					await stop("failed", withModelNote(raced.message, note), label, replay.tokens + raced.tokens, {
 						report: new Error(raced.message),
@@ -242,7 +260,12 @@ export const Review = defineTask<ReviewInput, ReviewState, null, object>({
 			const tokens = replay.tokens + tokensOf(answer);
 			const outcome = changes.length > 0 || handled ? "done" : "nothing";
 			if (calls.length === 0 || step >= MAX_STEPS) {
-				await stop(outcome, noteSummary(outcome, changes, note), label, tokens);
+				await stop(
+					outcome,
+					noteSummary(outcome, changes, withModelNote(setup.fallback ?? "", note) || null),
+					label,
+					tokens,
+				);
 				return;
 			}
 			await runtime.commit(
@@ -305,7 +328,15 @@ async function introOf(
 		);
 		cursor = page.next;
 	} while (cursor !== undefined);
-	return buildReviewMessage({ entries, focus: input.focus, stateText: setup.text });
+	const hermes = hermesInstructions(setup, input.scope ?? "combined");
+	if (hermes === null) return buildReviewMessage({ entries, focus: input.focus, stateText: setup.text });
+	// As Hermes, the instructions follow the conversation, and the focus of `/refine` follows them.
+	const focus =
+		input.focus === null
+			? ""
+			: "\n\nThe user explicitly requested this review with the following focus — prioritize it over the general " +
+				`instructions above:\n${input.focus}`;
+	return `${buildReviewMessage({ entries, focus: null, stateText: setup.text })}\n\n${hermes}${focus}`;
 }
 
 function reasoningOf(level: string | undefined): ThinkingLevel | undefined {
@@ -404,6 +435,8 @@ async function callModel(
 	runtime: ReviewRuntime,
 	model: Model<Api>,
 	thinking: ThinkingLevel | undefined,
+	setup: ReviewSetup,
+	scope: ReviewScope,
 	messages: readonly Message[],
 	context: Context,
 ): Promise<ModelResult> {
@@ -414,7 +447,7 @@ async function callModel(
 		response = await awaitWithContext(
 			runtime.models.completeSimple(
 				model,
-				{ systemPrompt: REVIEW_SYSTEM_PROMPT, messages: [...messages], tools: REVIEW_TOOLS },
+				{ systemPrompt: systemPromptOf(setup), messages: [...messages], tools: reviewTools(setup, scope) },
 				options,
 			),
 			guard,
@@ -548,7 +581,8 @@ async function finish(
 	};
 	const withNote = input.trigger === "refine" || data.outcome !== "nothing";
 	await runtime.commit(async (tx) => {
-		if (options.rollback === true && data.outcome === "failed") {
+		// Like Hermes counts on after a review that failed, as Hermes does.
+		if (options.rollback === true && data.outcome === "failed" && input.scope === undefined) {
 			const doc = await tx.doc(ReviewCursorDoc, input.conversation);
 			doc.entry = input.after;
 			doc.failedAt = input.until;

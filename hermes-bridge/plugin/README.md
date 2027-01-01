@@ -45,7 +45,9 @@ they learn goes back into Hermes, and with "Ask first" you approve it before it 
 3. Open the **Hermes** setting in Pi's settings (or add one to a project), pick a profile and press **Connect**.
    Connecting a profile needs the right to work on Pi's machine, as anyone who may do that can read its files anyway.
 
-To update, pull the clone, copy the companion again and apply the change in Pi.
+To update, pull the clone, copy the companion again and apply the change in Pi. A companion older than the plugin
+still works: **Like Hermes** then reviews with the plugin's own instructions and timing and can't delete skills, and the
+Settings page and review notes say so.
 
 ## Settings
 
@@ -54,16 +56,18 @@ To update, pull the clone, copy the companion again and apply the change in Pi.
 | Profile | the default profile or a named one; disconnect to turn Hermes off here |
 | Mode | **Ask first** (default), **Like Hermes** or **Manual**, explained below |
 | Skills | only the ticked ones (default: none), or all of the profile's; other profiles' skills can be ticked too; each can be read-only |
-| Memory provider tools | the provider's remember, recall, update and forget by default, or your own choice |
+| Memory provider tools | by default all of the provider's in **Like Hermes**, else its remember, recall, update and forget; or your own choice |
 | Review model | the conversation's model, or another one the session already uses |
 
 The modes:
 
 - **Ask first:** changes to memory and skills wait for your approval. Recall runs without asking.
-- **Like Hermes:** what is only added is saved at once, for agents and reviews alike: a new memory, a new skill, new or
-  changed skill text and files (**scripts too**). Changing or removing memory, removing or emptying a skill file,
-  deleting skill text, and any memory provider tool other than remember and recall wait for you. Skill changes and
-  added memory have Undo; a new provider memory only when the provider can show that it was really new.
+- **Like Hermes:** does what Hermes does. Agents and reviews save at once, **updates and deletions too**: memory is
+  patched and removed, skill files and skill text are removed, an agent deletes a whole skill, and an agent may call
+  every tool of the memory provider, forget, batch and import included. **Nothing asks you first.** Skill changes,
+  memory file changes, deleted skills and many new provider memories have Undo; **a provider update, forget, batch or
+  import has none**, so back up the profile's memory before you switch. Reviews follow Hermes's own instructions and
+  timing. Only a review's patch or removal of a memory file waits, as Hermes stages it.
 - **Manual:** changes wait for approval as in **Ask first**, and there is no automatic review. Agents are also told to
   change things only when you ask; that is an instruction to them, not a lock.
 
@@ -74,8 +78,9 @@ setting, or show a disabled one again, which can leave a looser one in effect. T
 
 ## Good to know
 
-- **What a review learns is for the whole profile.** A memory a review saves is recalled in later sessions, Hermes's
-  included. Before adding one it looks at what memory already has and skips what is known.
+- **What lasts in memory.** As in Hermes, a provider memory saved without a scope stays with its conversation. In
+  **Like Hermes** a review has no provider tool, as Hermes's review has none: without memory files it learns into
+  skills only, and lasting provider memories come from agents. The plugin doesn't record your messages into memory.
 - **It is not a security boundary.** An agent with a shell or file tools can read and change the profile's files
   directly. Approval, checks, history and read-only cover only changes made through this plugin.
 - **The review model limit:** a session can only use a model it already uses (its own, or one of a conversation or
@@ -91,7 +96,7 @@ setting, or show a disabled one again, which can leave a looser one in effect. T
 - Hermes must be on Pi's machine. There is no local backend and no fallback when Hermes is not there.
 - Keep one automatic learner per place: don't run another memory-learning plugin beside **Ask first** or **Like Hermes**.
 
-Tested on Linux with Pi Roam 1.12.0, Node.js 26.15.1, Hermes Agent 1.0.8 and the Mnemosyne memory provider 0.7.7.
+Tested on Linux with Pi Roam 1.12.0, Node.js 26.15.1, Hermes Agent 1.1.2 and the Mnemosyne memory provider 0.7.7.
 
 ## Credit
 

@@ -16,10 +16,10 @@ bots, schedulers, kanban.
 | 2 | One plugin, one backend behind the interface. The interface is kept as designed, so a later backend would need no redesign. |
 | 3 | The interface covers what a local backend would need (section 4), though none is built. |
 | 4 | Hermes is reached through a small **companion Hermes plugin**, installed and enabled in each shared profile by the user. |
-| 5 | Public Hermes interfaces only, except two internal imports for memory. |
+| 5 | Public Hermes interfaces only, except three internal imports, for memory and for Hermes's review prompts. |
 | 6 | Memory goes through Hermes's own memory interface, whichever provider the profile uses. No provider adapter. Lost, and accepted: ranking by project, protection from the provider's cleanup, "change only our own facts". |
 | 7 | Backend is chosen per place: Off or Hermes. **Never a fallback** from one to the other. |
-| 8 | Default mode is "Ask first". "Like Hermes" saves without asking what takes nothing away (how it works has the table). "Manual" waits as "Ask first" does, tells the agent to change things only on request and runs no automatic review. |
+| 8 | Default mode is "Ask first". "Like Hermes" does what Hermes does with the profile, updates and deletions included, without asking (how it works has the table). "Manual" waits as "Ask first" does, tells the agent to change things only on request and runs no automatic review. |
 | 9 | Each place chooses its skills in the settings. Nothing is chosen at first, and no skill or profile name is ever in the code. |
 | 10 | A place has one main profile, for memory and new skills. Chosen skills may also come from other profiles, and changes to them go back to their own profile. |
 | 11 | Left out: curation screens, skill merging, timeline, import/export, a second package. |
@@ -39,9 +39,11 @@ settings per place, log of changes.
 
 - The prompt section is read once per conversation and then stays fixed.
 - Undo sends the reverse change; it needs no operation of its own. Before overwriting or removing a file the core reads it.
-- In "Like Hermes" only what takes nothing away saves without a person, for agents and reviews alike: an added memory, a
-  new or changed skill text or file, a provider's `_remember`. A `patch` or `remove` of memory, a removed or emptied skill
-  file, a change that can't be undone and every other provider tool but `_recall` wait; so does anything unclassified.
+- "Like Hermes" copies Hermes with the profile's own settings, not a safer version of it: agents' and reviews' changes
+  save at once, every provider tool is offered and runs, reviews use Hermes's prompts, counters and switch, and agents
+  get Hermes's guidance. Updates and deletions save without asking, and a provider's update, forget, batch and import
+  have no Undo. Three things stay softer or stricter on purpose: a deleted skill is archived, not removed; the check for
+  secrets and planted instructions refuses some text Hermes would store; and what Hermes would stage is still held.
   The exact table is in [how it works](how-it-works.md#what-saves-and-what-waits). In "Ask first" everything waits.
 - A review uses the conversation's model, or the one a person chose for reviews in the settings. A session's worker
   holds only the models the session's settings name (the providers plugin, `models-in-use.ts`), and no public call gets
@@ -199,9 +201,11 @@ through that profile's companion, with Hermes's locks and checks. The same rules
   that uses the skill.
 - Hermes doesn't know that a change comes from our review, so it skips the safety scan it runs on its own review's changes.
   In its place the core checks the text of every change, scripts included, and refuses what the check finds.
-- In "Like Hermes", changes to files under `scripts/` save without approval, like any other skill change. The
-  notice names each changed script and offers Undo, and the log keeps the old and new text. "Ask first" is unchanged: they wait.
-- The review is told to keep project facts, names and data out of skills: they would end up in other projects.
+- In "Like Hermes", changes to files under `scripts/`, removals too, save without approval, like any other skill
+  change. The notice names each changed script and offers Undo, and the log keeps the old and new text. "Ask first" is
+  unchanged: they wait.
+- In "Ask first" the review is told to keep project facts, names and data out of skills: they would end up in other
+  projects. In "Like Hermes" it has Hermes's instructions.
 
 **Scripts:** `skills.read` gives the skill's folder, and the agent runs scripts from there with its own shell.
 
