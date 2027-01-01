@@ -31,7 +31,7 @@ export function wrapIn<F extends Fn>(
 	};
 }
 
-type Validate = (input: unknown, answer: unknown) => void;
+type Validate = (input: unknown, answer: unknown) => unknown;
 
 /**
  * Has a question's `type` take a written answer beside its choices. Pi refuses one in `validateAnswer` alone: its schema
@@ -40,7 +40,7 @@ type Validate = (input: unknown, answer: unknown) => void;
  */
 export function takeWritten(type: unknown): (() => void) | undefined {
 	return wrapIn<Validate>(type, "validateAnswer", (builtIn, holds) => (input, answer) => {
-		builtIn.call(type, holds() && isWritten(answer) ? withoutChoices(input) : input, answer);
+		return builtIn.call(type, holds() && isWritten(answer) ? withoutChoices(input) : input, answer);
 	});
 }
 

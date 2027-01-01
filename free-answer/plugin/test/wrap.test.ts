@@ -37,6 +37,19 @@ it("puts Pi's own back, also when a newer copy wrapped it meanwhile", () => {
 	assert.equal(alone.validateAnswer, before);
 });
 
+it("returns what Pi's check returns, so an asynchronous one is not dropped", async () => {
+	const type = {
+		validateAnswer: async (asked: unknown, answer: unknown) => {
+			const { text } = answer as { text: string };
+			if (text === "never") throw new Error("another rule");
+			return { checked: asked !== undefined };
+		},
+	};
+	takeWritten(type)!();
+	assert.deepEqual(await type.validateAnswer(input, { text: "C" }), { checked: true });
+	await assert.rejects(type.validateAnswer(input, { text: "never" }), /another rule/);
+});
+
 it("touches nothing that has another shape", () => {
 	for (const type of [undefined, null, {}, { validateAnswer: true }, Object.freeze(question())])
 		assert.equal(takeWritten(type), undefined);
