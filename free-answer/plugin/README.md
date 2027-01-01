@@ -35,9 +35,15 @@ own. A form that cannot draw gives way to Pi's own too.
 
 ## Install
 
-It comes with the four other plugins of [pi-roam-setup](../README.md#install), and can be switched off alone on Pi's
-Plugins page.
+Needs Pi Roam 1.12 or newer. From a clone of this repository:
+
+```sh
+pi-roam plugin install "$PWD/free-answer/plugin"
+```
+
+It can be switched off alone on Pi's Plugins page.
 
 ## Test it
 
-From the repository's root: `scripts/test.sh e2e free-answer` runs a throwaway Pi Roam with its page in a headless Chromium.
+From the repository's root: `./scripts/test.sh free-answer/test/server.test.ts free-answer/test/browser.test.ts` runs the
+server tests and the page in a headless Chromium.
