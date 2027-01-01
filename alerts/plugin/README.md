@@ -34,13 +34,16 @@ need Pi over **https**, or a browser on Pi's own computer.
 > [!IMPORTANT]
 > Plugins run with the same rights as Pi itself. Look through the code before you install it, here and anywhere else.
 
-**Don't install two copies.** [github.com/jluzny/pi-roam-plugins](https://github.com/jluzny/pi-roam-plugins) has Alerts
-too, and so does [Jan Bureš's original](https://github.com/jan-bures/pi-roam-plugins). Pi refuses a second copy of the
-same plugin (the whole collection, if the collection is the second), but his original has another name, so it and this
-one would both run and send every alert twice. Keep one. If your collection is older than Alerts 0.2.0, update it
-first: its copy is still `local.alerts`, so it would run beside this one.
+**Already use the collection?** Update it first
+([github.com/jluzny/pi-roam-plugins](https://github.com/jluzny/pi-roam-plugins)): the update removes Alerts from the
+collection, so this one takes its place. A collection older than Alerts 0.2.0 has its copy as `local.alerts`, which
+would run beside this one and send every alert twice. [Jan Bureš's original](https://github.com/jan-bures/pi-roam-plugins)
+has another name too, so keep one copy of Alerts.
 
-**Coming from the collection or an older copy?** The plugin's name changed to `jluzny.alerts`, so Pi starts it fresh:
+**Coming from the collection?** Update the collection first: it removes its Alerts copy. The plugin's name is the same
+(`jluzny.alerts`), so your devices and choices come back as they were.
+
+**Coming from an old copy?** An older copy's plugin name was `local.alerts`, so Pi starts this one fresh:
 - **Your devices are not carried over.** On every device, open Pi's settings and turn alerts on again, as below.
 - **Your choices start again at their defaults:** "An agent needs you", "An agent fails" and "An agent finishes" are
   all on again, **Hide details** is off (so lock screens show the text again), and Pi's Settings → **Alert messages**
@@ -78,6 +81,6 @@ from his original are not his.
 - [How Alerts works inside](docs/how-it-works.md): when there is an alert, delivery, security, how it works with
   Auto-resume
 
-Development, tests and the other plugins live in
-[github.com/jluzny/pi-roam-plugins](https://github.com/jluzny/pi-roam-plugins); pull requests go there. This plugin is
+Its tests and development live here; the other plugins live in
+[github.com/jluzny/pi-roam-plugins](https://github.com/jluzny/pi-roam-plugins). Pull requests go here. This plugin is
 [MIT](LICENSE), Copyright (c) 2026 Jan Bureš.
