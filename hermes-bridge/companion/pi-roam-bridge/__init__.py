@@ -27,9 +27,10 @@ import threading
 from pathlib import Path
 
 DELIM = "\n§\n"
-# The one provider whose stored messages can be found and deleted, and the sources its turn sync writes.
+# The one provider whose stored messages can be found and deleted, and how its turn sync writes them: source and start
+# of the text. Both must match, as an agent may save a memory of its own under either source.
 _DELETABLE = "mnemosyne"
-_TURN_SOURCES = ("conversation", "identity")
+_TURN_ROWS = (("conversation", "[USER] "), ("identity", "[IDENTITY] "))
 # How long a recorded message may take to be stored before the client is told it may or may not be.
 _RECORD_WAIT = 20
 MAX_CONNECTIONS = 8
@@ -1311,13 +1312,14 @@ class Companion:
 
         beam = provider._beam
         session = provider._session_id
-        marks = ",".join("?" * len(_TURN_SOURCES))
+        written = " OR ".join("(source = ? AND substr(content, 1, ?) = ?)" for _ in _TURN_ROWS)
+        values = [value for source, start in _TURN_ROWS for value in (source, len(start), start)]
         db = sqlite3.connect(Path(beam.db_path).resolve().as_uri() + "?mode=ro", uri=True, timeout=10)
         try:
             ids = set()
             for table in ("working_memory", "episodic_memory"):
-                query = f"SELECT id FROM {table} WHERE session_id = ? AND source IN ({marks})"
-                ids.update(str(row[0]) for row in db.execute(query, (session, *_TURN_SOURCES)))
+                query = f"SELECT id FROM {table} WHERE session_id = ? AND ({written})"
+                ids.update(str(row[0]) for row in db.execute(query, (session, *values)))
             if not ids:
                 return []
             summaries = db.execute(

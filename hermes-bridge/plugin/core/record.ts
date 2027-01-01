@@ -7,32 +7,93 @@ import { checkText } from "./text.ts";
 /** Hermes records nothing this short. */
 const SHORT = 5;
 
-/** What reads as a password or a sign-in link, beyond the keys `checkText` knows. Wide on purpose: skipping is cheap. */
+// A message may have a million characters and is checked in the Pi server, so no pattern here may backtrack from many
+// starts over a long run: every repetition is bounded, and what needs a whole web address looks at each address once.
+
+const PASSWORD = "(?:password|passwd|passphrase|passcode|pwd|heslo|hesla|passwort|kennwort|api[ _-]?key)";
+const STATES = "(?:is|are|was|ist|lautet|je)";
+
+/** What reads as a password or a key, beyond what `checkText` knows. Wide on purpose: skipping is cheap. */
 const SECRETS: readonly { readonly pattern: RegExp; readonly reason: string }[] = [
 	{
 		pattern:
-			/\b(?:password|passwd|passphrase|passcode|pwd|pin|secret|token|api[ _-]?key|access[ _-]?key|client[ _-]?secret|credentials?|recovery[ _-]?code|one[ -]?time[ _-]?code|otp|heslo|passwort|kennwort)\b\s*(?:is|are|was|ist|je|:|=)\s*\S/i,
+			/\b(?:password|passwd|passphrase|passcode|pwd|pin|secret|token|api[ _-]?key|access[ _-]?key|client[ _-]?secret|credentials?|recovery[ _-]?code|one[ -]?time[ _-]?code|otp|heslo|passwort|kennwort)\b\s{0,20}(?:is|are|was|ist|je|:|=)\s{0,20}\S/i,
 		reason: "states a password or secret",
 	},
-	{ pattern: /\b(?:my|the)\s+(?:password|passphrase|pin)\s+(?=\S*\d)\S{4,}/i, reason: "states a password or secret" },
-	{ pattern: /\bbearer\s+[A-Za-z0-9._~+/-]{16,}/i, reason: "holds an access token" },
-	{ pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@:]+:[^\s/@]+@/i, reason: "holds an address with a password" },
+	// "the password for the db is …", "heslo k … je …"
 	{
-		pattern:
-			/\bhttps?:\/\/\S*?[/#?&=](?:log[-_]?in|sign[-_]?in|sign[-_]?up|invite|invitation|join|owner|reset(?:[-_]password)?|magic(?:[-_]link)?|activate|verify|confirm|claim|auth|token|session)(?:[/=?#]|%2F)\S{8,}/i,
-		reason: "holds a sign-in link",
+		pattern: new RegExp(
+			`\\b${PASSWORD}\\s{1,10}(?:for|of|to|on|k|ke|ku|do|na|pro|od|u|v|ve|za|für|zum|zur|von|vom|der|des|auf|in|im)\\b` +
+				`(?:\\s{1,10}[^\\s:=]{1,40}){0,6}?` +
+				`(?:\\s{1,10}${STATES}(?=[\\s:=])|\\s{0,10}[:=])\\s{0,20}[:=]?\\s{0,20}\\S`,
+			"i",
+		),
+		reason: "states a password or secret",
 	},
 	{
-		pattern:
-			/\bhttps?:\/\/\S*?[?#&](?:token|key|api_?key|code|secret|sig|signature|password|auth|access_token|id_token|refresh_token|invite|session|ticket|otp)=[^\s&#]{6,}/i,
-		reason: "holds a link with a key in it",
+		pattern: /\b(?:my|the)\s{1,10}(?:password|passphrase|pin)\s{1,10}(?=\S{0,200}\d)\S{4}/i,
+		reason: "states a password or secret",
 	},
-	{ pattern: /\/_pi-roam\/\S*#\S{8,}/i, reason: "holds a sign-in link" },
+	// "user: … pass: …"
+	{
+		pattern:
+			/\b(?:user(?:name)?|usr|login)\s{0,10}[:=]\s{0,10}\S{1,60}?[\s,;/|]{1,5}(?:pass|pwd|passwd|password)\s{0,10}[:=]/i,
+		reason: "states a password",
+	},
+	{ pattern: /\bpw\s{0,10}[:=]\s{0,10}\S/i, reason: "states a password" },
+	// The word at the end of a line, and one word alone on the next.
+	{
+		pattern:
+			/\b(?:password|passwd|passphrase|passcode|pwd|pw|heslo|passwort|kennwort)\b[ \t]{0,10}[:=]?[ \t]{0,10}(?:\r?\n[ \t]{0,20}){1,3}\S{4,200}[ \t]{0,10}(?![^\r\n])/i,
+		reason: "holds a password on its own line",
+	},
+	{ pattern: /\bbearer\s{1,10}[A-Za-z0-9._~+/-]{16}/i, reason: "holds an access token" },
+	{ pattern: /\btskey-[a-z]{1,20}-[A-Za-z0-9-]{8}/i, reason: "holds a Tailscale key" },
+	{
+		pattern: /\b[a-z][a-z0-9+.-]{0,20}:\/\/[^\s/@:]{1,200}:[^\s/@]{1,500}@/i,
+		reason: "holds an address with a password",
+	},
 ];
+
+/** A web address: one match takes the whole run, so a text is read once. */
+const ADDRESS = /https?:\/\/\S+/gi;
+const SIGN_IN_PATH =
+	/[/#?&=](?:log[-_]?in|sign[-_]?in|sign[-_]?up|invite|invitation|join|owner|reset(?:[-_]password)?|magic(?:[-_]link)?|activate|verify|confirm|claim|auth|token|session)(?:[/=?#]|%2F)\S{8}/i;
+const KEY_PARAMETER =
+	/[?#&](?:token|key|api_?key|code|secret|sig|signature|password|auth|access_token|id_token|refresh_token|invite|session|ticket|otp)=[^&#]{6}/i;
+/** A host that only signs people in, up to its path. */
+const SIGN_IN_HOST = /^https?:\/\/(?:login|signin|auth|sso)\.[^/?#]{1,200}\//i;
+
+/** Whether `part` of an address has a long run of letters and digits mixed, as a token has and words do not. */
+const tokenLike = (part: string): boolean =>
+	part.match(/[A-Za-z0-9]{12,}/g)?.some((run) => /\d/.test(run) && /[A-Za-z]/.test(run)) === true;
+
+function signInLink(address: string): boolean {
+	if (SIGN_IN_PATH.test(address) || KEY_PARAMETER.test(address)) return true;
+	// Tailscale's sign-in of a device, and Pi Roam's own links.
+	if (/^https?:\/\/login\.tailscale\.com\/a\/./i.test(address)) return true;
+	if (address.includes("/_pi-roam/") && /#\S{8}/.test(address)) return true;
+	const host = SIGN_IN_HOST.exec(address);
+	if (host !== null && tokenLike(address.slice(host[0].length))) return true;
+	const hash = address.indexOf("#");
+	if (hash < 0) return false;
+	const fragment = address.slice(hash + 1);
+	// A token may be cut into short runs by its own `-` and `_`; a heading's anchor has more words, or no capitals.
+	const mixed =
+		/^[\w.~=-]{20,}$/.test(fragment) &&
+		/[a-z]/.test(fragment) &&
+		/[A-Z]/.test(fragment) &&
+		/\d/.test(fragment) &&
+		fragment.split("-").length <= 3;
+	return mixed || tokenLike(fragment);
+}
 
 /** Why `text` is not recorded because of what it holds, or `undefined`. Never quotes the text. */
 export function withheld(text: string): string | undefined {
-	return checkText(text)?.reason ?? SECRETS.find(({ pattern }) => pattern.test(text))?.reason;
+	const found = checkText(text)?.reason ?? SECRETS.find(({ pattern }) => pattern.test(text))?.reason;
+	if (found !== undefined) return found;
+	for (const [address] of text.matchAll(ADDRESS)) if (signInLink(address)) return "holds a sign-in link";
+	return undefined;
 }
 
 /** Whether `text` is one Hermes would not record either: a command, or very short. */

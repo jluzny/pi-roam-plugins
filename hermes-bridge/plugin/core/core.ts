@@ -652,15 +652,16 @@ export class Core {
 	/**
 	 * Records what a person typed in a conversation, in Like Hermes with the switch on: each entry once, a message with
 	 * a key or a sign-in link not at all. A failure stops at that message; only `unavailable` is certain not to have
-	 * stored it, so only then is it handed in again.
+	 * stored it, so only then is it handed in again. The settings are read for each message as its turn comes, not
+	 * taken from `call`: switching off also stops what is waiting.
 	 */
 	record(call: WorkerCall, messages: readonly Typed[]): Promise<Result<{ recorded: number }>> {
-		const { thing, session, conversation, settings } = call;
-		const { profile } = settings;
+		const { thing, session, conversation } = call;
 		return this.serial(recordLane(thing), async () => {
 			let recorded = 0;
-			const on = settings.backend !== "off" && profile !== "" && settings.mode === "like-hermes" && settings.record;
-			for (const { entry, text } of on ? messages : []) {
+			for (const { entry, text } of messages) {
+				const { backend, profile, mode, record } = await this.getSettings(thing);
+				if (backend === "off" || profile === "" || mode !== "like-hermes" || !record) break;
 				if (notRecorded(text)) continue;
 				const why = withheld(text);
 				if (why !== undefined) {

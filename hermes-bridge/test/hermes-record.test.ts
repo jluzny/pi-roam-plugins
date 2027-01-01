@@ -204,6 +204,18 @@ describe("recording typed messages into the real memory provider", { skip: SKIP 
 				await w.record("session-a", "2", `I'm proud of the egret ledger ${gone}`);
 				await w.record("session-b", "1", `the ibis ledger ${kept} is kept on Fridays`);
 				const a = await conversationOf(w, "session-a");
+				// What an agent saved itself in the same conversation is not a recorded message, whatever its source says.
+				const own = uniqueTag();
+				for (const source of ["identity", "conversation"]) {
+					expectOk(
+						await a.memory.call(
+							"mnemosyne_remember",
+							{ content: `the agent's ${source} note ${own}`, source },
+							"agent",
+						),
+						"the agent's own memory",
+					);
+				}
 				expectOk(await a.memory.call("mnemosyne_sleep", { force: true }, "agent"), "sleep");
 				assert.ok(
 					holding(w, gone).some((row) => row.table === "episodic_memory"),
@@ -216,6 +228,14 @@ describe("recording typed messages into the real memory provider", { skip: SKIP 
 					[],
 				);
 				assert.equal(memories(w, kept).length, 1);
+				assert.deepEqual(
+					memories(w, own)
+						.filter((each) => each.table === "working_memory")
+						.map((each) => each.values.source)
+						.sort(),
+					["conversation", "identity"],
+					"the agent's own memories stay",
+				);
 				assert.deepEqual(
 					(await w.core.recorded(PLACE)).map((each) => each.session),
 					["session-b"],

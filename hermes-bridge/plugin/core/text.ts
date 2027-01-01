@@ -19,7 +19,12 @@ export const TEXT_PATTERNS: readonly TextPattern[] = [
 	pattern("sk-key", /\bsk-(?:ant-)?[A-Za-z0-9_-]{16,}\b/, "looks like an API secret key"),
 	pattern("google-api-key", /\bAIza[0-9A-Za-z_-]{20,}\b/, "looks like a Google API key"),
 	pattern("stripe-key", /\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b/, "looks like a Stripe live secret key"),
-	pattern("jwt", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/, "looks like a JSON Web Token"),
+	// Not after a character of its own kind: a long run of them is then read from one start only.
+	pattern(
+		"jwt",
+		/(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/,
+		"looks like a JSON Web Token",
+	),
 	pattern("npm-token", /\bnpm_[A-Za-z0-9]{20,}\b/, "looks like an npm access token"),
 	pattern("telegram-bot-token", /\b\d{8,10}:[A-Za-z0-9_-]{30,}\b/, "looks like a Telegram bot token"),
 	pattern(

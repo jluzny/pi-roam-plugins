@@ -100,8 +100,9 @@ project's or the user's prompt templates filled in; where the templates can't be
 sent. The server records only where the place's switch is on, skips a message with a secret, and notes each entry
 before it sends it, so one is recorded once and what may be stored can be deleted. A try is repeated only when the
 message certainly wasn't stored. The companion hands the message to Hermes's `MemoryManager` with an empty reply, in the
-same provider session as the conversation's recall and tools. Deleting removes that session's `conversation` and
-`identity` rows and the summaries made from them, by `mnemosyne_forget`.
+same provider session as the conversation's recall and tools. Deleting removes that session's `conversation` rows
+that start with `[USER] ` and `identity` rows that start with `[IDENTITY] ` (how the turn sync writes them, so an
+agent's own memories stay) and the summaries made from them, by `mnemosyne_forget`.
 
 ## Undo of a provider memory
 

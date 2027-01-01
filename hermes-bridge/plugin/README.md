@@ -105,7 +105,7 @@ don't type secrets, or switch recording off. Nothing is recorded while Hermes's 
 Hermes's own `sync_roles` setting applies.
 
 **Deleting:** the Settings page lists the conversations recorded at this place (count and last date, no text) and
-deletes one or all, summaries included. Copies in backups stay. Deleting works only with Mnemosyne. Removing the place's
+deletes one or all, summaries included; what agents saved themselves stays. Copies in backups stay. Deleting works only with Mnemosyne. Removing the place's
 Hermes setting removes the list, not the memories.
 
 ## Good to know

@@ -18,7 +18,9 @@ const likeHermes = (more?: Partial<Settings>) => settingsOn({ mode: "like-hermes
 type Sent = { conversation: string; text: string; turn: number };
 
 /** The in-memory backend, with each record call seen and able to answer something else. */
-function spied(answer?: (sent: Sent) => Result<{ recorded?: boolean }> | undefined) {
+type Answer = Result<{ recorded?: boolean }> | Promise<Result<{ recorded?: boolean }>> | undefined;
+
+function spied(answer?: (sent: Sent) => Answer) {
 	const inner = memoryBackend();
 	const sent: Sent[] = [];
 	const backend: MemoryBackend = {
@@ -139,6 +141,124 @@ describe("recording typed messages", () => {
 		await w.record("s", ["1", `the heron note, my password is ${filler(10)}`]);
 		assert.equal(w.sent.length, 0, "the whole message is left out, not only the secret");
 		assert.equal((await w.core.recorded(PLACE)).length, 0);
+	});
+
+	it("leaves out login links, access keys and passwords however they are put", () => {
+		const hex = "1a2b3c4d5e6f".repeat(2);
+		const url = (scheme: string, host: string, rest: string) => `${scheme}://${host}/${rest}`;
+		for (const secret of [
+			url("https", "login.tailscale.com", ["a", hex].join("/")),
+			url("https", "login.tailscale.com", ["a", filler(14)].join("/")),
+			url("https", "auth.example.net", ["device", hex].join("/")),
+			["tskey", "auth", filler(12), filler(20)].join("-"),
+			url("http", "roam-host:8799", `#${filler(32)}`),
+			url("http", "127.0.0.1:8799", `#${hex}`),
+			// A token its own `-` and `_` cut into short runs.
+			url("http", "roam-host:8799", `#${[filler(9), filler(8)].join("-")}_${filler(7)}`),
+			url("https", "roam.example", `app#key=${filler(20)}`),
+			`the password for the db is ${filler(9)}`,
+			`The password for our staging database server is: ${filler(9)}`,
+			`api key for the billing service = ${filler(20)}`,
+			`heslo k databázi je ${filler(9)}`,
+			`heslo do wifi v kanceláři je ${filler(9)}`,
+			`das Passwort für die Datenbank ist ${filler(9)}`,
+			`user: ann pass: ${filler(9)}`,
+			`login=ann; pw=${filler(9)}`,
+			`username: ann\npassword: ${filler(9)}`,
+			`user: ann\npass: ${filler(9)}`,
+			`password\n${filler(9)}`,
+			`here is the admin password\n\n  ${filler(9)}\nuse it once`,
+			`Heslo:\r\n${filler(9)}`,
+		]) {
+			assert.notEqual(withheld(`please keep this: ${secret}`), undefined, secret);
+		}
+	});
+
+	it("does not leave out ordinary sentences that mention the same things", () => {
+		for (const fine of [
+			"see https://example.com/docs/guide#section-2-installation-for-linux",
+			"the line is at https://github.com/o/r/blob/main/README.md#L10-L24",
+			"read https://example.com/guide#getting-started and https://example.com/#overview",
+			"their help is at https://login.example.com/help/articles",
+			"the docs at https://docs.tailscale.com/kb/1017/install say how",
+			"the password for the database needs rotating next week",
+			"the secret of a good review is patience",
+			"the token budget for the review is small",
+			"First pass: read it. Second pass: fix what is wrong.",
+			"the user: Ann wants another pass on the review",
+			"the next step is to reset the password\nThen tell the team about it",
+			"nobody remembers the password\n\nWe should fix that",
+			"heslo k tomu účtu ještě nemáme",
+			"the key for the whole plan is to keep it small",
+		]) {
+			assert.equal(withheld(fine), undefined, fine);
+		}
+	});
+
+	it("checks a message of a million characters quickly, whatever it is made of", () => {
+		const seeds = [
+			"a.",
+			"a-",
+			"http://",
+			"https://a/",
+			"https://x/?",
+			"https://x/#",
+			"https://x/#a1B",
+			"https://login.a/a1",
+			"eyJ-",
+			"eyJaaaaaaaaa-",
+			"eyJaaaaaaaaa.",
+			"xoxb-",
+			"sk-",
+			"AIza",
+			"-----BEGIN ",
+			"ghp_",
+			"tskey-a-",
+			"12345678:",
+			"password ",
+			"password\n",
+			"password for ",
+			"heslo k ",
+			"my pin ",
+			"user:",
+			"user: a ",
+			"a://a:",
+			"/_pi-roam/",
+			"bearer ",
+			"act ",
+			"ignore ",
+			"#",
+			" ",
+		];
+		const size = 1_000_000;
+		for (const seed of seeds) {
+			for (const head of ["", "password", "https://x/", "eyJ"]) {
+				const text = (head + seed.repeat(Math.ceil(size / seed.length))).slice(0, size);
+				const started = performance.now();
+				withheld(text);
+				const took = performance.now() - started;
+				assert.ok(took < 1_000, `${JSON.stringify(head + seed)} took ${Math.round(took)} ms`);
+			}
+		}
+	});
+
+	it("stops what waits in the queue once recording is switched off", async () => {
+		let release = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const w = world(likeHermes(), (sent) =>
+			sent.text.includes("slow") ? held.then(() => ({ ok: true as const })) : undefined,
+		);
+		const first = w.record("s", ["1", "a slow first message"], ["2", "the second of the same batch"]);
+		// Asked while it was still on: its settings are the old ones.
+		const second = w.record("s", ["3", "a message waiting in the queue"]);
+		while (w.sent.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+		await w.core.setSettings(PLACE, { record: false });
+		release();
+		assert.deepEqual(await first, { ok: true, recorded: 1 });
+		assert.deepEqual(await second, { ok: true, recorded: 0 });
+		assert.equal(w.sent.length, 1);
 	});
 
 	it("does not count what the companion left out", async () => {
