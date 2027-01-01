@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 import type { Settings } from "../plugin/contract.ts";
 import { agentLoosening } from "../plugin/core/agent.ts";
 import { fromTemplate, withheld } from "../plugin/core/record.ts";
+import { checkText } from "../plugin/core/text.ts";
 import type { Connection, Result } from "../plugin/interface.ts";
 import { failure } from "../plugin/interface.ts";
 import { MemoryStore, makeCore, settingsOn, workerCall } from "./core-testing.ts";
@@ -174,6 +175,43 @@ describe("recording typed messages", () => {
 		}
 	});
 
+	it("leaves out links without a scheme, a password after pass:, and a token after a dash", () => {
+		const jwt = [`eyJ${filler(12)}`, `eyJ${filler(16)}`, filler(20)].join(".");
+		for (const secret of [
+			`roam-host:8799/_pi-roam/sign-in/owner#${filler(24)}`,
+			`open /_pi-roam/invite#${filler(12)}`,
+			`login.tailscale.com/a/${"1a2b3c".repeat(3)}`,
+			`roam-host:8799/#${filler(32)}`,
+			`roam-host/#${filler(32)}`,
+			`127.0.0.1:8799#${filler(32)}`,
+			`see docs/#intro,roam-host/#${filler(32)}`,
+			`pass: ${filler(9)}`,
+			`PASS=${filler(9)}`,
+			"pass: correcthorse",
+			"wifi\npass: correcthorse\nthanks",
+			`x-${jwt}`,
+			`session-${jwt}`,
+			`eyJ-${jwt}`,
+		]) {
+			assert.notEqual(withheld(`please keep this: ${secret}`), undefined, secret);
+		}
+		assert.notEqual(checkText(`x-${jwt}`), undefined, "memory writes too");
+		for (const fine of [
+			"see docs/#getting-started and src/#region",
+			"the channel team/#general is quiet",
+			"look at guide.md/#section-2-installation-for-linux",
+			"org/repo#123 and path/file.ts#L10-L24",
+			"the machines are listed at login.tailscale.com/admin/machines",
+			"the tests pass: all of them are green",
+			"Second pass: tidy the code",
+			"First pass: done",
+			"compass: north-east",
+			"the pre-pass: 3 files left",
+		]) {
+			assert.equal(withheld(fine), undefined, fine);
+		}
+	});
+
 	it("does not leave out ordinary sentences that mention the same things", () => {
 		for (const fine of [
 			"see https://example.com/docs/guide#section-2-installation-for-linux",
@@ -229,6 +267,18 @@ describe("recording typed messages", () => {
 			"ignore ",
 			"#",
 			" ",
+			"/_pi-roam/#",
+			"/_pi-roam/a",
+			"a/#",
+			"a/#a1B",
+			"a:80#",
+			"pass: ",
+			"pass:",
+			",pass=a",
+			"\npass: ",
+			"login.tailscale.com/",
+			"-eyJaaaaaaaaa",
+			"eyJaaaaaaaaa-.eyJ",
 		];
 		const size = 1_000_000;
 		for (const seed of seeds) {

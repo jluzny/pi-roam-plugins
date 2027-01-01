@@ -41,6 +41,16 @@ const SECRETS: readonly { readonly pattern: RegExp; readonly reason: string }[] 
 		reason: "states a password",
 	},
 	{ pattern: /\bpw\s{0,10}[:=]\s{0,10}\S/i, reason: "states a password" },
+	// "pass: X" alone: X looks like a password (a digit, a symbol or a capital inside), or stands alone on its line
+	// with "pass" not after another word, as in "Second pass: done".
+	{
+		pattern: /\b[Pp](?:ass|ASS)[ \t]{0,10}[:=][ \t]{0,10}(?=\S{0,100}?(?:\d|[!@#$%^&*+=]\S|[a-z][A-Z]))\S{4}/,
+		reason: "states a password",
+	},
+	{
+		pattern: /(?:^|[\n.;,:|>(])[ \t]{0,10}[Pp](?:ass|ASS)[ \t]{0,10}[:=][ \t]{0,10}\S{4,200}[ \t]{0,10}(?![^\r\n])/,
+		reason: "states a password",
+	},
 	// The word at the end of a line, and one word alone on the next.
 	{
 		pattern:
@@ -49,6 +59,9 @@ const SECRETS: readonly { readonly pattern: RegExp; readonly reason: string }[] 
 	},
 	{ pattern: /\bbearer\s{1,10}[A-Za-z0-9._~+/-]{16}/i, reason: "holds an access token" },
 	{ pattern: /\btskey-[a-z]{1,20}-[A-Za-z0-9-]{8}/i, reason: "holds a Tailscale key" },
+	// Sign-in links, also written without `https://`.
+	{ pattern: /\/_pi-roam\/\S{0,500}#\S{8}/i, reason: "holds a sign-in link" },
+	{ pattern: /\blogin\.tailscale\.com\/a\/[A-Za-z0-9]/i, reason: "holds a sign-in link" },
 	{
 		pattern: /\b[a-z][a-z0-9+.-]{0,20}:\/\/[^\s/@:]{1,200}:[^\s/@]{1,500}@/i,
 		reason: "holds an address with a password",
@@ -61,6 +74,11 @@ const SIGN_IN_PATH =
 	/[/#?&=](?:log[-_]?in|sign[-_]?in|sign[-_]?up|invite|invitation|join|owner|reset(?:[-_]password)?|magic(?:[-_]link)?|activate|verify|confirm|claim|auth|token|session)(?:[/=?#]|%2F)\S{8}/i;
 const KEY_PARAMETER =
 	/[?#&](?:token|key|api_?key|code|secret|sig|signature|password|auth|access_token|id_token|refresh_token|invite|session|ticket|otp)=[^&#]{6}/i;
+/**
+ * What follows `host/#` or `host:port#`, with or without a scheme. Only looked ahead at, so a match takes none of the
+ * next one.
+ */
+const FRAGMENT = /[\w\]](?::\d{2,5}\/?|\/)#(?=([^\s#]{1,500}))/g;
 /** A host that only signs people in, up to its path. */
 const SIGN_IN_HOST = /^https?:\/\/(?:login|signin|auth|sso)\.[^/?#]{1,200}\//i;
 
@@ -68,16 +86,8 @@ const SIGN_IN_HOST = /^https?:\/\/(?:login|signin|auth|sso)\.[^/?#]{1,200}\//i;
 const tokenLike = (part: string): boolean =>
 	part.match(/[A-Za-z0-9]{12,}/g)?.some((run) => /\d/.test(run) && /[A-Za-z]/.test(run)) === true;
 
-function signInLink(address: string): boolean {
-	if (SIGN_IN_PATH.test(address) || KEY_PARAMETER.test(address)) return true;
-	// Tailscale's sign-in of a device, and Pi Roam's own links.
-	if (/^https?:\/\/login\.tailscale\.com\/a\/./i.test(address)) return true;
-	if (address.includes("/_pi-roam/") && /#\S{8}/.test(address)) return true;
-	const host = SIGN_IN_HOST.exec(address);
-	if (host !== null && tokenLike(address.slice(host[0].length))) return true;
-	const hash = address.indexOf("#");
-	if (hash < 0) return false;
-	const fragment = address.slice(hash + 1);
+/** Whether the fragment of an address holds a token. */
+function tokenFragment(fragment: string): boolean {
 	// A token may be cut into short runs by its own `-` and `_`; a heading's anchor has more words, or no capitals.
 	const mixed =
 		/^[\w.~=-]{20,}$/.test(fragment) &&
@@ -88,11 +98,20 @@ function signInLink(address: string): boolean {
 	return mixed || tokenLike(fragment);
 }
 
+function signInLink(address: string): boolean {
+	if (SIGN_IN_PATH.test(address) || KEY_PARAMETER.test(address)) return true;
+	const host = SIGN_IN_HOST.exec(address);
+	if (host !== null && tokenLike(address.slice(host[0].length))) return true;
+	const hash = address.indexOf("#");
+	return hash >= 0 && tokenFragment(address.slice(hash + 1));
+}
+
 /** Why `text` is not recorded because of what it holds, or `undefined`. Never quotes the text. */
 export function withheld(text: string): string | undefined {
 	const found = checkText(text)?.reason ?? SECRETS.find(({ pattern }) => pattern.test(text))?.reason;
 	if (found !== undefined) return found;
 	for (const [address] of text.matchAll(ADDRESS)) if (signInLink(address)) return "holds a sign-in link";
+	for (const [, fragment] of text.matchAll(FRAGMENT)) if (tokenFragment(fragment!)) return "holds a sign-in link";
 	return undefined;
 }
 
