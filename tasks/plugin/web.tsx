@@ -21,8 +21,10 @@ import {
 	useThing,
 	useThings,
 } from "@earendil-works/pi-roam/v1/web";
+import { preferenceSection } from "@earendil-works/pi-roam/v1/web/preferences";
 import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
 import {
+	composerPart,
 	type SessionPartProps,
 	SessionParts,
 	type SideCommandsProps,
@@ -34,6 +36,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ReactNode, useRef, useState } from "react";
 import { AgentsSection, sessionAgentsOf } from "./agents.tsx";
+import { AUTO_OPEN_PART, AUTO_OPEN_SECTION, TasksAutoOpen, TasksPreferencesSection } from "./auto-open.tsx";
 import { type TaskItem, type TaskListId, TaskListKind, TaskListView, type TaskStatus } from "./contract.ts";
 import { TasksPane } from "./contract.web.ts";
 import { messages } from "./messages.ts";
@@ -573,6 +576,14 @@ export default defineFacet((_host, self) => {
 				read: READ_LIST,
 			},
 		],
+	});
+
+	composerPart(self, { slot: "below", part: AUTO_OPEN_PART, component: TasksAutoOpen });
+	preferenceSection(self, {
+		name: AUTO_OPEN_SECTION,
+		title: messages.message("preferencesTitle"),
+		icon: TaskAltIcon,
+		component: TasksPreferencesSection,
 	});
 
 	self.contribute(SessionParts, [

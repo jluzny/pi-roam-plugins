@@ -9,6 +9,10 @@ export const messages = tasksPlugin.messages({
 		viewTitle: "Tasks",
 		paneTitle: "Tasks",
 		openCommand: "Open tasks",
+		autoOpenLabel: "Open Tasks in new sessions",
+		autoOpenLine:
+			"Opens the Tasks pane beside the chat once in each new session on this device. If you close it, it stays closed.",
+		preferencesTitle: "Task list",
 		tickRead: "View tasks",
 		tickWrite: "Edit tasks",
 		emptyList: "No tasks yet.",
