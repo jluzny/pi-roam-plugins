@@ -52,7 +52,7 @@ export const messages = hermesBridgePlugin.messages({
 		modeManual: "Manual",
 		modeAskFirstLine: "Memory and skill changes wait for your approval. Memory recall runs directly.",
 		modeLikeHermesLine:
-			"Memory and skill changes are saved at once. Text changes can be undone; memory provider changes can't.",
+			"What is only added is saved at once, with Undo where it can be undone. Changing or removing memory, removing a skill file or text, and other memory provider tools wait for your approval.",
 		modeManualLine:
 			"Changes wait for your approval. Agents are told to change things only when a person asks. No automatic review.",
 		skillsHeading: "Skills",
@@ -196,7 +196,7 @@ export const messages = hermesBridgePlugin.messages({
 		modeAskFirstLine:
 			"Änderungen an Speicher und Fähigkeiten warten auf deine Zustimmung. Abrufe aus dem Speicher laufen direkt.",
 		modeLikeHermesLine:
-			"Änderungen an Speicher und Fähigkeiten werden sofort gespeichert. Textänderungen lassen sich rückgängig machen, Änderungen beim Speicher-Anbieter nicht.",
+			"Was nur hinzukommt, wird sofort gespeichert, mit Rückgängig, wo das möglich ist. Ändern oder Entfernen von Speicher, Entfernen von Fähigkeiten-Dateien oder -Text und andere Werkzeuge des Speicher-Anbieters warten auf deine Zustimmung.",
 		modeManualLine:
 			"Änderungen warten auf deine Zustimmung. Agenten sollen nur auf Anfrage eines Menschen etwas ändern. Keine automatische Überprüfung.",
 		skillsHeading: "Fähigkeiten",

@@ -1,0 +1,232 @@
+// Learning against the real memory provider (Mnemosyne) in the sandbox: what a review saves in one session is
+// recalled in another; Undo deletes only an entry that call made, also after a restart; updates and removals wait.
+
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+import { type HermesBackend, hermesBackend } from "../plugin/backends/index.ts";
+import type { Mode } from "../plugin/contract.ts";
+import type { Core } from "../plugin/core/index.ts";
+import type { Json } from "../plugin/interface.ts";
+import { changeCall, MemoryStore, makeCore, settingsOn } from "./core-testing.ts";
+import {
+	expectOk,
+	makeHome,
+	providerTemplateAvailable,
+	removeHome,
+	sandboxEnv,
+	type TestHome,
+	uniqueTag,
+} from "./hermes-util.ts";
+
+const PLACE = "thing-1";
+const scratch = mkdtempSync(join(tmpdir(), "hermes-learning-"));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+const SKIP = providerTemplateAvailable() ? false : "not run: memory provider not mounted";
+
+type World = {
+	readonly home: TestHome;
+	readonly store: MemoryStore;
+	readonly settings: ReturnType<typeof settingsOn>;
+	backend: HermesBackend;
+	core: Core;
+	/** The server and its companions end and start again; the change log stays. */
+	restart(): Promise<void>;
+	close(): Promise<void>;
+};
+
+function start(name: string, mode: Mode = "like-hermes"): World {
+	const home = makeHome(scratch, name, { memory: "mnemosyne", embeddingsOff: true });
+	const open = () => hermesBackend({ profile: "default", env: sandboxEnv(home.root) });
+	const store = new MemoryStore();
+	const settings = settingsOn({ mode, profile: "default" });
+	store.saveSettings(PLACE, settings);
+	const backend = open();
+	const world: World = {
+		home,
+		store,
+		settings,
+		backend,
+		core: makeCore(store, backend),
+		restart: async () => {
+			await world.core.close();
+			await world.backend.close();
+			world.backend = open();
+			world.core = makeCore(store, world.backend);
+		},
+		close: async () => {
+			await world.backend.close();
+			removeHome(home);
+		},
+	};
+	return world;
+}
+
+let calls = 0;
+const call = (w: World, session: string, name: string, args: { [key: string]: Json }, origin: "agent" | "review") =>
+	w.core.providerCall(
+		changeCall(PLACE, w.settings, "1", `t${++calls}`, { session }),
+		`mnemosyne_${name}`,
+		args,
+		origin,
+	);
+const rows = (w: World) => [...w.store.changes.values()];
+
+/** What an agent of `session` finds, through the provider's own recall. */
+async function found(w: World, session: string, query: string): Promise<string> {
+	const answer = await call(w, session, "recall", { query, limit: 10 }, "agent");
+	assert.ok(answer.ok && answer.kind === "done", JSON.stringify(answer));
+	return JSON.stringify((answer.value as { results?: Json }).results ?? []);
+}
+
+/** A connection in the same provider session as `session`'s conversation, for writes the core doesn't make. */
+async function beside(w: World, session: string) {
+	// The name the core gives this session's conversation "1".
+	const conversation = `${session}/1`;
+	return expectOk(await w.backend.open({ place: PLACE, conversation, config: { profile: "default" } }), "open")
+		.connection;
+}
+
+describe("learning into the real memory provider", { skip: SKIP }, () => {
+	it("a review's memory saved in session A is recalled in session B", { timeout: 120_000 }, async () => {
+		const w = start("reach");
+		try {
+			const tag = uniqueTag();
+			const saved = await call(w, "session-a", "remember", { content: `heron ledger ${tag}` }, "review");
+			assert.ok(saved.ok && saved.kind === "done", JSON.stringify(saved));
+			assert.match(await found(w, "session-b", `heron ledger ${tag}`), new RegExp(`heron ledger ${tag}`));
+			const other = await beside(w, "session-c");
+			const section = expectOk(await other.memory.recall(`heron ledger ${tag}`), "recall");
+			assert.match(section.text, new RegExp(`heron ledger ${tag}`), "also recalled into a new session's prompt");
+			// What a review's look-first reads: the query alone, and each result's whole text.
+			const looked = await call(w, "session-d", "recall", { query: `heron ledger ${tag}` }, "review");
+			assert.ok(looked.ok && looked.kind === "done", JSON.stringify(looked));
+			const results = (looked.value as { results: Array<{ content: string }> }).results;
+			assert.ok(
+				results.some((result) => result.content === `heron ledger ${tag}`),
+				JSON.stringify(results),
+			);
+			// The control: a session's own entry, as the reviews were stored before, stays in its session.
+			expectOk(
+				await other.memory.call("mnemosyne_remember", { content: `egret ledger ${tag}` }, "agent"),
+				"remember without a scope",
+			);
+			assert.doesNotMatch(await found(w, "session-b", `egret ledger ${tag}`), new RegExp(`egret ledger ${tag}`));
+		} finally {
+			await w.close();
+		}
+	});
+
+	it("an agent says its scope; its update and forget wait and change nothing", { timeout: 120_000 }, async () => {
+		const w = start("agent-writes");
+		try {
+			const tag = uniqueTag();
+			const silent = await call(w, "session-a", "remember", { content: `stork ${tag}` }, "agent");
+			assert.ok(!silent.ok && silent.reason === "invalid", JSON.stringify(silent));
+			const saved = await call(w, "session-a", "remember", { content: `stork ${tag}`, scope: "global" }, "agent");
+			assert.ok(saved.ok && saved.kind === "done", JSON.stringify(saved));
+			const id = (saved.value as { memory_id: string }).memory_id;
+			for (const origin of ["agent", "review"] as const) {
+				for (const [name, args] of [
+					["update", { memory_id: id, content: "overwritten" }],
+					["forget", { memory_id: id }],
+					["remember", { content: `stork ${tag}`, scope: "global", valid_until: "2000-01-01" }],
+				] as const) {
+					const answer = await call(w, "session-a", name, args, origin);
+					assert.ok(answer.ok && answer.kind === "waiting", `${origin} ${name} ${JSON.stringify(answer)}`);
+				}
+			}
+			assert.match(await found(w, "session-b", `stork ${tag}`), new RegExp(`stork ${tag}`));
+		} finally {
+			await w.close();
+		}
+	});
+
+	it("Undo forgets the saved entry, also after a restart", { timeout: 120_000 }, async () => {
+		const w = start("undo");
+		try {
+			const tag = uniqueTag();
+			await call(w, "session-a", "remember", { content: `crane one ${tag}` }, "review");
+			const first = rows(w).at(-1)!;
+			await call(w, "session-a", "remember", { content: `ibis two ${tag}` }, "review");
+			const second = rows(w).at(-1)!;
+			assert.notEqual(first.reverse, null, "a new entry has Undo");
+			assert.notEqual(second.reverse, null);
+			const undone = await w.core.undo({ thing: PLACE, settings: w.settings }, first.id, "p");
+			assert.ok(undone.ok, JSON.stringify(undone));
+			assert.doesNotMatch(await found(w, "session-b", `crane one ${tag}`), new RegExp(`crane one ${tag}`));
+			assert.match(await found(w, "session-b", `ibis two ${tag}`), new RegExp(`ibis two ${tag}`));
+
+			await w.restart();
+			const later = await w.core.undo({ thing: PLACE, settings: w.settings }, second.id, "p");
+			assert.ok(later.ok, JSON.stringify(later));
+			assert.doesNotMatch(await found(w, "session-b", `ibis two ${tag}`), new RegExp(`ibis two ${tag}`));
+			assert.equal(w.store.changeById(second.id)!.status, "undone");
+		} finally {
+			await w.close();
+		}
+	});
+
+	it("an id that existed before gets no Undo, and its entry stays", { timeout: 120_000 }, async () => {
+		const w = start("existing");
+		try {
+			const tag = uniqueTag();
+			const hermes = await beside(w, "session-a");
+			const there = async (content: string) =>
+				expectOk(await hermes.memory.call("mnemosyne_remember", { content, scope: "global" }, "agent"), content)
+					.value as { memory_id: string };
+			// Made long enough ago, and made just before, in the same second.
+			const old = await there(`old swan ${tag}`);
+			await new Promise((resolve) => setTimeout(resolve, 3_000));
+			const justNow = await there(`new swan ${tag}`);
+			for (const [content, entry] of [
+				[`new swan ${tag}`, justNow],
+				[`old swan ${tag}`, old],
+			] as const) {
+				const saved = await call(w, "session-a", "remember", { content }, "review");
+				assert.ok(saved.ok && saved.kind === "done", JSON.stringify(saved));
+				assert.equal((saved.value as { memory_id: string }).memory_id, entry.memory_id, "an existing id");
+				const row = rows(w).at(-1)!;
+				assert.equal(row.reverse, null, `no Undo for ${content}`);
+				const undone = await w.core.undo({ thing: PLACE, settings: w.settings }, row.id);
+				assert.ok(!undone.ok && undone.reason === "unsupported", JSON.stringify(undone));
+				assert.match(await found(w, "session-b", content), new RegExp(content));
+			}
+			// The same text saved twice by the reviews themselves: the second has no Undo.
+			await call(w, "session-a", "remember", { content: `twice ${tag}` }, "review");
+			await call(w, "session-a", "remember", { content: `twice ${tag}` }, "review");
+			const [once, again] = rows(w).slice(-2);
+			assert.notEqual(once!.reverse, null);
+			assert.equal(again!.reverse, null);
+		} finally {
+			await w.close();
+		}
+	});
+
+	it("never deletes an entry changed since, and an approved remember has Undo", { timeout: 120_000 }, async () => {
+		const w = start("changed", "ask-first");
+		try {
+			const tag = uniqueTag();
+			const waiting = await call(w, "session-a", "remember", { content: `teal ${tag}` }, "review");
+			assert.ok(waiting.ok && waiting.kind === "waiting");
+			assert.doesNotMatch(await found(w, "session-b", `teal ${tag}`), new RegExp(`teal ${tag}`));
+			await w.core.approve({ thing: PLACE, settings: w.settings }, waiting.id, "p");
+			const row = w.store.changeById(waiting.id)!;
+			assert.notEqual(row.reverse, null, JSON.stringify(row));
+			const id = (row.after as { memory_id: string }).memory_id;
+			const hermes = await beside(w, "session-a");
+			expectOk(
+				await hermes.memory.call("mnemosyne_update", { memory_id: id, content: `teal changed ${tag}` }, "agent"),
+				"update",
+			);
+			const undone = await w.core.undo({ thing: PLACE, settings: w.settings }, row.id);
+			assert.ok(!undone.ok && undone.reason === "outdated", JSON.stringify(undone));
+			assert.match(await found(w, "session-b", `teal changed ${tag}`), new RegExp(`teal changed ${tag}`));
+		} finally {
+			await w.close();
+		}
+	});
+});

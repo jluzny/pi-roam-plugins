@@ -37,7 +37,90 @@ export function allowedProviderTools<T extends { name: string }>(
 	return tools.filter((tool) => allowed.has(tool.name));
 }
 
-/** A provider tool that only reads: a name ending in `_recall` runs unlogged, in every mode. */
-export function isRecallTool(name: string): boolean {
-	return name.endsWith("_recall");
+// What a provider tool does is told by its whole name, `<provider>_recall` or `<provider>_remember` with a provider
+// name without `_`. Anything else, `<provider>_shared_remember` too, is unclassified and waits (`decision.ts`).
+const RECALL = /^[A-Za-z0-9-]+_recall$/;
+const REMEMBER = /^[A-Za-z0-9-]+_remember$/;
+
+/** A provider tool that only reads: it runs unlogged, in every mode. */
+export const isRecallTool = (name: string): boolean => RECALL.test(name);
+
+/** The provider tool that adds a memory: the only one that can save without a person. */
+export const isRememberTool = (name: string): boolean => REMEMBER.test(name);
+
+/** The same provider's tool `<provider>_<verb>` beside its remember tool. */
+export const besideRemember = (remember: string, verb: "forget" | "get"): string => remember.replace(/remember$/, verb);
+
+const recordOf = (value: unknown): Record<string, unknown> =>
+	value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
+const propertiesOf = (parameters: Json): Record<string, unknown> => recordOf(recordOf(parameters).properties);
+
+/** Whether the tool's parameter schema has a field `name`. */
+export const declares = (parameters: Json, name: string): boolean => Object.hasOwn(propertiesOf(parameters), name);
+
+/** The argument a remember tool's parameter schema takes the text in. */
+export function textArgument(parameters: Json): string {
+	const schema = recordOf(parameters);
+	const properties = propertiesOf(parameters);
+	const keys = Object.keys(properties);
+	const required = Array.isArray(schema.required)
+		? schema.required.filter((key): key is string => typeof key === "string" && key in properties)
+		: [];
+	const order = [
+		...new Set([
+			...required,
+			...("content" in properties ? ["content"] : []),
+			...("text" in properties ? ["text"] : []),
+			...keys,
+		]),
+	];
+	const plain = (key: string): boolean => {
+		const property = recordOf(properties[key]);
+		return (property.type === undefined || property.type === "string") && property.enum === undefined;
+	};
+	return order.find(plain) ?? order.find((key) => recordOf(properties[key]).type === "string") ?? order[0] ?? "text";
+}
+
+/** The arguments of a remember that only add to, or describe, the new entry. */
+const ADDING = new Set([
+	"importance",
+	"source",
+	"scope",
+	"extract",
+	"extract_entities",
+	"metadata",
+	"veracity",
+	"tags",
+]);
+
+/**
+ * Whether a remember with `args` only adds: its text, arguments the schema declares and that are known to add, no
+ * expiry, and, where the provider has a scope, the whole profile (`global`). Mnemosyne answers an entry that has the
+ * same text already and updates it with what was sent: an expiry would hide it, another scope would narrow it.
+ */
+export function onlyAdds(args: Json, parameters: Json): boolean {
+	const sent = recordOf(args);
+	const field = textArgument(parameters);
+	const text = sent[field];
+	if (typeof text !== "string" || text.trim() === "") return false;
+	if (declares(parameters, "scope") && sent.scope !== "global") return false;
+	return Object.entries(sent).every(([name, value]) => {
+		if (name === field) return true;
+		if (name === "valid_until") return value === "" || value === null;
+		return ADDING.has(name) && declares(parameters, name);
+	});
+}
+
+/** A review's remember with the scope of the whole profile, where the provider's schema has one that takes it. */
+export function forWholeProfile(args: Json, parameters: Json): Json {
+	const scope = recordOf(propertiesOf(parameters).scope);
+	const takes = declares(parameters, "scope") && (!Array.isArray(scope.enum) || scope.enum.includes("global"));
+	return takes ? ({ ...recordOf(args), scope: "global" } as Json) : args;
+}
+
+/** Whether an agent's remember leaves out the scope the provider's schema asks about. */
+export function lacksScope(args: Json, parameters: Json): boolean {
+	const scope = recordOf(args).scope;
+	return declares(parameters, "scope") && (typeof scope !== "string" || scope === "");
 }

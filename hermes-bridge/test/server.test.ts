@@ -710,19 +710,8 @@ describe("the server facet", () => {
 			target: "memory",
 			changes: [{ do: "patch", old: "patched one", text: "base entry" }],
 		});
-		await setMode(ws, thing, ed, "like-hermes");
-		await workerAs(session, (remote, call) =>
-			remote.memoryChange(
-				{
-					conversation: "c1",
-					toolCall: "patch-direct",
-					origin: "agent",
-					target: "memory",
-					changes: [{ do: "patch", old: "base entry", text: "patched two" }],
-				},
-				call,
-			),
-		);
+		// Someone else changes the entry meanwhile (Hermes itself, say).
+		backend.inner.profile("appr").memory.memory[1] = "patched two";
 		assert.deepEqual(backend.inner.profile("appr").memory.memory, ["once only", "patched two"]);
 		await assert.rejects(
 			holdSettings(server, ed, ws, thing, context, async (ref, call) => {

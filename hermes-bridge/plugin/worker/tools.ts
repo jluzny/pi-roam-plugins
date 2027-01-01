@@ -19,6 +19,7 @@ import {
 	type WorkerOrigin,
 } from "../contract.ts";
 import { modeInstruction } from "../core/index.ts";
+import { declares, isRememberTool } from "../core/tools.ts";
 import type { Json, MemoryChange, SkillChange, Target } from "../interface.ts";
 import type { Offer } from "./offer.ts";
 import { callRemote } from "./remote.ts";
@@ -86,6 +87,26 @@ function modeNote(offer: Offer): string {
 	return line === undefined ? "" : ` ${line}`;
 }
 
+/** In Like Hermes, what a change tool's call saves by itself and what waits (`core/decision.ts`). */
+function likeNote(offer: Offer, waits: string): string {
+	return offer.mode === "like-hermes" ? ` In Like Hermes ${waits}` : "";
+}
+
+/** What `memory_call` says about the provider's remember tool: its scope, and what saves by itself. */
+function rememberNote(offer: Offer): string {
+	const remember = offer.providerTools.find((tool) => isRememberTool(tool.name));
+	const scoped = remember !== undefined && declares(remember.parameters, "scope");
+	const scope = scoped
+		? ` For \`${remember.name}\` always pass \`scope\`: "global" is recalled in every session of the profile, ` +
+			'"session" only in this conversation.'
+		: "";
+	const added =
+		remember === undefined
+			? "no call saves by itself"
+			: `only a new \`${remember.name}\`${scoped ? ' with scope "global"' : ""} and no expiry saves at once`;
+	return scope + likeNote(offer, `${added}; updating, forgetting and any other change waits for a person.`);
+}
+
 /** The tools the place's `offer` allows, in a fixed order. */
 export function toolsFor(offer: Offer): CodeModeTool[] {
 	if (offer.state !== "ready") return [];
@@ -129,7 +150,8 @@ function changeTool(kind: "skill" | "memory", offer: Offer): CodeModeTool {
 				"the skill's text or a `file` (`old` once replaced by `text`), `write-file` a file, or `remove-file` a " +
 				"file. All changes of one call are for one skill (its name in every change). Creating a skill that exists " +
 				"but is not chosen fails, and a skill marked read-only refuses every change. Answers `{ kind, id, message }`: `saved`, `waiting` for a person's approval, or " +
-				`\`rejected\`; \`message\` says what to tell the person.${modeNote(offer)}`,
+				`\`rejected\`; \`message\` says what to tell the person.${modeNote(offer)}` +
+				likeNote(offer, "removing a file or text, or a change that can't be undone, waits for a person."),
 			obj({ changes: described(arr(SkillChangeSchema), "The changes, all for one skill.") }),
 			async ({ changes }, api, context) => await callRemote("skillChange", { ...base(api), changes }, context),
 		);
@@ -140,7 +162,8 @@ function changeTool(kind: "skill" | "memory", offer: Offer): CodeModeTool {
 		`Changes one memory file of the profile (${files.map((file) => `\`${file}\``).join(" or ")}), all or ` +
 			"nothing: `add` an entry (`text`), `patch` an entry (`old` once replaced by `text`), or `remove` the one " +
 			"entry containing `old`. Answers `{ kind, id, message }`: `saved`, `waiting` for a person's approval, or " +
-			`\`rejected\`; \`message\` says what to tell the person.${modeNote(offer)}`,
+			`\`rejected\`; \`message\` says what to tell the person.${modeNote(offer)}` +
+			likeNote(offer, "an add saves at once; a patch or a removal waits for a person."),
 		obj({
 			target: described(files.length === 1 ? oneOf(files[0]!) : TargetSchema, "The memory file to change."),
 			changes: described(arr(MemoryChangeSchema), "The changes to the memory file."),
@@ -197,7 +220,8 @@ function memoryCallTool(offer: Offer): CodeModeTool {
 			`matching the tool's parameters). Allowed tools:\n${list}\n` +
 			'Answers `{ kind: "done", value }` with the tool\'s value, `{ kind: "waiting", id, message }` for a ' +
 			'person\'s approval, or `{ kind: "rejected", id, message }`.' +
-			modeNote(offer),
+			modeNote(offer) +
+			rememberNote(offer),
 		parameters: obj({
 			name: described(nameSchema, "One of the allowed provider tools listed in this tool's description."),
 			args: opt(described(JsonSchema, "The tool's arguments, a JSON object matching its parameters.")),

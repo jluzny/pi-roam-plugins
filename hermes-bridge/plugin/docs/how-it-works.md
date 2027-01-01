@@ -23,10 +23,10 @@ which runs inside Hermes. The plugin starts `hermes -p <profile> pi-roam-bridge`
 ## Settings
 
 - **Backend**: `hermes` connects the place to its profile; `off` disconnects it and starts nothing.
-- **Mode**: `ask-first` waits for a person's approval. `like-hermes` saves an agent's change at once (provider tools
-  run at once with no Undo; a review's memory rewrites and removals, and its provider tools other than `_remember` and
-  `_recall`, still wait). `manual` waits for approval as `ask-first` does, tells agents to change things only when a
-  person asks (an instruction, not a lock) and turns the automatic review off.
+- **Mode**: `ask-first` waits for a person's approval. `like-hermes` saves what takes nothing away at once and holds
+  the rest ([what saves and what waits](#what-saves-and-what-waits)). `manual` waits for approval as `ask-first` does,
+  tells agents to change things only when a person asks (an instruction, not a lock) and turns the automatic review
+  off.
 - **Profile**: the Hermes profile the place shares (the default profile, or one of its named profiles).
 - **Skills**: `all` shares the main profile's enabled skills plus the listed skills of other profiles; `listed` shares
   only the chosen ones. Two chosen skills can't share a name (under `all`, a name the main profile gets later is used
@@ -39,6 +39,47 @@ which runs inside Hermes. The plugin starts `hermes -p <profile> pi-roam-bridge`
 
 Where "Inherit things" is off, **Enable here** on the inherited setting doesn't turn Hermes on, for people either:
 make a setting at that place instead (enable the Pi server's machine there too).
+
+## What saves and what waits
+
+In `ask-first` and `manual` every write waits; only a recall runs. In `like-hermes` the table is the same for an agent
+and for a review (`/refine` and the automatic one); `/learn` is an agent's skill change.
+
+| Write | Saves at once | Waits for a person |
+| --- | --- | --- |
+| Memory file | `add` (Undo) | `patch`, `remove`, and a batch that has one |
+| Skill | `create` with its files; `patch` that keeps text; `write-file` of a new or non-empty file (Undo for all) | `remove-file`; a change that leaves a file empty, patches text to nothing or can't be undone |
+| Provider `<name>_recall` | runs, unlogged | |
+| Provider `<name>_remember` | with only its text and arguments that add, no expiry and, where it has a scope, `global` | anything else: `scope: session`, `valid_until`, an argument not known |
+| Every other provider tool | | update, forget, batch, shared remember, and any the plugin doesn't know |
+
+So **a script under `scripts/` saves without approval** in `like-hermes`, new or rewritten, and so does a rewrite of a
+whole support file. Skills are never deleted by this plugin: there is no such tool. Undo of a created skill archives it.
+A review's new skill is also handed to Hermes's curator (`adopt`), which may later age it.
+
+An approved change runs as it was asked for; only a review's remember that already waited without a scope gets
+`global` when it is approved. `<name>` has no `_` in it, so `<name>_shared_remember` is not the
+provider's remember.
+
+## What a saved memory reaches
+
+A provider such as Mnemosyne keeps a memory for one conversation unless its scope says otherwise. A review's remember
+is stored with `scope: global` where the tool's parameters have a scope, so every session of the profile recalls it. An
+agent's remember has to name its scope; one without it is refused.
+
+Before it adds, a review searches the provider's memory for the text. The same text is not added. Similar entries are
+shown to the model first, which adds only if none says it. This uses the provider's recall also where the place doesn't
+allow it to agents. A provider without recall is not searched.
+
+## Undo of a provider memory
+
+Undo deletes by id, in the same profile, and only an entry this save made. A provider that has the same text already
+answers the old id, so the plugin asks the provider about the entry before it offers Undo: it must have been created
+after the call started and not be renewed since. To tell that apart, a remember waits for the next full second (at most
+one). There is no Undo when the provider has no `<name>_get` and `<name>_forget` that take a `memory_id`, when the id
+was answered before, or when anything can't be read. Undo deletes nothing when the entry's text has changed, and counts
+an entry that is gone as undone. It works after a restart. It removes the entry, not what the provider derived from it
+elsewhere (a summary it has made since, say).
 
 ## Agents setting it up
 

@@ -27,7 +27,9 @@ import { callRemote } from "../remote.ts";
 import { buildReviewMessage, cutMiddle } from "./input.ts";
 import { REVIEW_SYSTEM_PROMPT } from "./prompt.ts";
 import {
+	checkedKey,
 	executeReviewTool,
+	type Looked,
 	REVIEW_TOOLS,
 	type ReviewChange,
 	type ReviewSetup,
@@ -190,6 +192,14 @@ export const Review = defineTask<ReviewInput, ReviewState, null, object>({
 								setup,
 								reads,
 								context: guard,
+								once: async (run) => {
+									const key = `${stepKey(step)}.look.${index + 1}`;
+									const kept = (await runtime.memo(key, context)) as unknown as Looked | undefined;
+									if (kept !== undefined) return kept;
+									const looked = await run();
+									await runtime.memo(key, looked as unknown as JsonValue, context);
+									return looked;
+								},
 							}),
 							guard,
 						);
@@ -504,6 +514,8 @@ function applyResults(
 		const result = results[index];
 		if (result === undefined) continue;
 		if (call.name === "skill_read" && result.ok) reads.add(readKeyOf(call));
+		// Only from here, a finished step: within one step the model has not seen the similar entries yet.
+		if (result.checked !== undefined) reads.add(checkedKey(result.checked));
 		if (result.change !== undefined) changes.push(result.change);
 		if (result.saved === true) handled = true;
 	}

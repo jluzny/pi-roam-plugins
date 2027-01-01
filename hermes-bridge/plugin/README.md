@@ -60,9 +60,10 @@ To update, pull the clone, copy the companion again and apply the change in Pi.
 The modes:
 
 - **Ask first:** changes to memory and skills wait for your approval. Recall runs without asking.
-- **Like Hermes:** changes are saved at once. Changes to the text of memory and skills can be undone; the memory
-  provider's tools (such as remember, update and forget) run at once and **have no Undo**. A review's rewrites and
-  removals of memory, and its provider tools other than remember and recall, still wait for you.
+- **Like Hermes:** what is only added is saved at once, for agents and reviews alike: a new memory, a new skill, new or
+  changed skill text and files (**scripts too**). Changing or removing memory, removing or emptying a skill file,
+  deleting skill text, and any memory provider tool other than remember and recall wait for you. Skill changes and
+  added memory have Undo; a new provider memory only when the provider can show that it was really new.
 - **Manual:** changes wait for approval as in **Ask first**, and there is no automatic review. Agents are also told to
   change things only when you ask; that is an instruction to them, not a lock.
 
@@ -73,6 +74,8 @@ setting, or show a disabled one again, which can leave a looser one in effect. T
 
 ## Good to know
 
+- **What a review learns is for the whole profile.** A memory a review saves is recalled in later sessions, Hermes's
+  included. Before adding one it looks at what memory already has and skips what is known.
 - **It is not a security boundary.** An agent with a shell or file tools can read and change the profile's files
   directly. Approval, checks, history and read-only cover only changes made through this plugin.
 - **The review model limit:** a session can only use a model it already uses (its own, or one of a conversation or

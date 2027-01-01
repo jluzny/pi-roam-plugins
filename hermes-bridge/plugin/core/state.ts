@@ -315,6 +315,22 @@ export function planSkillFiles(
 	return { ok: true, after, reverse: ordered };
 }
 
+/**
+ * Whether a skill change takes something away: it removes a file, leaves a file that had text empty, or changes an
+ * existing skill in a way that can't be undone (text patched away). A new skill takes nothing away.
+ */
+export function takesAway(
+	changes: readonly SkillChange[],
+	pre: { readonly [path: string]: string | null },
+	after: { readonly [path: string]: string | null },
+	reverse: readonly SkillChange[] | null,
+): boolean {
+	if (changes.some((change) => change.do === "remove-file")) return true;
+	if (changes.some((change) => change.do === "create")) return false;
+	if (reverse === null) return true;
+	return Object.keys(after).some((path) => (pre[path] ?? "").trim() !== "" && (after[path] ?? "").trim() === "");
+}
+
 /** The state just before a skill change: `after` undone by its stored `reverse`; undefined when there is none. */
 export function reversedState(after: Snapshot, reverse: Json | null): SkillState | undefined {
 	if (reverse === null || !isSkillState(after)) return undefined;

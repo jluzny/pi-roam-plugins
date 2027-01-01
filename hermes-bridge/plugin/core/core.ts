@@ -47,6 +47,7 @@ import {
 import { decideChange } from "./decision.ts";
 import { buildPromptSection, buildReviewText, loadingLine, recallSection } from "./prompt.ts";
 import { type ProtectedSkill, protectedByFolder, protectedByName, readOnlyText } from "./readonly.ts";
+import { entryOf, nextSecond, provenNew, type Remembered, storedId } from "./remember.ts";
 import { mergeSettings } from "./settings.ts";
 import {
 	chosenEntries,
@@ -76,11 +77,22 @@ import {
 	type Snapshot,
 	skillFilesState,
 	snapshotMatches,
+	takesAway,
 	touchedFile,
 	touchedFiles,
 } from "./state.ts";
 import { checkJsonText, checkText } from "./text.ts";
-import { allowedProviderTools, type ProviderTool } from "./tools.ts";
+import {
+	allowedProviderTools,
+	besideRemember,
+	declares,
+	forWholeProfile,
+	isRecallTool,
+	isRememberTool,
+	lacksScope,
+	type ProviderTool,
+	textArgument,
+} from "./tools.ts";
 
 /** The settings a place starts with when its store has no row (same values as `DEFAULT_SETTINGS` in `contract.ts`). */
 export const CORE_DEFAULTS: Settings = {
@@ -158,6 +170,7 @@ export type ReviewAnswer =
 			text: string;
 			files: Target[];
 			remember: string | null;
+			recall: string | null;
 	  }
 	| Failure;
 export type ChangeAnswer = { ok: true; kind: "saved" | "waiting" | "rejected"; id: string } | Failure;
@@ -201,6 +214,8 @@ type Loading = {
 };
 type ForwardResult = { ok: true; result: Json } | { ok: false; failure: Failure };
 type Failed = { ok: false; failure: Failure };
+/** What the Undo of a remember needs, taken before the call (`beforeRemember`). */
+type Remembering = { conn: Conn; get: string; forget: string; content: string; since: number };
 type RowState = { kind: "memory"; entries: string[] } | { kind: "skill"; state: SkillState };
 
 const TIMEOUT: unique symbol = Symbol("timeout");
@@ -818,9 +833,15 @@ export class Core {
 		if (!main.ok) return main;
 		const files = [...main.info.abilities.files];
 		let remember: string | null = null;
-		if (files.length === 0 && main.info.abilities.providerTools) {
-			const tools = await this.allowedTools(main, settings.providerTools);
-			if (tools.ok) remember = tools.tools.find((tool) => tool.name.endsWith("_remember"))?.name ?? null;
+		let recall: string | null = null;
+		if (main.info.abilities.providerTools) {
+			const tools = await this.allTools(main);
+			if (tools.ok) {
+				// A review looks for what is known before it saves, whatever the agents may call.
+				recall = tools.tools.find((tool) => isRecallTool(tool.name))?.name ?? null;
+				const allowed = allowedProviderTools(tools.tools, settings.providerTools);
+				if (files.length === 0) remember = allowed.find((tool) => isRememberTool(tool.name))?.name ?? null;
+			}
 		}
 		const changes = (await this.store.listChanges(call.thing)).filter(
 			(change) => change.session === call.session && change.conversation === call.conversation,
@@ -836,7 +857,8 @@ export class Core {
 			userEntries: gathered.data.user,
 			changes,
 		});
-		return { ok: true, automatic: settings.mode !== "manual", model: settings.reviewModel, text, files, remember };
+		const automatic = settings.mode !== "manual";
+		return { ok: true, automatic, model: settings.reviewModel, text, files, remember, recall };
 	}
 
 	/** Session search on the main profile. */
@@ -1106,7 +1128,8 @@ export class Core {
 				);
 				return failed ? planned.failure : failure("not-found", "the settings thing was removed.");
 			}
-			const wait = decideChange({ part: "skills", mode: settings.mode, origin }) === "wait";
+			const { removes } = planned;
+			const wait = decideChange({ part: "skills", mode: settings.mode, origin, removes }) === "wait";
 			return (await this.startChange(
 				this.newRow(call, {
 					key,
@@ -1188,12 +1211,13 @@ export class Core {
 		name: string,
 		changes: SkillChange[],
 		isCreate: boolean,
-	): Promise<{ ok: true; after: SkillState; reverse: Json | null; folder: string | null } | Failed> {
+	): Promise<{ ok: true; after: SkillState; reverse: Json | null; folder: string | null; removes: boolean } | Failed> {
 		if (isCreate) {
 			const planned = planSkillFiles({}, changes);
 			if (!planned.ok) return planned;
 			const after: SkillState = { ...skillFilesState(name, planned.after), existence: "present" };
-			return { ok: true, after, reverse: { mark: "archive", name } satisfies SkillMark, folder: null };
+			const removes = takesAway(changes, {}, planned.after, planned.reverse);
+			return { ok: true, after, reverse: { mark: "archive", name } satisfies SkillMark, folder: null, removes };
 		}
 		for (const change of changes) {
 			if (touchedFile(change) === null) {
@@ -1223,17 +1247,25 @@ export class Core {
 		const planned = planSkillFiles(pre, changes);
 		if (!planned.ok) return planned;
 		const reverse: SkillChangesForward | null = planned.reverse === null ? null : { changes: planned.reverse };
-		return { ok: true, after: skillFilesState(name, planned.after), reverse, folder: root.folder ?? null };
+		const after = skillFilesState(name, planned.after);
+		const removes = takesAway(changes, pre, planned.after, planned.reverse);
+		return { ok: true, after, reverse, folder: root.folder ?? null, removes };
 	}
 
-	/** Calls one allowed provider tool: `_recall` unlogged; others by the table (waiting or saved, no Undo). */
+	/**
+	 * Calls one allowed provider tool: `_recall` unlogged (a review also one that isn't allowed to agents), others by
+	 * the table (waiting or saved). A review's remember is stored for the whole profile; an agent's says its scope.
+	 */
 	async providerCall(call: ChangeCall, name: string, args: Json, origin: WorkerOrigin): Promise<CallAnswer> {
 		return this.serial(call.thing, async (): Promise<CallAnswer> => {
 			const key = changeKey(call.session, call.conversation, call.toolCall);
-			const forward: ProviderForward = { name, args };
 			const existing = await this.store.changeByKey(key);
 			if (existing !== undefined) {
-				if (existing.part !== "provider" || !sameJson(existing.forward, forward)) {
+				// A review's stored arguments carry the scope added below.
+				const sent: ProviderForward = { name, args };
+				const added: ProviderForward = { name, args: { ...(args as object), scope: "global" } as Json };
+				const same = sameJson(existing.forward, sent) || (origin === "review" && sameJson(existing.forward, added));
+				if (existing.part !== "provider" || !same) {
 					return failure("invalid", "This tool call id was already used for a different change.");
 				}
 				return (await this.repeat(existing)) as CallAnswer;
@@ -1247,12 +1279,15 @@ export class Core {
 			if (!conn.info.abilities.providerTools) {
 				return failure("unsupported", "This profile has no memory provider tools.");
 			}
-			const tools = await this.allowedTools(conn, settings.providerTools);
+			const tools = await this.allTools(conn);
 			if (!tools.ok) return tools;
-			if (!tools.tools.some((tool) => tool.name === name)) {
+			const reads = origin === "review" && isRecallTool(name);
+			const offered = reads ? tools.tools : allowedProviderTools(tools.tools, settings.providerTools);
+			const tool = offered.find((each) => each.name === name);
+			if (tool === undefined) {
 				return failure("refused", `provider tool "${name}" is not allowed for this place`);
 			}
-			if (name.endsWith("_recall")) {
+			if (isRecallTool(name)) {
 				try {
 					const result = await conn.connection.memory.call(name, args, origin);
 					return result.ok ? { ok: true, kind: "done", value: result.value } : result;
@@ -1260,9 +1295,20 @@ export class Core {
 					return failure("refused", `provider call failed: ${messageOf(error)}`);
 				}
 			}
+			const { parameters } = tool;
+			if (isRememberTool(name) && origin === "agent" && lacksScope(args, parameters)) {
+				return failure(
+					"invalid",
+					`Say the scope of "${name}": "global" is recalled in every session of the profile, "session" only in ` +
+						"this conversation.",
+				);
+			}
 			const finding = checkJsonText(args);
 			if (finding !== undefined) return failure("refused", `Refused: ${finding.reason}.`);
-			const wait = decideChange({ part: "provider", mode: settings.mode, origin, tool: name }) === "wait";
+			const whole = origin === "review" && isRememberTool(name);
+			const forward: ProviderForward = { name, args: whole ? forWholeProfile(args, parameters) : args };
+			const asked = { part: "provider", mode: settings.mode, origin, tool: name, parameters } as const;
+			const wait = decideChange({ ...asked, args: forward.args }) === "wait";
 			return (await this.startChange(
 				this.newRow(call, {
 					key,
@@ -1304,7 +1350,7 @@ export class Core {
 					}
 					if (check.row.kind === "memory") memoryEntries = check.row.entries;
 				}
-				let plannedFields: Partial<Pick<Change, "reverse" | "after">> = {};
+				let plannedFields: Partial<Pick<Change, "reverse" | "after" | "forward">> = await this.wholeProfile(change);
 				if (memoryEntries !== undefined) {
 					const forward = shapeOf<MemoryForward>(change.forward);
 					const planned = planMemory(forward.target, memoryEntries, forward.changes);
@@ -1411,8 +1457,12 @@ export class Core {
 		});
 	}
 
-	/** The state an Undo should leave: the original's pre-state, or archived for a created skill. */
-	private undoAfter(original: Change): Snapshot | undefined {
+	/**
+	 * The state an Undo should leave: the original's pre-state, archived for a created skill; for a saved remember the
+	 * entry it will delete.
+	 */
+	private undoAfter(original: Change): Snapshot | Remembered | undefined {
+		if (original.part === "provider") return (original.after as unknown as Remembered | null) ?? undefined;
 		const after = original.after as Snapshot | null;
 		if (after === null) return undefined;
 		if (isMemoryState(after)) return memorySwapped(after);
@@ -1484,6 +1534,7 @@ export class Core {
 	): Promise<{ ok: true; action: "done" | "apply" | "outdated" } | Failed> {
 		const conn = await this.openFor(undoRow.thing, undoRow.session, undoRow.conversation, undoRow.profile);
 		if (!conn.ok) return { ok: false, failure: conn };
+		if (original.part === "provider") return await this.undoRemember(conn, original.after as unknown as Remembered);
 		const after = original.after as Snapshot | null;
 		const undoAfter = undoRow.after as Snapshot | null;
 		if (after === null || undoAfter === null) return { ok: true, action: "outdated" };
@@ -1514,6 +1565,26 @@ export class Core {
 		return { ok: true, action: this.rowMatches(row, after, "after") ? "apply" : "outdated" };
 	}
 
+	/** What Undo of a remember does: delete the entry only while it still holds the saved text. */
+	private async undoRemember(
+		conn: Conn,
+		kept: Remembered,
+	): Promise<{ ok: true; action: "done" | "apply" | "outdated" } | Failed> {
+		let read: Result<{ value: Json }>;
+		try {
+			read = await conn.connection.memory.call(kept.get, { memory_id: kept.memory_id }, "person");
+		} catch (error) {
+			return { ok: false, failure: failure("refused", `memory read failed: ${messageOf(error)}`) };
+		}
+		if (!read.ok) return { ok: false, failure: read };
+		const entry = entryOf(read.value);
+		if (entry === "gone") return { ok: true, action: "done" };
+		if (entry === null) {
+			return { ok: false, failure: failure("refused", "the memory provider's entry could not be read") };
+		}
+		return { ok: true, action: entry.content === kept.content ? "apply" : "outdated" };
+	}
+
 	private async undoOutcome(original: Change, undoRow: Change, recovery: boolean): Promise<Result<{ id?: string }>> {
 		const decision = await this.undoAction(original, undoRow, recovery);
 		if (!decision.ok) return await this.failUndo(undoRow, decision.failure);
@@ -1523,6 +1594,12 @@ export class Core {
 		if (decision.action === "done") return await this.finishUndo(original, undoRow);
 		const applied = await this.callForward(undoRow);
 		if (!applied.ok) return await this.failUndo(undoRow, applied.failure);
+		if (
+			original.part === "provider" &&
+			(applied.result as { value?: { status?: Json } }).value?.status !== "deleted"
+		) {
+			return await this.failUndo(undoRow, failure("refused", "the memory provider did not delete the entry"));
+		}
 		return await this.finishUndo(original, undoRow);
 	}
 
@@ -1680,6 +1757,7 @@ export class Core {
 	}
 
 	private async performAndStore(change: Change): Promise<Json> {
+		const remembering = await this.beforeRemember(change);
 		const outcome = await this.callForward(change);
 		if (!outcome.ok) {
 			const status = outcome.failure.reason === "uncertain" ? "uncertain" : "failed";
@@ -1687,8 +1765,71 @@ export class Core {
 			if (!(await this.store.claimChange(next, change.status))) return await this.unpersisted(change);
 			return outcome.failure;
 		}
-		if ((await this.markSaved(change, outcome.result)) === undefined) return await this.unpersisted(change);
+		const undo = remembering === undefined ? {} : await this.rememberUndo(change, remembering, outcome.result);
+		if ((await this.markSaved(change, outcome.result, undo)) === undefined) return await this.unpersisted(change);
 		return outcome.result;
+	}
+
+	/** A review's remember that waits from before it was stored for the whole profile: with that scope now. */
+	private async wholeProfile(change: Change): Promise<Partial<Pick<Change, "forward">>> {
+		if (change.part !== "provider" || change.origin !== "review") return {};
+		const { name, args } = shapeOf<ProviderForward>(change.forward);
+		if (!isRememberTool(name)) return {};
+		const conn = await this.openFor(change.thing, change.session, change.conversation, change.profile);
+		if (!conn.ok) return {};
+		const tools = await this.allTools(conn);
+		const tool = tools.ok ? tools.tools.find((each) => each.name === name) : undefined;
+		if (tool === undefined) return {};
+		const forward: ProviderForward = { name, args: forWholeProfile(args, tool.parameters) };
+		return { forward };
+	}
+
+	/**
+	 * Before a remember, what its Undo will need, and a second of its own (`remember.ts`). `undefined`, so no Undo:
+	 * another call, or a provider that can't read and delete an entry by its id.
+	 */
+	private async beforeRemember(change: Change): Promise<Remembering | undefined> {
+		if (change.part !== "provider" || change.key.startsWith("undo/")) return undefined;
+		const { name, args } = shapeOf<ProviderForward>(change.forward);
+		if (!isRememberTool(name)) return undefined;
+		const conn = await this.openFor(change.thing, change.session, change.conversation, change.profile);
+		if (!conn.ok) return undefined;
+		const tools = await this.allTools(conn);
+		if (!tools.ok) return undefined;
+		const get = besideRemember(name, "get");
+		const forget = besideRemember(name, "forget");
+		const byId = (wanted: string) =>
+			tools.tools.some((tool) => tool.name === wanted && declares(tool.parameters, "memory_id"));
+		const remember = tools.tools.find((tool) => tool.name === name);
+		if (remember === undefined || !byId(get) || !byId(forget)) return undefined;
+		const content = (args as { [key: string]: Json } | null)?.[textArgument(remember.parameters)];
+		if (typeof content !== "string") return undefined;
+		return { conn, get, forget, content, since: await nextSecond() };
+	}
+
+	/** The Undo of a remember that answered `result`: only when the entry is proved to be the one this call made. */
+	private async rememberUndo(
+		change: Change,
+		remembering: Remembering,
+		result: Json,
+	): Promise<Partial<Pick<Change, "reverse" | "after">>> {
+		const { conn, get, forget, content, since } = remembering;
+		const idOf = (answer: Json | null) => storedId((answer as { value?: Json } | null)?.value);
+		const id = idOf(result);
+		if (id === null) return {};
+		const earlier = await this.store.listChanges(change.thing);
+		if (earlier.some((row) => row.id !== change.id && row.profile === change.profile && idOf(row.result) === id)) {
+			return {};
+		}
+		try {
+			const read = await conn.connection.memory.call(get, { memory_id: id }, change.origin);
+			if (!read.ok || !provenNew(read.value, content, since)) return {};
+		} catch {
+			return {};
+		}
+		const reverse: ProviderForward = { name: forget, args: { memory_id: id } };
+		const after: Remembered = { get, memory_id: id, content };
+		return { reverse, after };
 	}
 
 	/** Calls the backend operation of `change.forward`; returns the answer to store and hand back. */

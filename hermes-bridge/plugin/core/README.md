@@ -8,10 +8,12 @@ Backend-independent rules from `../docs/design.md` §2 and §4, and one `Core` c
 
 - `text.ts` — `TEXT_PATTERNS` (15 patterns, a reason each), `checkText`, `checkJsonText` (all strings in a JSON value).
 - `tools.ts` — `providerPrefix`, `allowedProviderTools` (`null` = the four defaults `<provider>_remember`, `_recall`,
-  `_update`, `_forget` that exist; an array = exactly the listed names that exist), `isRecallTool` (`_recall`).
-- `decision.ts` — `decideChange`: the "what saves and what waits" table for `agent` and `review` calls (a review's
-  memory `patch`/`remove` and its provider tools other than `_recall`/`_remember` wait even in `like-hermes`; in
-  `ask-first`/`manual` a review's memory `add` and `_remember` wait too); `modeInstruction(mode)` (manual note).
+  `_update`, `_forget` that exist; an array = exactly the listed names that exist), `isRecallTool`, `isRememberTool`
+  (the whole name `<provider>_recall`/`_remember`), and what a remember's parameter schema says: the text's argument,
+  whether a call only adds, the scope a review gets and an agent has to name.
+- `decision.ts` — `decideChange`: the "what saves and what waits" table (`../docs/how-it-works.md`), the same for
+  `agent` and `review`; `modeInstruction(mode)` (manual note).
+- `remember.ts` — whether a saved remember's entry is proved new, and so can have an Undo.
 - `skills.ts` — `settingsProblem`, `chosenEntries`, `chosenProblem`, `chosenSkills` (`all` = main profile's enabled
   skills; `listed` resolves per profile and marks `missing`/`archived`/`disabled`; duplicate names are refused),
   `usableSkills`, `classifySkill` (`disabled` is a state of `Skill`; any unknown state is treated as `disabled`),
@@ -98,8 +100,9 @@ is `""`.
   saved and sets `Change.reason` to the failure's reason. Every finished row (`saved`, `rejected`, `failed`,
   `undone`, and the Undo row's `saved`) persists its `result`, and repeated/finished answers come from `result`.
 - **`after` snapshots:** memory changes store only the touched entries (`before`/`after` pairs); skill changes store
-  the touched files' whole contents (a create also stores `existence: "present"`); provider calls store `after: null`.
-  A reverse that cannot apply exactly once is stored as `reverse: null` (no Undo).
+  the touched files' whole contents (a create also stores `existence: "present"`). A provider call stores `after: null`,
+  but for a remember with Undo: `{ get, memory_id, content }`, with the forget call as its `reverse`.
+  A reverse that cannot apply exactly once is stored as `reverse: null` (no Undo), and such a skill change waits.
 - **Repeated key, `running`/`uncertain`:** look first. Memory compares only the touched entries: the `after` side
   holds -> `saved` with its result; the `before` side holds (e.g. other entries changed meanwhile) -> run the forward
   once; touched entries match neither -> `uncertain`. Skill patch and whole-file changes compare the stored whole-file
@@ -125,6 +128,8 @@ is `""`.
   saved without a backend call and with no Undo). `running`/`uncertain` (and Undo rows) settle by the shared
   look-first rule. Returns the stored result or Failure.
 - `reject(place, id, by?)` — `waiting` -> `rejected` (result stored), idempotent for `rejected`, refused otherwise.
+- Undo of a remember reads the entry by id first: its text unchanged -> forget; gone -> `undone` without a call;
+  changed -> `outdated`.
 - `undo(place, id, by?)` — creates the Undo row (`undo/<id>`, `origin: "person"`, `after` = the swapped touched
   entries for memory, the pre-state snapshot for skill files, `{ name, existence: "archived" }` for a created skill).
   Fresh Undo checks the new text only: a memory add/patch requires its exact new entry present, a memory remove

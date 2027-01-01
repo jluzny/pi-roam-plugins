@@ -249,8 +249,10 @@ describe("review rules on the core", () => {
 				release = resolve;
 			});
 			let first = true;
+			const looks = (key: string) => key.endsWith("/recall");
 			const hold = async () => {
-				if (!first) return;
+				// The look for what is known comes first; the gate holds the change.
+				if (!first || (entry.gate === "providerCall" && looks(world.standin.toolCalls.at(-1)!))) return;
 				first = false;
 				reached();
 				await held;
@@ -265,8 +267,12 @@ describe("review rules on the core", () => {
 			const notes = await waitForNote(world, context);
 			world.standin.gates[entry.gate] = undefined;
 			// The call was made twice with the same key; the core answered the stored result the second time.
-			assert.equal(world.standin.toolCalls.length, 2, `${entry.name}: two calls, one key`);
-			assert.equal(world.standin.toolCalls[0], world.standin.toolCalls[1]);
+			const changed = world.standin.toolCalls.filter((key) => !looks(key));
+			assert.equal(changed.length, 2, `${entry.name}: two calls, one key`);
+			assert.equal(changed[0], changed[1]);
+			// The replayed step reuses what it looked up: looking again would find its own new entry and call it known.
+			const looked = world.standin.toolCalls.length - changed.length;
+			assert.equal(looked, entry.file === "skills" ? 0 : 1, `${entry.name}: one look`);
 			const rows = world.standin.store.listChanges(world.standin.thing);
 			assert.equal(rows.length, 1, `${entry.name}: one change row`);
 			assert.equal(rows[0]!.status, "saved");

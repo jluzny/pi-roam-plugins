@@ -19,7 +19,7 @@ bots, schedulers, kanban.
 | 5 | Public Hermes interfaces only, except two internal imports for memory. |
 | 6 | Memory goes through Hermes's own memory interface, whichever provider the profile uses. No provider adapter. Lost, and accepted: ranking by project, protection from the provider's cleanup, "change only our own facts". |
 | 7 | Backend is chosen per place: Off or Hermes. **Never a fallback** from one to the other. |
-| 8 | Default mode is "Ask first". "Like Hermes" saves without asking (section 4 says what still waits). "Manual" waits as "Ask first" does, tells the agent to change things only on request and runs no automatic review. |
+| 8 | Default mode is "Ask first". "Like Hermes" saves without asking what takes nothing away (how it works has the table). "Manual" waits as "Ask first" does, tells the agent to change things only on request and runs no automatic review. |
 | 9 | Each place chooses its skills in the settings. Nothing is chosen at first, and no skill or profile name is ever in the code. |
 | 10 | A place has one main profile, for memory and new skills. Chosen skills may also come from other profiles, and changes to them go back to their own profile. |
 | 11 | Left out: curation screens, skill merging, timeline, import/export, a second package. |
@@ -39,8 +39,10 @@ settings per place, log of changes.
 
 - The prompt section is read once per conversation and then stays fixed.
 - Undo sends the reverse change; it needs no operation of its own. Before overwriting or removing a file the core reads it.
-- An unattended review may only `add` to memory. Its `patch` and `remove` wait for approval, in every mode. In "Ask first" its `add`
-  waits too, like everything else.
+- In "Like Hermes" only what takes nothing away saves without a person, for agents and reviews alike: an added memory, a
+  new or changed skill text or file, a provider's `_remember`. A `patch` or `remove` of memory, a removed or emptied skill
+  file, a change that can't be undone and every other provider tool but `_recall` wait; so does anything unclassified.
+  The exact table is in [how it works](how-it-works.md#what-saves-and-what-waits). In "Ask first" everything waits.
 - A review uses the conversation's model, or the one a person chose for reviews in the settings. A session's worker
   holds only the models the session's settings name (the providers plugin, `models-in-use.ts`), and no public call gets
   another: `TypedModels` gives image and classifier models only, and a request's auth is bound to a definition only the
@@ -197,7 +199,7 @@ through that profile's companion, with Hermes's locks and checks. The same rules
   that uses the skill.
 - Hermes doesn't know that a change comes from our review, so it skips the safety scan it runs on its own review's changes.
   In its place the core checks the text of every change, scripts included, and refuses what the check finds.
-- In "Like Hermes", a review's changes to files under `scripts/` save without approval, like any other skill change. The
+- In "Like Hermes", changes to files under `scripts/` save without approval, like any other skill change. The
   notice names each changed script and offers Undo, and the log keeps the old and new text. "Ask first" is unchanged: they wait.
 - The review is told to keep project facts, names and data out of skills: they would end up in other projects.
 
@@ -371,7 +373,7 @@ What a backend without Hermes would need, and what covers it. A row without cove
 | Skill list in the prompt, choice per place | core, from `skills.list` |
 | Running a skill's scripts | `folder` of `skills.read`, and the agent's own shell |
 | Review triggers, 16 steps, read before change | core |
-| Unattended review only adds memories | core, with `origin` |
+| Only additions save without a person | core (`decision.ts`) |
 | Approval, Undo, history | core |
 | Usage counts | `skills.read`, `skills.change` count; `skills.list` shows |
 | Ageing | `skills.maintain`, `adopt` |

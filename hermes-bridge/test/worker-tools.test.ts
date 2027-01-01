@@ -229,7 +229,7 @@ describe("the Hermes bridge's tools on a worker", () => {
 		});
 		assert.equal((await changesOf(world)).length, 0);
 
-		// A remember saves in Like Hermes, logged, with no Undo.
+		// A remember saves in Like Hermes, logged; no Undo from a provider that gives no entry id.
 		const remembered = await runScript(
 			world,
 			'return { r: await tools.hermes_bridge.memory_call({ name: "memory_remember", args: { text: "The user likes coffee." } }) };',
@@ -283,12 +283,10 @@ describe("the Hermes bridge's tools on a worker", () => {
 			'return { r: await tools.hermes_bridge.memory_call({ name: "memory_shared_remember", args: { text: "Shared fact." } }) };',
 			context,
 		);
+		// Not the profile's own remember: unclassified, so it waits in Like Hermes too.
 		assert.equal(shared.result.isError, false, shared.result.text);
-		assert.deepEqual((shared.value as { r: unknown }).r, {
-			kind: "done",
-			value: { shared: "Shared fact." },
-		});
-		assert.ok(custom.backend.inner.profile("main").sharedFacts.includes("Shared fact."));
+		assert.equal((shared.value as { r: { kind: string } }).r.kind, "waiting");
+		assert.ok(!custom.backend.inner.profile("main").sharedFacts.includes("Shared fact."));
 	});
 
 	it("history_search searches the profile's sessions", async () => {

@@ -1,10 +1,14 @@
 // The review's tools: `skill_read`, `skill_change` and `memory_add` (add only; memory file or `_remember` provider).
 // Calls go through `callRemote` with origin "review" and the review step's tool key; a rejected call returns `rejected`.
+// Where the profile has a provider with recall, `memory_add` first looks for what is known: a text memory already has
+// is not added, and similar entries are shown before the same text can be added.
 
 import type { Context } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { isRememberTool, textArgument } from "../../core/tools.ts";
 import type { Json, Reason, SkillChange, Target } from "../../interface.ts";
 import { callRemote } from "../remote.ts";
+import { cutMiddle } from "./input.ts";
 
 export type ReviewSetup = {
 	readonly automatic: boolean;
@@ -13,6 +17,8 @@ export type ReviewSetup = {
 	readonly files: readonly Target[];
 	readonly remember: string | null;
 	readonly rememberArg?: string | null;
+	/** The provider's recall tool; absent in a review that started before there was one. */
+	readonly recall?: string | null;
 };
 
 export type ReviewChange = {
@@ -30,7 +36,18 @@ export type ReviewToolResult = {
 	readonly saved?: boolean;
 	readonly rejected?: boolean;
 	readonly message?: string;
+	/** The text whose similar entries the model was shown: sent again in a later step, it is added. */
+	readonly checked?: string;
 };
+
+/** What looking for a text answered: the tool's answer instead of adding, or `null` to add. */
+export type Looked = { readonly answer: ReviewToolResult | null };
+
+/** The key under which `reads` keeps a text whose similar entries were shown. */
+export const checkedKey = (text: string): string => `\0memory\0${text}`;
+
+const SIMILAR_LIMIT = 5;
+const SIMILAR_LENGTH = 500;
 
 export function readKey(name: string, file?: string): string {
 	return `${name}\0${file === undefined || file === "SKILL.md" ? "SKILL.md" : file}`;
@@ -48,27 +65,8 @@ export function readKeyOf(call: { readonly arguments?: unknown }): string {
 export function rememberArgument(
 	tools: readonly { readonly name: string; readonly parameters: unknown }[],
 ): string | null {
-	const tool = tools.find((entry) => entry.name.endsWith("_remember"));
-	if (tool === undefined) return null;
-	const schema = recordOf(tool.parameters);
-	const properties = recordOf(schema.properties);
-	const keys = Object.keys(properties);
-	const required = Array.isArray(schema.required)
-		? schema.required.filter((key): key is string => typeof key === "string" && key in properties)
-		: [];
-	const order = [
-		...new Set([
-			...required,
-			...("content" in properties ? ["content"] : []),
-			...("text" in properties ? ["text"] : []),
-			...keys,
-		]),
-	];
-	const plain = (key: string): boolean => {
-		const property = recordOf(properties[key]);
-		return (property.type === undefined || property.type === "string") && property.enum === undefined;
-	};
-	return order.find(plain) ?? order.find((key) => recordOf(properties[key]).type === "string") ?? order[0] ?? "text";
+	const tool = tools.find((entry) => isRememberTool(entry.name));
+	return tool === undefined ? null : textArgument(tool.parameters as Json);
 }
 
 export const REVIEW_TOOLS = [
@@ -128,7 +126,9 @@ export const REVIEW_TOOLS = [
 		description:
 			"Adds one short entry to memory. It can only add; it cannot change or remove an entry. `target` is " +
 			"`memory` or `user` when the profile has memory files; when it has none, the entry goes to the profile's " +
-			"memory provider instead. Answers `{ ok, kind, id? }`.",
+			"memory provider instead. Answers `{ ok, kind, id? }`. When memory already has something similar, nothing is " +
+			"saved: `kind` is `check` with the `similar` entries (send exactly the same text again only if none of them " +
+			"says it), or `known` when the same text is there.",
 		parameters: {
 			type: "object",
 			properties: {
@@ -144,6 +144,59 @@ export const REVIEW_TOOLS = [
 		},
 	},
 ];
+
+/** The texts of a recall's answer: the entries of its `results` or `facts` list. */
+function entriesOf(value: Json): string[] {
+	const answer = recordOf(value);
+	const list = Array.isArray(answer.results) ? answer.results : Array.isArray(answer.facts) ? answer.facts : undefined;
+	if (list === undefined) return [JSON.stringify(value)];
+	return list.map((item) => {
+		const entry = recordOf(item);
+		const text = typeof item === "string" ? item : (entry.content ?? entry.text);
+		return typeof text === "string" ? text : JSON.stringify(item);
+	});
+}
+
+/**
+ * What `memory_add` answers instead of adding: the text is known, or similar entries to look at first, or they could
+ * not be looked up. `undefined`: add.
+ */
+async function lookFirst(
+	text: string,
+	tool: {
+		readonly conversation: string;
+		readonly toolCall: string;
+		readonly setup: ReviewSetup;
+		readonly reads: Set<string>;
+		readonly context: Context;
+	},
+): Promise<ReviewToolResult | undefined> {
+	const recall = tool.setup.recall;
+	if (recall === undefined || recall === null) return undefined;
+	const answer = await callRemote(
+		"providerCall",
+		{
+			conversation: tool.conversation,
+			toolCall: `${tool.toolCall}/recall`,
+			origin: "review",
+			name: recall,
+			args: { query: text },
+		},
+		tool.context,
+	);
+	if (!answer.ok) return fail(answer);
+	if (answer.kind !== "done") return failure("refused", "What memory has already could not be looked up.");
+	const entries = entriesOf(answer.value);
+	if (entries.some((entry) => entry.trim() === text.trim())) {
+		return { ok: true, model: { ok: true, kind: "known", message: "Already in memory; nothing was saved." } };
+	}
+	if (entries.length === 0 || tool.reads.has(checkedKey(text))) return undefined;
+	const message =
+		"Not saved. Memory has these similar entries: if one of them says it, even in other words, leave it. Only if " +
+		"yours is new, call memory_add again with exactly the same text.";
+	const similar = entries.slice(0, SIMILAR_LIMIT).map((entry) => cutMiddle(entry, SIMILAR_LENGTH));
+	return { ok: true, model: { ok: true, kind: "check", similar, message }, checked: text };
+}
 
 function recordOf(value: unknown): Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -221,6 +274,8 @@ export async function executeReviewTool(
 		readonly setup: ReviewSetup;
 		readonly reads: Set<string>;
 		readonly context: Context;
+		/** `run`'s answer, kept for a replay of this call: it must not look again once it may have saved. */
+		readonly once: (run: () => Promise<Looked>) => Promise<Looked>;
 	},
 ): Promise<ReviewToolResult> {
 	const args = recordOf(call.arguments);
@@ -272,6 +327,8 @@ export async function executeReviewTool(
 			}
 			const text = typeof args.text === "string" ? args.text : "";
 			if (text.trim() === "") return failure("invalid", "memory_add needs non-empty text");
+			const looked = await tool.once(async () => ({ answer: (await lookFirst(text, tool)) ?? null }));
+			if (looked.answer !== null) return looked.answer;
 			if (tool.setup.files.length === 0) {
 				const remember = tool.setup.remember;
 				if (remember === null)

@@ -1,5 +1,24 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **Like Hermes saves only what takes nothing away**, for agents and reviews alike. Now waiting for a person: memory
+  patches and removals (also an agent's), removing or emptying a skill file, skill edits that can't be undone, and
+  every memory provider tool but recall and a plain remember (update, forget, batch, shared remember, unknown tools).
+- A provider tool counts as recall or remember only by its whole name, `<provider>_recall` or `<provider>_remember`.
+- A review's provider memory is stored for the whole profile (`scope: global`) where the provider has a scope, so other
+  sessions recall it. Before, it stayed with the reviewed conversation.
+- An agent's remember has to name its scope.
+- A review looks at what memory already has before it adds, and skips what is known.
+- Stricter review instructions: no passing states, no records of one-off work, nothing the person rejected, no home
+  paths or Pi Roam tool tips in skills.
+
+### Added
+
+- Undo for a saved provider memory, offered only when the entry is proved to be new.
+
 ## [0.1.0]
 
 First release: the Hermes connection for Pi Roam.

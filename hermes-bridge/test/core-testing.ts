@@ -133,6 +133,22 @@ export function changeCall(
 	return { ...workerCall(thing, settings, conversation, extra), toolCall };
 }
 
+/**
+ * The answer of a change, approved by a person where it waits: Like Hermes saves only what adds, so a test of what a
+ * patch or removal does once it runs goes this way.
+ */
+export async function andApproved<A extends { readonly ok: boolean }>(
+	core: Core,
+	thing: string,
+	settings: Settings,
+	answer: Promise<A>,
+): Promise<A> {
+	const first = await answer;
+	const waiting = first as { readonly kind?: unknown; readonly id?: unknown };
+	if (waiting.kind !== "waiting" || typeof waiting.id !== "string") return first;
+	return (await core.approve({ thing, settings }, waiting.id)) as unknown as A;
+}
+
 /** Applies a settings patch through the core (so validation runs). */
 export async function useSettings(
 	core: Core,

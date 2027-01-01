@@ -64,13 +64,14 @@ const patchOf = (name: string): SkillChange[] => [{ do: "patch", name, old: `Bod
 describe("an agent never loosens the settings", () => {
 	it("Manual writes exactly what Ask first writes without approval: nothing", () => {
 		const change = [{ do: "add", text: "x" }] as const;
+		const sent = { args: {}, parameters: {} };
 		for (const origin of ["agent", "review"] as const) {
 			const decisions = (mode: Settings["mode"]) => [
 				decideChange({ part: "memory", mode, origin, changes: [...change] }),
-				decideChange({ part: "skills", mode, origin }),
-				decideChange({ part: "provider", mode, origin, tool: "memory_remember" }),
-				decideChange({ part: "provider", mode, origin, tool: "memory_forget" }),
-				decideChange({ part: "provider", mode, origin, tool: "memory_recall" }),
+				decideChange({ part: "skills", mode, origin, removes: false }),
+				decideChange({ part: "provider", mode, origin, tool: "memory_remember", ...sent }),
+				decideChange({ part: "provider", mode, origin, tool: "memory_forget", ...sent }),
+				decideChange({ part: "provider", mode, origin, tool: "memory_recall", ...sent }),
 			];
 			assert.deepEqual(decisions("manual"), ["wait", "wait", "wait", "wait", "run-unlogged"]);
 			assert.deepEqual(decisions("ask-first"), decisions("manual"));

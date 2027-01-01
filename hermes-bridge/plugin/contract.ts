@@ -50,8 +50,8 @@ export const BackendChoice = oneOf("off", "hermes");
 export type BackendChoice = Static<typeof BackendChoice>;
 
 /**
- * How an agent's change is handled: `ask-first` waits for a person, `like-hermes` saves at once, `manual` acts only
- * when a person asks (and turns the automatic review off).
+ * How a change is handled: `ask-first` waits for a person, `like-hermes` saves what takes nothing away at once,
+ * `manual` waits too, acts only when a person asks and turns the automatic review off.
  */
 export const Mode = oneOf("ask-first", "like-hermes", "manual");
 export type Mode = Static<typeof Mode>;
@@ -155,7 +155,8 @@ export const JsonSchema = unknown() as Schema<Json>;
  * A change's `forward` or `reverse` (both stored as JSON; see `Change`), by part:
  * - memory: `{ target, changes }`, the memory file and the memory changes;
  * - skills: `{ changes }`, the skill changes (all for the one skill);
- * - provider: `{ name, args }`, the provider tool and its arguments (its reverse is `null`: no Undo).
+ * - provider: `{ name, args }`, the provider tool and its arguments. A saved remember whose entry is proved new has
+ *   the forget call as its reverse; every other provider change has `null`: no Undo.
  * A reverse of a skill `create` is `{ mark: "archive", name }` (the skill is archived, not deleted).
  */
 export type ChangeForward =
@@ -164,6 +165,7 @@ export type ChangeForward =
 	| { readonly name: string; readonly args: Json };
 /** What Undo sends (see `ChangeForward`); `null` in `Change.reverse` means there is no Undo. */
 export type ChangeReverse =
+	| { readonly name: string; readonly args: Json }
 	| { readonly target: Target; readonly changes: MemoryChange[] }
 	| { readonly changes: SkillChange[] }
 	| { readonly mark: "archive"; readonly name: string };
@@ -513,6 +515,8 @@ export const ReviewAnswer = union([
 		text: str(),
 		files: arr(TargetSchema),
 		remember: union([nul(), str()]),
+		/** The provider's recall tool, for the review to look for what is known before it saves. */
+		recall: union([nul(), str()]),
 	}),
 	FailureSchema,
 ]);
@@ -575,7 +579,7 @@ export const HermesBridgeWorker = hermesBridgePlugin.remote("worker", {
 			}),
 			ChangeAnswer,
 		),
-		/** Calls one allowed provider tool: ran with its value (a tool ending in `_recall` runs unlogged), waiting, rejected, or a Failure. `toolCall` is the harness task id (`api.taskId`), not the model's call id; `origin` is set by the worker's code (`"agent"` or `"review"`), never by the model. */
+		/** Calls one allowed provider tool (a review also the recall tool): ran with its value (a `<provider>_recall` runs unlogged), waiting, rejected, or a Failure. `toolCall` is the harness task id (`api.taskId`), not the model's call id; `origin` is set by the worker's code (`"agent"` or `"review"`), never by the model. */
 		providerCall: method(
 			obj({ conversation: str(), toolCall: str({ min: 1 }), origin: WorkerOrigin, name: str(), args: JsonSchema }),
 			CallAnswer,

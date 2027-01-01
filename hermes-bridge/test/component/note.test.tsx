@@ -169,6 +169,19 @@ describe("the review note in the transcript", () => {
 		});
 	}
 
+	it("a saved script change is named, with the way to its text and Undo", async () => {
+		const { page, settings } = await open({});
+		const change = { id: "c-3", part: "skills", name: "deploy-notes", status: "saved" } as const;
+		draw(page, noteOf({ changes: [{ ...change, scripts: ["scripts/run.sh", "scripts/check.py"] }] }));
+		const shown = await note("done", "automatic");
+		const line = await inside(shown, "[data-note-change]");
+		assert.match(line.textContent ?? "", /deploy-notes · Saved/);
+		assert.match(line.textContent ?? "", /scripts\/run\.sh, scripts\/check\.py/);
+		const link = await inside(shown, "[data-note-settings]");
+		assert.ok((link.getAttribute("href") ?? "").endsWith(`/t/${settings}/settings`));
+		assert.match(link.textContent ?? "", /Text, approval and Undo in Settings/);
+	});
+
 	it("a viewer sees the note without any action", async () => {
 		const { page } = await open({ as: "viewer" });
 		draw(page, noteOf());

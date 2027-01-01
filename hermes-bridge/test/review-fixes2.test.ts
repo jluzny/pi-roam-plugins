@@ -71,6 +71,7 @@ function mnemosyneBackend(rememberCalls: RememberCall[]): MemoryBackend {
 						raw.profile("main").facts.push(content.trim());
 						return { ok: true, value: { remembered: content.trim() } };
 					}
+					if (name === "mnemosyne_recall") return { ok: true, value: { results: [] } as Json };
 					return opened.connection.memory.call(name, args, origin);
 				},
 			};
@@ -121,7 +122,11 @@ describe("review final fixes", () => {
 		await waitForReviewIdle(world, context);
 		const remember = rememberCalls.find((call) => call.name === "mnemosyne_remember");
 		assert.ok(remember, "remember was called");
-		assert.deepEqual(remember.args, { content: "Mnemosyne fact." }, "the schema's content argument is sent");
+		assert.deepEqual(
+			remember.args,
+			{ content: "Mnemosyne fact.", scope: "global" },
+			"the schema's content argument is sent, for the whole profile",
+		);
 		assert.ok(rawFacts(world).includes("Mnemosyne fact."));
 	});
 
@@ -268,13 +273,14 @@ describe("review final fixes", () => {
 		await waitForReviewIdle(world, context);
 		const notesSkill = world.standin.backend.profile("main").skills.get("notes")!;
 		assert.equal(notesSkill.files.has("references/blocked.md"), false, "unread write-file was refused");
-		assert.equal(notesSkill.files.has("references/old.md"), false, "read remove-file applied");
+		assert.equal(notesSkill.files.has("references/old.md"), true, "a removal waits for a person");
 		assert.equal(notesSkill.files.get("references/new.md"), "new body", "write-file after skill_read applied");
 		const fresh = world.standin.backend.profile("main").skills.get("fresh-skill");
 		assert.ok(fresh, "new skill was created");
 		assert.equal(fresh.files.get("references/x.md"), "x", "its file was written in the same review");
 		const rows = world.standin.store.listChanges(world.standin.thing);
 		assert.equal(rows.length, 3, "only the allowed changes were recorded");
+		assert.equal(rows.filter((row) => row.status === "waiting").length, 1, "the removal of the read file");
 	});
 
 	it("ReviewNote.summary is a fixed summary from the changes, not the model's text", async () => {

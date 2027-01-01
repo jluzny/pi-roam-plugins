@@ -70,7 +70,7 @@ const FIELDS = {
 		described(
 			Mode,
 			"`ask-first`: changes wait for a person; `manual`: the same, agents change only when asked and no automatic " +
-				"review; `like-hermes`: saved at once.",
+				"review; `like-hermes`: additions and skill edits are saved at once, removals and memory rewrites wait.",
 		),
 	),
 	profile: opt(described(ProfileName, 'The main Hermes profile (memory, new skills), from `config`; `""`: none.')),
