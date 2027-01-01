@@ -32,15 +32,6 @@ Environment variables, mainly for tests: `PI_ALERTS_FINISHED_AFTER_MS`, `PI_ALER
   text. A lock screen does show the text: an answer's first line is whatever the agent wrote.
 - A browser signed out of Pi gets no more alerts.
 
-## Its name and its own repository
-
-Its plugin name is `jluzny.alerts`, and this folder is also the root of <https://github.com/jluzny/pi-roam-alerts>. It was
-`local.alerts` before 0.2.0: a rename starts it fresh, because its settings thing, its store, the vault key it makes and
-its service worker's scope (`/x/jluzny.alerts/push/`) all carry the name. A browser's old sign-up under
-`/x/local.alerts/push/` stays in the browser, gets no push (nothing sends to it) and does no harm; the new plugin has a
-new key and no devices until each device is turned on again. Going back to 0.2.0's predecessor finds the old devices,
-key and service worker as they were.
-
 ## Times in an alert
 
 When auto-resume's alert says **Paused until**, the phone's push service worker formats that time in the phone's own time zone and locale from the timestamp; if it cannot (no `Intl` there), the server's formatted time, in the server's time zone, stays.

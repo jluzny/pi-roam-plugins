@@ -94,6 +94,11 @@ it("has no dependencies or npm settings in its root package.json", async () => {
 	for (const entry of files) assert.doesNotMatch(String(entry), /^(?:test|dev|scripts)(?:\/|$)/);
 });
 
+it("ships its docs, changelog, licence and README with the release", async () => {
+	const pkg = JSON.parse(await readFile(join(pluginDir, "package.json"), "utf8")) as { readonly files: string[] };
+	for (const entry of ["docs", "README.md", "CHANGELOG.md", "LICENSE"]) assert.ok(pkg.files.includes(entry), entry);
+});
+
 it("keeps Jan Bureš's licence notice", async () => {
 	const license = await readFile(join(pluginDir, "LICENSE"), "utf8");
 	assert.match(license, /^MIT License\n\nCopyright \(c\) 2026 Jan Bureš\n/);
