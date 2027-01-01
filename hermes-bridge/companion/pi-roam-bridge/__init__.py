@@ -1,11 +1,15 @@
 """pi-roam-bridge: the companion Hermes plugin for the Pi Roam Hermes bridge.
 
 `hermes -p <profile> pi-roam-bridge` runs a JSON-line bridge on the original stdout.
-It uses public Hermes interfaces, except three internal imports, for memory and learning:
+It uses public Hermes interfaces, except a few internal imports, for memory, learning and skill locks:
   - tools.memory_tool.load_on_disk_store   (built-in memory files and the memory tool)
   - plugins.memory.load_memory_provider    (the configured memory provider; with
                                             agent.memory_manager.MemoryManager, public)
   - agent.background_review                 (Hermes's review prompts; without it the plugin uses its own)
+  - agent.prompt_builder.SKILLS_GUIDANCE    (Hermes's line about recording skills)
+  - tools.skill_usage, tools.skill_manager_tool
+                                            (the folder a skill's lock and pin are filed under; `hermes curator
+                                            archive` checks no lock)
 """
 
 from __future__ import annotations
@@ -152,6 +156,60 @@ def _parse(raw):
     except Exception:
         return None
     return parsed if isinstance(parsed, dict) else None
+
+
+def _skill_keys(name):
+    """Every name Hermes may have filed a skill's pin or lock under: the name itself and the folder it resolves to."""
+    from tools import skill_usage
+    from tools.skill_manager_tool import _find_skill
+
+    keys = {name, name.rsplit("/", 1)[-1]}
+    found = _find_skill(name)
+    if found:
+        keys.add(found["path"].name)
+    # The folder `curator archive` would move, which is found by the skill's own name.
+    folder = skill_usage._find_skill_dir(name)
+    if folder:
+        keys.add(folder.name)
+    return keys
+
+
+def _archive_refusal(name):
+    """Why a skill must not be archived: `curator archive` looks at no lock, and at a pin only under the name given."""
+    try:
+        from tools import skill_usage
+
+        keys = _skill_keys(name)
+        if any(skill_usage.is_locked(key) for key in keys):
+            return _fail("locked", f"skill '{name}' is locked by the user")
+        if any(skill_usage.get_record(key).get("pinned") for key in keys):
+            return _fail("pinned", f"skill '{name}' is pinned")
+    except Exception as exc:
+        return _fail("refused", f"skill '{name}' is not archived, its lock could not be checked: {type(exc).__name__}: {exc}")
+    return None
+
+
+def _flagged_skills():
+    """`locked` and `pinned` by the names skills are listed under, also where Hermes filed them under the folder."""
+    flags = {}
+    try:
+        from tools import skill_usage
+        from tools.skill_manager_tool import _find_skill
+
+        for key, record in skill_usage.load_usage().items():
+            marked = {flag for flag in ("locked", "pinned") if record.get(flag)}
+            if not marked:
+                continue
+            names = {key}
+            found = _find_skill(key)
+            if found:
+                folder = found["path"]
+                names.add(skill_usage.read_skill_name(folder / "SKILL.md", fallback=folder.name))
+            for name in names:
+                flags.setdefault(name, set()).update(marked)
+    except Exception:
+        pass
+    return flags
 
 
 def _run_curator(argv):
@@ -853,9 +911,11 @@ class Companion:
         for row in rows:
             if isinstance(row, dict) and isinstance(row.get("name"), str):
                 rows_by_name[row["name"]] = row
+        flags = _flagged_skills()
         skills = []
         for entry in prepared:
             row = {}
+            marked = set().union(*(flags.get(key, ()) for key in entry["candidates"]))
             for key in entry["candidates"]:
                 found = rows_by_name.get(key)
                 if isinstance(found, dict):
@@ -865,8 +925,8 @@ class Companion:
                 "name": entry["name"],
                 "description": entry["description"],
                 "state": str(row.get("state") or "active"),
-                "pinned": bool(row.get("pinned")),
-                "locked": bool(row.get("locked")),
+                "pinned": bool(row.get("pinned")) or "pinned" in marked,
+                "locked": bool(row.get("locked")) or "locked" in marked,
                 "managed": row.get("created_by") == "agent" or bool(row.get("agent_created")),
                 "uses": int(row.get("use_count") or 0),
             }
@@ -1085,6 +1145,10 @@ class Companion:
         return _Deferred(lambda: self._finish_skills_mark(name, mark))
 
     def _finish_skills_mark(self, name, mark):
+        if mark == "archive":
+            refusal = _archive_refusal(name)
+            if refusal is not None:
+                return refusal
         try:
             proc = _run_curator([mark, name])
         except Exception as exc:

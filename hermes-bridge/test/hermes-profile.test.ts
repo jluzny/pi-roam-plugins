@@ -255,7 +255,7 @@ describe("Hermes profiles, the profile suggestion and the companion validation",
 		}
 	});
 
-	it("B10: hermes plugins validate passes and names exactly the three internal imports", () => {
+	it("B10: hermes plugins validate passes and names exactly the internal imports", () => {
 		const env = sandboxEnv("/proof/.hermes");
 		const directory = COMPANION_DIR.replace(/\/+$/, "");
 		const result = runHermes(["plugins", "validate", directory], env);
@@ -267,8 +267,10 @@ describe("Hermes profiles, the profile suggestion and the companion validation",
 		const unique = [...new Set(targets)].sort();
 		assert.deepEqual(unique, [
 			"agent.background_review",
+			"agent.prompt_builder.SKILLS_GUIDANCE",
 			"plugins.memory.load_memory_provider",
 			"tools.memory_tool.load_on_disk_store",
+			"tools.skill_usage",
 		]);
 	});
 });

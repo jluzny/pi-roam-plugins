@@ -200,7 +200,14 @@ type ConnEntry = {
 	/** Whether the open has answered. */
 	opened: boolean;
 };
-type Gathered = { memory: string[]; user: string[]; skills: ResolvedSkill[]; learning: Learning | null };
+/**
+ * What a profile said about Hermes's learning. Neither: its companion is older than the question; `failed`: it could
+ * not be asked, or not answer.
+ */
+type Asked = { readonly learning: Learning | null; readonly failed: Failure | null };
+const NOT_ASKED: Asked = { learning: null, failed: null };
+const unread = (failed: Failure): string => `Hermes's learning settings could not be read: ${failed.message}`;
+type Gathered = { memory: string[]; user: string[]; skills: ResolvedSkill[] } & Asked;
 type SectionGather = { ok: true; data: Gathered } | { ok: false; failure: Failure; notReady: boolean };
 /** What a load tells and asks while it runs: the operation it is at, and whether nobody wants it any more. */
 type GatherWatch = { readonly step: (step: string) => void; readonly dropped: () => boolean };
@@ -581,7 +588,9 @@ export class Core {
 				if (settings.mode === "like-hermes") {
 					const asked = await within(this.learningOf(mainConn), this.sectionWaitMs);
 					const row = profiles.find((each) => each.profile === settings.profile);
-					if (asked === null && row !== undefined) row.message = OLD_COMPANION;
+					if (asked !== TIMEOUT && asked.learning === null && row !== undefined) {
+						row.message = asked.failed === null ? OLD_COMPANION : unread(asked.failed);
+					}
 				}
 				if (mainConn.info.abilities.providerTools) {
 					const tools = await within(this.allTools(mainConn), this.sectionWaitMs);
@@ -618,7 +627,7 @@ export class Core {
 				const conn = await this.openFor(call.thing, call.session, call.conversation, settings.profile);
 				if (!conn.ok) return conn;
 				const tools = conn.info.abilities.providerTools ? await this.allowedTools(conn, settings) : undefined;
-				const learning = settings.mode === "like-hermes" ? await this.learningOf(conn) : null;
+				const { learning } = settings.mode === "like-hermes" ? await this.learningOf(conn) : NOT_ASKED;
 				return { ok: true as const, info: conn.info, providerTools: tools?.ok ? tools.tools : [], learning };
 			})(),
 			// The tools come with the first section, also on a cold start: the section's tool note names them.
@@ -782,10 +791,10 @@ export class Core {
 		watch?.step("open");
 		const main = await this.openFor(call.thing, call.session, call.conversation, settings.profile);
 		if (!main.ok) return { ok: false, failure: main, notReady: true };
-		const data: Gathered = { memory: [], user: [], skills: [], learning: null };
+		let data: Gathered = { memory: [], user: [], skills: [], ...NOT_ASKED };
 		if (settings.mode === "like-hermes") {
 			watch?.step("learning");
-			data.learning = await this.learningOf(main);
+			data = { ...data, ...(await this.learningOf(main)) };
 		}
 		if (main.info.abilities.files.length > 0) {
 			watch?.step("memory.read");
@@ -898,7 +907,9 @@ export class Core {
 			userEntries: gathered.data.user,
 			changes,
 		});
-		const learning = gathered.data.learning;
+		const { learning, failed } = gathered.data;
+		const why =
+			failed === null ? OLD_COMPANION : `${unread(failed)}, so this review used the plugin's own instructions.`;
 		return {
 			ok: true,
 			automatic: settings.mode !== "manual" && (learning?.reviews ?? true),
@@ -909,7 +920,7 @@ export class Core {
 			recall,
 			like,
 			prompts: learning?.prompts ?? null,
-			fallback: !like || learning?.prompts ? null : learning === null ? OLD_COMPANION : NO_PROMPTS,
+			fallback: !like || learning?.prompts ? null : learning === null ? why : NO_PROMPTS,
 		};
 	}
 
@@ -1226,7 +1237,8 @@ export class Core {
 	 * can't be staged, since it is an archive here. A companion that can't tell is older than deleting.
 	 */
 	private async deleteRefusal(conn: Conn, name: string): Promise<Failure | undefined> {
-		const learning = await this.learningOf(conn);
+		const { learning, failed } = await this.learningOf(conn);
+		if (failed !== null) return failure(failed.reason, `The skill was not deleted. ${unread(failed)}`);
 		if (learning === null) return failure("unsupported", OLD_COMPANION);
 		if (learning.skillApproval) {
 			return failure("held", "Hermes holds skill writes for approval, so a skill can't be deleted from here.");
@@ -1240,17 +1252,19 @@ export class Core {
 		return undefined;
 	}
 
-	/** What the profile says about Hermes's learning; `null` when its companion can't tell. */
-	private async learningOf(conn: Conn): Promise<Learning | null> {
+	/** What the profile says about Hermes's learning (`Asked`), asked once per connection. */
+	private async learningOf(conn: Conn): Promise<Asked> {
 		const known = this.learned.get(conn.connection);
-		if (known !== undefined) return known;
+		if (known !== undefined) return { learning: known, failed: null };
 		try {
 			const answer = await conn.connection.learning?.();
-			if (answer === undefined || !answer.ok) return null;
+			// A companion older than the question doesn't know it.
+			if (answer === undefined || (!answer.ok && answer.reason === "unsupported")) return NOT_ASKED;
+			if (!answer.ok) return { learning: null, failed: answer };
 			this.learned.set(conn.connection, answer.learning);
-			return answer.learning;
-		} catch {
-			return null;
+			return { learning: answer.learning, failed: null };
+		} catch (error) {
+			return { learning: null, failed: failure("refused", messageOf(error)) };
 		}
 	}
 

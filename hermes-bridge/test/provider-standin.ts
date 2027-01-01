@@ -1,7 +1,7 @@
 // A memory provider shaped like Mnemosyne's tools, put in front of the in-memory backend: entries with ids, a `scope`
 // field, `get`, and the exact-text deduplication that answers an id that already exists.
 
-import type { Connection, Json, Learning } from "../plugin/interface.ts";
+import type { Connection, Failure, Json, Learning } from "../plugin/interface.ts";
 import { failure } from "../plugin/interface.ts";
 import { type MemoryBackend, memoryBackend } from "./memory-backend.ts";
 
@@ -50,6 +50,8 @@ export function providerStandIn(
 		readonly more?: readonly string[];
 		/** What the companion answers about learning; without it the companion is one that can't. */
 		readonly learning?: Partial<Learning>;
+		/** The companion is current, but asking it about learning fails like this. */
+		readonly learningFails?: Failure;
 	} = {},
 ): ProviderStandIn {
 	const inner = memoryBackend();
@@ -144,6 +146,7 @@ export function providerStandIn(
 				...(options.learning === undefined
 					? {}
 					: { learning: async () => ({ ok: true, learning: { ...LEARNING, ...options.learning } }) }),
+				...(options.learningFails === undefined ? {} : { learning: async () => options.learningFails! }),
 				memory: {
 					read: () => opened.connection.memory.read(),
 					change: (target, changes, origin) => opened.connection.memory.change(target, changes, origin),

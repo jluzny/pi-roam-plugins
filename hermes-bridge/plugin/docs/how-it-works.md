@@ -58,7 +58,8 @@ Undo**. What only reads (`_get`, `_query`, `_read`, `_stats`, `_status`, `_list`
 change log, so that reads don't push Undo history out of it.
 
 What still holds in `like-hermes`: a text with a secret or an instruction to override is refused; pinned, locked and
-read-only skills refuse what they refused; and where Hermes holds writes for approval (`write_approval`), a write is
+read-only skills refuse what they refused (the companion checks the lock before it archives, which Hermes's
+`curator archive` does not); and where Hermes holds writes for approval (`write_approval`), a write is
 held and a skill can't be deleted. Hermes deletes a skill for good; this plugin archives it instead (`hermes curator
 restore` brings it back too, into the top folder of the skills). A skill can't be created under the name of an archived
 one. A review's new skill is also handed to Hermes's curator (`adopt`), which may later age it.

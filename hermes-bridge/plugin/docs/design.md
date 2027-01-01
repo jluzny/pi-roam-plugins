@@ -16,7 +16,7 @@ bots, schedulers, kanban.
 | 2 | One plugin, one backend behind the interface. The interface is kept as designed, so a later backend would need no redesign. |
 | 3 | The interface covers what a local backend would need (section 4), though none is built. |
 | 4 | Hermes is reached through a small **companion Hermes plugin**, installed and enabled in each shared profile by the user. |
-| 5 | Public Hermes interfaces only, except three internal imports, for memory and for Hermes's review prompts. |
+| 5 | Public Hermes interfaces only, except a few internal imports: for memory, for Hermes's review prompts and guidance, and for skill locks (the companion's head lists them). |
 | 6 | Memory goes through Hermes's own memory interface, whichever provider the profile uses. No provider adapter. Lost, and accepted: ranking by project, protection from the provider's cleanup, "change only our own facts". |
 | 7 | Backend is chosen per place: Off or Hermes. **Never a fallback** from one to the other. |
 | 8 | Default mode is "Ask first". "Like Hermes" does what Hermes does with the profile, updates and deletions included, without asking (how it works has the table). "Manual" waits as "Ask first" does, tells the agent to change things only on request and runs no automatic review. |

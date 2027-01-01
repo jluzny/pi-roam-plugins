@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -14,12 +14,14 @@ import type { Core } from "../plugin/core/index.ts";
 import type { Json, SkillChange } from "../plugin/interface.ts";
 import { changeCall, MemoryStore, makeCore, settingsOn, skillContent, workerCall } from "./core-testing.ts";
 import {
+	expectFail,
 	expectOk,
 	hermesPython,
 	hermesSrc,
 	makeHome,
 	providerTemplateAvailable,
 	removeHome,
+	runHermes,
 	sandboxEnv,
 	type TestHome,
 	uniqueTag,
@@ -231,6 +233,55 @@ describe("learning into the real memory provider", { skip: SKIP }, () => {
 			const undone = await w.core.undo({ thing: PLACE, settings: w.settings }, rows(w).at(-1)!.id);
 			assert.ok(undone.ok, JSON.stringify(undone));
 			assert.ok((await listed()).includes(name));
+		} finally {
+			await w.close();
+		}
+	});
+
+	it("refuses to archive a locked or pinned skill whose folder has another name", { timeout: 120_000 }, async () => {
+		const w = start("locked");
+		w.settings.skills = { choose: "all", listed: [] };
+		w.store.saveSettings(PLACE, w.settings);
+		try {
+			const tag = uniqueTag();
+			const env = sandboxEnv(w.home.root);
+			const put = (folder: string, name: string) => {
+				mkdirSync(join(w.home.root, "skills", folder), { recursive: true });
+				writeFileSync(join(w.home.root, "skills", folder, "SKILL.md"), skillContent(name, "Body."));
+			};
+			const hermes = (...args: string[]) => {
+				const done = runHermes(["curator", ...args], env);
+				assert.equal(done.status, 0, done.output.slice(-600));
+			};
+			const skills = async () => {
+				const connection = await beside(w, "session-a");
+				return expectOk(await connection.skills.list({ archived: false }), "list").skills;
+			};
+			for (const [flag, command] of [
+				["locked", "lock"],
+				["pinned", "pin"],
+			] as const) {
+				const folder = `${flag}-folder-${tag}`;
+				const name = `${flag}-name-${tag}`;
+				put(folder, name);
+				// Hermes records the flag under the folder's name.
+				hermes(command, folder);
+				const listed = (await skills()).find((skill) => skill.name === name);
+				assert.equal(listed?.[flag], true, `${name} is listed as ${flag}: ${JSON.stringify(listed)}`);
+				const deleted = await skillChange(w, [{ do: "delete", name }]);
+				assert.ok(!deleted.ok && deleted.reason === flag, JSON.stringify(deleted));
+				// The companion refuses by itself too: an Undo of a create archives without the core's look.
+				const connection = await beside(w, "session-a");
+				expectFail(await connection.skills.mark(name, "archive"), flag, `archive ${name}`);
+				assert.ok((await skills()).some((skill) => skill.name === name));
+			}
+			// Where the record of locks can't be read, nothing is archived.
+			const name = `plain-${tag}`;
+			put(name, name);
+			writeFileSync(join(w.home.root, "skills", ".usage.json"), "{ damaged");
+			const connection = await beside(w, "session-a");
+			expectFail(await connection.skills.mark(name, "archive"), "refused", "archive with a damaged record");
+			assert.ok(existsSync(join(w.home.root, "skills", name, "SKILL.md")));
 		} finally {
 			await w.close();
 		}

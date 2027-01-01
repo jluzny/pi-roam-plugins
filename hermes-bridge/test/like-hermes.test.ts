@@ -374,6 +374,30 @@ describe("what a review is given", () => {
 		assert.equal(page.profiles[0]!.message, OLD_COMPANION);
 	});
 
+	it("calls a companion older only when it is: another failure is reported as it is", async () => {
+		const failing = () =>
+			world("like-hermes", {
+				learningFails: { ok: false, reason: "unavailable", message: "the companion stopped" },
+			});
+		const given = await review(failing());
+		assert.match(given.fallback!, /could not be read.*the companion stopped/);
+		assert.doesNotMatch(given.fallback!, /older/);
+		const w = failing();
+		const page = await w.core.connectionInfo({ thing: PLACE, settings: w.settings });
+		assert.match(page.profiles[0]!.message, /the companion stopped/);
+		assert.doesNotMatch(page.profiles[0]!.message, /older/);
+		const erased = await w.core.skillChange(w.call(), [{ do: "delete", name: SKILL }], "agent");
+		assert.ok(!erased.ok);
+		assert.equal(erased.reason, "unavailable");
+		assert.match(erased.message, /the companion stopped/);
+		assert.equal(skillOf(w).state, "active");
+		// An older companion answers that it doesn't know the question.
+		const old = world("like-hermes", {
+			learningFails: { ok: false, reason: "unsupported", message: "unknown operation 'learning'" },
+		});
+		assert.equal((await review(old)).fallback, OLD_COMPANION);
+	});
+
 	it("in Ask first: the recall tool to look first, and remember where there is no memory file", async () => {
 		const given = await review(world("ask-first", { noFiles: true, learning: {} }));
 		assert.deepEqual(
