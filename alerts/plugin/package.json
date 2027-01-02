@@ -1,0 +1,38 @@
+{
+	"name": "pi-roam-alerts",
+	"version": "0.2.1",
+	"private": true,
+	"description": "Web Push alerts on your phone and desktop when an agent needs you, fails or finishes, also with the page closed.",
+	"keywords": [
+		"pi-roam-plugin",
+		"pi-roam",
+		"alerts",
+		"notifications",
+		"web-push"
+	],
+	"homepage": "https://github.com/jluzny/pi-roam-alerts#readme",
+	"bugs": "https://github.com/jluzny/pi-roam-alerts/issues",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/jluzny/pi-roam-alerts.git"
+	},
+	"license": "MIT",
+	"type": "module",
+	"files": [
+		"plugin.json",
+		"*.ts",
+		"*.tsx",
+		"*.module.css",
+		"push",
+		"docs",
+		"README.md",
+		"CHANGELOG.md",
+		"LICENSE"
+	],
+	"engines": {
+		"node": ">=26.15.1"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.12.0"
+	}
+}
