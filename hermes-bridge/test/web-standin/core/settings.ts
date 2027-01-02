@@ -45,5 +45,6 @@ export function mergeSettings(current: Settings, patch: SomeSettings): Settings 
 		skills: patch.skills === undefined ? current.skills : mergeSkills(current.skills, patch.skills),
 		providerTools: patch.providerTools === undefined ? current.providerTools : patch.providerTools,
 		reviewModel: patch.reviewModel === undefined ? current.reviewModel : patch.reviewModel,
+		record: patch.record ?? current.record,
 	};
 }

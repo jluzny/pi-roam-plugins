@@ -164,6 +164,7 @@ const BASE: Settings = {
 	skills: { choose: "listed", listed: [] },
 	providerTools: null,
 	reviewModel: null,
+	record: true,
 };
 
 type WholeWorld = {

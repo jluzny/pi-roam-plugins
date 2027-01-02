@@ -43,6 +43,7 @@ import { hermesBridgePlugin } from "./plugin.ts";
 import { SETTINGS_AGENT_TOOLS } from "./worker/agent-tools.ts";
 import { extensionFor } from "./worker/extension.ts";
 import { fetchOffer, OFFER_NONE, type Offer, sameOffer } from "./worker/offer.ts";
+import { createRecording } from "./worker/record.ts";
 import { callRemote, patient, type RemoteCall } from "./worker/remote.ts";
 import { createSections, PROMPT_SECTION } from "./worker/sections.ts";
 import { ALL_TOOL_NAMES, toolsFor } from "./worker/tools.ts";
@@ -79,6 +80,8 @@ export default defineFacet((host, self) => {
 		const call: RemoteCall = callRemote;
 		const wait = patient();
 		const base = createSections({ harness, call, wait });
+		// Made once: its tasks keep their names across every rebuilt extension.
+		const recording = createRecording({ harness, settings, offer: () => offer });
 		let connected = false;
 		// The harness calls a part's `ready` once per session settings value, not once per message: when the first
 		// offer comes back before the companion answered (loading) or with its open failed (off), every model request
@@ -91,13 +94,13 @@ export default defineFacet((host, self) => {
 			return text;
 		});
 		const sections = { prompt, recall: base.recall };
-		let extension: Extension = extensionFor(offer, sections, review);
+		let extension: Extension = extensionFor(offer, sections, review, recording);
 		const extensions = worker.writable<readonly Extension[]>([extension]);
 		worker.contribute(HarnessPlugins, extensions);
 		const setOffer = (next: Offer) => {
 			if (sameOffer(offer, next)) return;
 			offer = next;
-			extension = extensionFor(offer, sections, review);
+			extension = extensionFor(offer, sections, review, recording);
 			extensions.set([extension]);
 		};
 		/**

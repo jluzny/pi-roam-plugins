@@ -16,7 +16,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
 import { useEffect, useState } from "react";
-import type { CreatedEntry, ListedSkill, Settings, SettingsKind } from "../contract.ts";
+import type { CreatedEntry, ListedSkill, RecordedConversation, Settings, SettingsKind } from "../contract.ts";
 import { messages } from "../messages.ts";
 import { ChangesSection } from "./changes.tsx";
 import { ConnectionSection } from "./connection.tsx";
@@ -32,6 +32,7 @@ import {
 } from "./model.ts";
 import { NoticeCloser } from "./notice.tsx";
 import { ProviderToolsSection } from "./provider-tools.tsx";
+import { RecordingSection } from "./recording.tsx";
 import { ReviewModelSection } from "./review-model.tsx";
 import { type SkillGroupState, SkillsSection } from "./skills.tsx";
 
@@ -43,6 +44,7 @@ export const SETTINGS_READ = [
 	"skills",
 	"providerTools",
 	"reviewModel",
+	"record",
 	"created",
 ] as const;
 
@@ -55,7 +57,7 @@ export function SettingsPart({
 }: ThingSettingsProps<typeof SettingsKind, typeof SETTINGS_READ>) {
 	const { t } = useMessages(messages);
 	const errorText = useErrorText();
-	const { backend, mode, profile, skills, providerTools, reviewModel, created } = held.data;
+	const { backend, mode, profile, skills, providerTools, reviewModel, record, created } = held.data;
 	const edit = readOnly ? undefined : held.can.edit;
 	const changes = useWatch(edit?.changes);
 	const offered = useSessionModels(workspace, "new");
@@ -76,6 +78,30 @@ export function SettingsPart({
 	const toolsAction = useAction(edit);
 	const modelAction = useAction(edit);
 	const changesAction = useAction(edit);
+	const recordAction = useAction(edit);
+	const [recorded, setRecorded] = useState<readonly RecordedConversation[] | undefined>();
+	const [recordedError, setRecordedError] = useState<unknown>();
+	const [reads, setReads] = useState(0);
+
+	// What was recorded here: read while Edit is held, and again after a deletion or a switch.
+	const recordedKey = `${record}|${reads}`;
+	useEffect(() => {
+		if (edit === undefined || recordedKey === "") return;
+		let alive = true;
+		edit.recorded({}, BACKGROUND_CONTEXT).then(
+			(value) => {
+				if (!alive) return;
+				setRecorded(value);
+				setRecordedError(undefined);
+			},
+			(error: unknown) => {
+				if (alive) setRecordedError(error);
+			},
+		);
+		return () => {
+			alive = false;
+		};
+	}, [edit, recordedKey]);
 
 	// The profiles on the server's machine: read once while Edit is held.
 	useEffect(() => {
@@ -179,6 +205,7 @@ export function SettingsPart({
 		skills === undefined ||
 		providerTools === undefined ||
 		reviewModel === undefined ||
+		record === undefined ||
 		created === undefined
 	) {
 		return null;
@@ -234,6 +261,16 @@ export function SettingsPart({
 	};
 	const pickConversationModel = () => {
 		void modelAction.overlap((ctx) => edit!.set({ reviewModel: null }, ctx));
+	};
+	const switchRecording = (on: boolean) => {
+		void recordAction.overlap((ctx) => edit!.set({ record: on }, ctx));
+	};
+	const deleteRecorded = (row: RecordedConversation | undefined) => {
+		const only =
+			row === undefined
+				? {}
+				: { only: { profile: row.profile, session: row.session, conversation: row.conversation } };
+		void recordAction.run((ctx) => edit!.deleteRecorded(only, ctx)).then(() => setReads((before) => before + 1));
 	};
 	const approve = (id: string) => {
 		void changesAction.run((ctx) => edit!.approve({ id }, ctx));
@@ -298,6 +335,16 @@ export function SettingsPart({
 				mode={mode}
 				setting={providerTools}
 				tools={connection?.providerTools}
+			/>
+			<RowHeading>{t("recordHeading")}</RowHeading>
+			<RecordingSection
+				error={recordAction.error ?? (recordedError === undefined ? undefined : errorText(recordedError))}
+				mode={mode}
+				on={record}
+				onDelete={edit === undefined ? undefined : deleteRecorded}
+				onSwitch={edit === undefined ? undefined : switchRecording}
+				pending={recordAction.pending}
+				recorded={recorded}
 			/>
 			<RowHeading>{t("reviewModelHeading")}</RowHeading>
 			<ReviewModelSection

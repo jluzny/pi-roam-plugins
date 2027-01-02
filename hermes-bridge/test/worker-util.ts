@@ -42,6 +42,7 @@ export const CONNECTED: Settings = {
 	skills: { choose: "listed", listed: [{ profile: "main", name: "notes" }] },
 	providerTools: null,
 	reviewModel: null,
+	record: true,
 };
 
 /** Seeds the skill `notes` in `profile` (`main` by default) with its description. */

@@ -766,7 +766,7 @@ class HermesConnection implements Connection {
 				hits: result.hits.map((hit) => ({ ...hit, snippet: stripSearchMarkers(hit.snippet, ask.query) })),
 			};
 		},
-		record: (turn: Json): Promise<Result> => this.callVoid("sessions.record", { turn }),
+		record: (turn: Json) => this.call<{ recorded?: boolean }>("sessions.record", { turn }),
 		forget: (conversation: string): Promise<Result> => this.callVoid("sessions.forget", { conversation }),
 	};
 }

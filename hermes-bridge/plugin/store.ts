@@ -2,7 +2,7 @@
 // write them, the core's rules decide what goes in. One owner per row: each thing's rows go with the thing.
 // Column schemas carry no bounds or patterns (a column takes none); the kind's methods and the remote check them.
 
-import { type ColumnsOf, json, opt, type RowOf, str } from "@earendil-works/pi-roam/v1";
+import { arr, type ColumnsOf, int, json, opt, type RowOf, str } from "@earendil-works/pi-roam/v1";
 import {
 	type BackendChoice,
 	type ChangeOrigin,
@@ -73,6 +73,37 @@ export const ReadOnlyTable = hermesBridgePlugin.table("read-only", {
 	},
 	key: ["thing", "profile", "name"],
 });
+
+/**
+ * The settings things with recording switched off, one row each (a table of its own, like the read-only flags: no row
+ * is the default, on). Written with the settings row in one transaction; the kind's `deleted` removes it.
+ */
+export const RecordOffTable = hermesBridgePlugin.table("record-off", {
+	version: 1,
+	columns: { thing: str<SettingsId>() },
+	key: ["thing"],
+});
+
+/**
+ * One row per conversation whose messages were recorded for a settings thing: how many may be stored, when the last,
+ * and the entries already handled (so each is recorded once). It holds no text. The kind's `deleted` removes them
+ * (the provider keeps what it stored).
+ */
+export const RecordedTable = hermesBridgePlugin.table("recorded", {
+	version: 1,
+	columns: {
+		thing: str<SettingsId>(),
+		profile: str(),
+		session: str(),
+		conversation: str(),
+		count: int(),
+		lastAt: str(),
+		entries: json(arr(str()), { version: 1 }),
+	},
+	key: ["thing", "profile", "session", "conversation"],
+});
+/** A recorded conversation's row (see `RecordedTable`). */
+export type RecordedTableRow = RowOf<ColumnsOf<typeof RecordedTable>>;
 
 /**
  * The skill choice this version of the plugin last wrote for a settings thing (without the read-only flags): a row an

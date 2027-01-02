@@ -49,6 +49,11 @@ export async function workspaceInfo(root: X, w: pi.WorkspaceId) {
 		place.release();
 	}
 }
+/** The name of `session`, `""` when it has none or is gone. */
+export async function sessionName(root: X, session: pi.SessionId): Promise<string> {
+	const info = await workspaceInfo(root, wsOf(session));
+	return info.present ? info.name : "";
+}
 async function folderOn(root: X, w: pi.WorkspaceId): Promise<string | undefined> {
 	const defaults = await nearestDefaults(w, root);
 	if (defaults.location?.kind !== "folder") return undefined;

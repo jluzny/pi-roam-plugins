@@ -2,10 +2,19 @@
 // and a way to stop the core between storing a change and calling the backend (to test repeated keys).
 
 import type { Change, ChangeStatus, CreatedEntry, Settings, SomeSettings } from "../plugin/contract.ts";
-import { CORE_DEFAULTS, Core, type CoreOptions, type CoreStore, type WorkerCall } from "../plugin/core/index.ts";
+import {
+	CORE_DEFAULTS,
+	Core,
+	type CoreOptions,
+	type CoreStore,
+	type RecordedRow,
+	type WorkerCall,
+} from "../plugin/core/index.ts";
 import type { Backend, Connection, Result } from "../plugin/interface.ts";
 
 /** A small in-memory store matching the tables of `store.ts`. */
+const recordedKey = (row: RecordedRow) => JSON.stringify([row.thing, row.profile, row.session, row.conversation]);
+
 export class MemoryStore implements CoreStore {
 	readonly settings = new Map<string, Settings>();
 	readonly created = new Map<string, CreatedEntry[]>();
@@ -25,6 +34,20 @@ export class MemoryStore implements CoreStore {
 
 	saveSettings(thing: string, settings: Settings): void {
 		this.settings.set(thing, structuredClone(settings));
+	}
+
+	readonly conversations = new Map<string, RecordedRow>();
+
+	listRecorded(thing: string): RecordedRow[] {
+		return [...this.conversations.values()].filter((row) => row.thing === thing).map((row) => structuredClone(row));
+	}
+
+	putRecorded(row: RecordedRow): void {
+		this.conversations.set(recordedKey(row), structuredClone(row));
+	}
+
+	deleteRecorded(row: RecordedRow): void {
+		this.conversations.delete(recordedKey(row));
 	}
 
 	listCreated(thing: string): CreatedEntry[] {

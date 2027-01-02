@@ -47,6 +47,7 @@ function applied(current: Settings, given: SomeSettings): Settings {
 		skills: given.skills ?? current.skills,
 		providerTools: given.providerTools === undefined ? current.providerTools : given.providerTools,
 		reviewModel: given.reviewModel === undefined ? current.reviewModel : given.reviewModel,
+		record: given.record ?? current.record,
 	};
 }
 
@@ -63,6 +64,9 @@ const fixtureServer = defineFacet((host) => {
 				skills: () => self.derive([value.value], ([settings]) => settings.skills),
 				providerTools: () => self.derive([value.value], ([settings]) => settings.providerTools),
 				reviewModel: () => self.derive([value.value], ([settings]) => settings.reviewModel),
+				record: () => self.derive([value.value], ([settings]) => settings.record),
+				recorded: async () => [],
+				deleteRecorded: async () => null,
 				created: () => self.derive([], (): CreatedEntry[] => []),
 				changes: () => self.derive([], (): Change[] => []),
 				set: (given, ctx) => value.update((current) => applied(current, given), ctx),
@@ -114,6 +118,7 @@ const fixtureServer = defineFacet((host) => {
 			providerCall: async () => ({ ok: true as const, kind: "done" as const, value: null }),
 			skillRead: async () => ({ ok: true as const, content: "body", files: ["SKILL.md"] }),
 			skillChange: async () => ({ ok: true as const, kind: "waiting" as const, id: "chg-2" }),
+			record: async () => ({ ok: true as const, recorded: 0 }),
 			search: async () => ({ ok: true as const, hits: [] }),
 		}),
 		{
@@ -159,6 +164,7 @@ describe("the settings kind on a kind server", () => {
 			skills: await until(ref.skills!, (value) => value !== undefined, ctx),
 			providerTools: await until(ref.providerTools!, (value) => value !== undefined, ctx),
 			reviewModel: await until(ref.reviewModel!, (value) => value !== undefined, ctx),
+			record: await until(ref.record!, (value) => value !== undefined, ctx),
 			created: await until(ref.created!, (value) => value !== undefined, ctx),
 			changes: await until(ref.changes!, (value) => value !== undefined, ctx),
 		}));

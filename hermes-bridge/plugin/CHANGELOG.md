@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-The Hermes companion changed too (0.2.0): copy it into each shared profile again.
+The Hermes companion changed too (0.3.0): copy it into each shared profile again.
 
 ### Changed
 
@@ -19,6 +19,9 @@ The Hermes companion changed too (0.2.0): copy it into each shared profile again
 
 ### Added
 
+- **Like Hermes records what you type**, into the profile's memory provider, as Hermes does: the main conversation's
+  typed messages only, none with a key or a sign-in link. A switch per place, **on by default** (a place already in
+  Like Hermes starts recording), and deletion of what was recorded. Nothing from before is recorded.
 - Like Hermes: an agent can delete a skill. It is archived, and Undo restores it.
 - Undo for a saved provider memory, offered only when the entry is proved to be new.
 
