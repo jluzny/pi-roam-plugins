@@ -9,6 +9,7 @@
 	},
 	"chord": {
 		"plugins": [
+			"alerts/plugin",
 			"compaction/plugin",
 			"free-answer/plugin",
 			"maki-memory/plugin",
