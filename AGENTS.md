@@ -34,7 +34,7 @@ loads every plugin its repository lists.
 | Our own, or our port of something else | Its own repository |
 
 - Small or highly extended: compare the code lines without tests. Mostly upstream's is small (Alerts 95%); about half or
-  less is highly extended (Plan & OpenSpec 48%, Tasks 36%). In between, ask the owner.
+  less is highly extended (Plan & OpenSpec 48%). In between, ask the owner.
 - Moving a plugin keeps its internal name, or its stored settings start afresh. Never let two sources offer the same
   name: Pi refuses them.
 - The root `README.md` is the overview of all our plugins. One with its own repository keeps its place there: picture (a
@@ -51,13 +51,12 @@ Alerts keeps Jan Bureš's in `alerts/plugin/LICENSE`).
 | Folder | Upstream repository and folder |
 | --- | --- |
 | `alerts/` | <https://github.com/jan-bures/pi-roam-plugins> `alerts/` |
-| `tasks/plugin/` | <https://github.com/shariqriazz/pi-roam-power-pack> `plugins/tasks/` (name stays `powerpack.tasks`) |
 | `web-tools/plugin/` | <https://github.com/irfansofyana/my-pi-roam> `plugins/web-tools/` (name stays `web-tools`) |
 | `compaction/` | <https://github.com/jan-bures/pi-roam-plugins> `compaction/` |
 | `plan-openspec/plugin/` | <https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins> `openspec-view/` (plugin name is `local.plan-openspec`) |
 | `free-answer/plugin/` | <https://github.com/mirkobozzetto/pi-roam-setup> `free-answer/` |
 
-- From upstream: `scripts/upstream.sh alerts|compaction|free-answer|openspec|tasks|web-tools`, on a clean tree; then resolve, check and test.
+- From upstream: `scripts/upstream.sh alerts|compaction|free-answer|openspec|web-tools`, on a clean tree; then resolve, check and test.
 - Never squash or rebase away the link and upstream merge commits: they are the next update's base.
 - Commit general fixes apart from our own (IBKR or owner-specific) changes, so they can go upstream.
 - To upstream: `git format-patch --relative=<folder>`, then `git am --directory=<upstream folder>` in a GitHub fork of
@@ -66,17 +65,22 @@ Alerts keeps Jan Bureš's in `alerts/plugin/LICENSE`).
   `PATH=$(dirname "$(cd <project> && mise which openspec)"):$PATH`.
 
 ## Moved out
-Auto-resume was in this collection until commit `1fc486c`. It is now its own repository, installed from GitHub, with
-its tests, scripts and release steps there; its plugin code did not change in the move. Alerts had its own repository
-for a short while and is back here.
+These plugins were in this collection and now have their own repository, installed from GitHub, with its tests,
+development and release steps there. Alerts had its own repository for a short while and is back here.
 
-| Plugin | Own repository | Name |
-| --- | --- | --- |
-| Auto-resume | <https://github.com/jluzny/pi-roam-auto-resume> | `jluzny.auto-resume` (keeps its own copy of Alerts' notice contract, `alerts-notice.ts`) |
+| Plugin | Own repository | Name | Last commit here |
+| --- | --- | --- | --- |
+| Auto-resume | <https://github.com/jluzny/pi-roam-auto-resume> | `jluzny.auto-resume` (keeps its own copy of Alerts' notice contract, `alerts-notice.ts`) | `1fc486c` |
+| Agent switcher | <https://github.com/jluzny/pi-roam-agent-switcher> | `local.switcher` (builds on Dan Bachelder's threads) | `4197690` |
+| Task list | <https://github.com/jluzny/pi-roam-tasks> | `jluzny.tasks` (was `powerpack.tasks`; Shariq Riaz's MIT plugin; lists stored under the old name stay and are hidden) | `4197690` |
+| Maki memory | <https://github.com/jluzny/pi-roam-maki-memory> | `maki.memory` (port of Tony Solomonik's maki memory plugin, MIT) | `4197690` |
+| Hermes | <https://github.com/jluzny/pi-roam-hermes-bridge> | `hermes-bridge` (never in `chord.plugins`; install it from GitHub) | `4197690` |
 
-- Its stored settings belong to that name (renaming starts them afresh). Every other plugin here is `local.<name>`,
-  apart from the subtrees that keep upstream's name and Alerts (`jluzny.alerts`).
-- `1fc486c` is the last commit with `auto-resume/` here: compare against it to see what the move changed.
+- Their stored settings belong to those names (renaming starts them afresh). The plugins still here keep their names:
+  the subtrees keep upstream's, Alerts keeps `jluzny.alerts`, and the rest are `local.<name>`.
+- `1fc486c` is the last commit with `auto-resume/` here and `4197690` the last with `switcher/`, `maki-memory/`,
+  `hermes-bridge/` and `tasks/`: compare against them to see what the move changed. Their small pictures stay in
+  `docs/images/`.
 
 ## Alerts
 Alerts is Jan Bureš's plugin (MIT, keep his `LICENSE`), with small changes here: its name is `jluzny.alerts` and it
@@ -107,25 +111,20 @@ commits are here under `alerts/plugin/` and `alerts/test/`; that repository now 
   invented data, in the light theme, and have alt text.
 - In subtrees keep upstream's README, but for the picture, unless ours differs a lot: each change makes merges harder.
 - `mnemosyne/` is retired: kept for its history and tests, not in `chord.plugins`, so no Pi installs it.
-- `hermes-bridge/` is on purpose not in `chord.plugins`: a listed plugin loads on every machine that takes the next pin,
-  with or without Hermes, and on a machine that already has a local copy of the same name it clashes (Pi refuses both).
-  Install it from a folder, `hermes-bridge/plugin`. Its name stays `hermes-bridge` (no `local.`): stored settings
-  belong to that name.
-- `hermes-bridge` tests: its `test/*.test.ts` run with the others; those that need Hermes skip there and run only in
-  `hermes-bridge/sandbox/run.sh` (needs bubblewrap and Hermes's source, `HERMES_SRC`). Its guard also needs a running
-  Pi Roam server and a running Hermes process on the machine, and fails without them: it checks the run didn't disturb
-  them. Its component tests run from its folder: `./test.sh test/component/*.test.tsx`.
-- After a Pi Roam update look first at `switcher`, which reads marks in Pi's own page.
+- After a Pi Roam update look first at the plugins that read marks in Pi's own page: `alerts/` (settings and
+  preferences), `free-answer/` (the question form), and the moved-out plugins in their own repositories (Agent
+  switcher's `focus.ts`).
 
 ## Setup
-- Node: `export PATH=$HOME/.local/share/pi/install/current/node/bin:$HOME/.local/bin:$PATH` (26.15.1). No global npx.
-- `./setup.sh` fills `node_modules` with tsc, biome, the test tools and a copy of the installed Pi Roam. Don't run npm
-  in the root yourself.
+- Node 26.15.1 or newer, on `PATH`; no global npx. Pi Roam's install carries its node under
+  `${PI_ROAM_INSTALL:-$HOME/.local/share/pi/install/current}/node/bin`.
+- `./setup.sh` fills `node_modules` with tsc, biome, the test tools and a copy of the installed Pi Roam
+  (`PI_ROAM_INSTALL` defaults to `$HOME/.local/share/pi/install/current`). Don't run npm in the root yourself.
 - Pi Roam's docs and source: `node_modules/@earendil-works/pi-roam/` (`docs/`, `plugins/*` as source with a README
   each, `src/api`). `src/things` is not shipped: read `dist/src/things/*.d.ts` and `.js`.
 - Start with `docs/writing-plugins.md`, then the recipe you need in `docs/recipes.md` (find by heading), and
   `docs/ui-extension-points.md`. `docs/target-api.md` is huge: read by section only.
-- A small finished example with server, worker, page, unit, server and real-browser tests: `switcher/`.
+- `alerts/` is a finished example with server, worker, page, unit and real-browser tests.
 
 ## Things that cost time before
 - The plugin folder may not hold a copy of pi-roam in `node_modules`, and no stray compiled `.js` beside `.ts` facets
@@ -133,8 +132,7 @@ commits are here under `alerts/plugin/` and `alerts/test/`; that repository now 
 - Prefer no dependencies: Node has crypto, fetch, WebSocket and SQLite built in. If you truly need a package, put it in
   `<name>/plugin/package.json` and install it there with `--ignore-scripts`, and say so in your report.
 - `plugin.json` needs `version`; names are `local.<name>`, kebab case; `pi.` is refused. The subtrees keep their
-  upstream's name; Alerts keeps `jluzny.alerts` (its name in its own repository) and Auto-resume keeps
-  `jluzny.auto-resume`.
+  upstream's name; Alerts keeps `jluzny.alerts`, and the moved-out plugins keep theirs (see "Moved out").
 - `RequestId` and other ids may be type-only: `str<RequestId>()`. `invalid()` takes a fixed set of reasons (`"args"`).
 - A registry is read from an object's `self` (`contribute(host, id, (self) => …)`), never from the facet's setup.
 - Agent tools that only switch on and off: `toolSwitches`, `serveToolSwitches`, `switchedTools`, `switchesTools`,
@@ -146,8 +144,8 @@ commits are here under `alerts/plugin/` and `alerts/test/`; that repository now 
   a few (`browser.test.ts` sets the browser env itself; `--name <pattern>` for one case). `npm test` stays the full gate.
 - Browser tests: `npm run test:browser` (or `./scripts/test.sh <name>/test/browser.test.ts`), which sets
   `PI_ROAM_BROWSER_TESTS=1` and `PI_ROAM_SHOTS=$PWD/<name>/shots/` for the run. Each browser file runs in a scope
-  of its own, one after another: one browser file peaks near 2 GB of heavy.sh's 3 GB, so they are not in `npm test`.
-- Parallel files share the scope's 3 GB: a server test file peaks near 0.8 GB, so the npm scripts and
+  of its own, one after another: one browser file peaks near 2 GB of heavy.sh's 4 GB, so they are not in `npm test`.
+- Parallel files share the scope's 4 GB: a server test file peaks near 0.8 GB, so the npm scripts and
   `scripts/test.sh` keep `--test-concurrency=3` (three files at most at once; more dies in its own scope).
 - Tests: `./heavy.sh node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register
   --test --test-timeout=120000 "<name>/test/*.test.ts"`. Session address: `/w/<pi>/<project>/<session>`.

@@ -1,7 +1,0 @@
-{
-	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
-	"name": "hermes-bridge-web-standin",
-	"version": "0.0.0",
-	"title": "Hermes web stand-in",
-	"description": "A test stand-in for the Hermes bridge's server side : the settings kind over an in-memory store for the settings page's tests and demo."
-}

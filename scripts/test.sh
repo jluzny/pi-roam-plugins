@@ -3,7 +3,7 @@
 # `./scripts/test.sh --unit` for the pure tests with plain node (~1 s, no lock), or `./scripts/test.sh --browser`
 # for every browser test file, one ./heavy.sh run each. Files go through ./heavy.sh: *.test.tsx with the page
 # harness, other *.test.ts with the register harness. A browser.test.ts also sets PI_ROAM_BROWSER_TESTS=1 and
-# PI_ROAM_SHOTS=$PWD/<plugin>/shots/ for its run. At most 3 test files run at once: heavy.sh caps a run at 3 GB, and
+# PI_ROAM_SHOTS=$PWD/<plugin>/shots/ for its run. At most 3 test files run at once: heavy.sh caps a run at 4 GB, and
 # a server test file peaks near 0.8 GB, a browser test file near 2 GB (so browser files never share a run).
 # `--name` may be repeated; `--help` prints the usage.
 set -eu
@@ -13,12 +13,10 @@ cd "$(dirname "$0")/.."
 # Pure tests import no Pi Roam harness and run with plain node: add a new pure test here.
 unit="alerts/test/push.test.ts
 compaction/test/policy.test.ts
-maki-memory/test/memory.test.ts
 mnemosyne/test/memory.test.ts
 plan-openspec/plugin/test/plain.test.ts
 plan-openspec/plugin/test/plan.test.ts
 plan-openspec/plugin/test/working.test.ts
-switcher/test/order.test.ts
 web-tools/plugin/test/providers.test.ts"
 
 usage() {
@@ -100,7 +98,7 @@ if [ "$unit_only" = 1 ]; then
 fi
 if [ "$browser_only" = 1 ]; then
 	[ -z "$ts$tsx$browser" ] || { echo "test.sh: --browser takes no files" >&2; usage >&2; exit 2; }
-	for f in */test/browser.test.ts plan-openspec/plugin/test/browser.test.ts tasks/plugin/test/browser.test.ts tasks/plugin/test/auto-open/browser.test.ts web-tools/plugin/test/browser.test.ts; do
+	for f in */test/browser.test.ts plan-openspec/plugin/test/browser.test.ts web-tools/plugin/test/browser.test.ts; do
 		[ -f "$f" ] || continue
 		run @earendil-works/pi-roam/v1/testing/register "$f" "${f%%/*}" "$@"
 	done

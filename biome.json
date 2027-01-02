@@ -3,12 +3,6 @@
 	"extends": ["@earendil-works/pi-roam/biome.plugin.json"],
 	"overrides": [
 		{
-			"includes": ["maki-memory/plugin/package.json"],
-			"formatter": {
-				"enabled": false
-			}
-		},
-		{
 			"includes": [
 				"plan-openspec/plugin/marked.esm.js",
 				"plan-openspec/plugin/marked.esm.d.ts",
@@ -22,17 +16,6 @@
 			},
 			"assist": {
 				"enabled": false
-			}
-		},
-		{
-			"includes": ["hermes-bridge/plugin/interface.ts", "hermes-bridge/test/scenarios.ts"],
-			"linter": {
-				"rules": {
-					"complexity": { "noBannedTypes": "off" },
-					"suspicious": { "noExplicitAny": "off" },
-					"correctness": { "noUnusedVariables": "off" },
-					"style": { "useTemplate": "off" }
-				}
 			}
 		}
 	]

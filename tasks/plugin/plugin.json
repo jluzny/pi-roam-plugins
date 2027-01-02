@@ -1,9 +1,0 @@
-{
-	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
-	"name": "powerpack.tasks",
-	"version": "0.2.1",
-	"title": "Task list",
-	"description": "Live collaborative task checklists with a session side pane, race-free updates, and compaction-resilient context.",
-	"icon": "task_alt",
-	"default": "on"
-}
