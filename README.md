@@ -142,6 +142,10 @@ pi-roam plugin install https://github.com/jluzny/pi-roam-plugins
 It installs the plugins marked *In this collection* above; turn off the ones you don't want on the **Plugins** page.
 Each plugin marked *Own repository* has its own install command in the table.
 
+Installed **Alerts** from its own repository before? Remove that source first with
+`pi-roam plugin remove git:github.com/jluzny/pi-roam-alerts`: the collection offers Alerts too, so Pi refuses its
+install while both are listed. Your devices and choices stay.
+
 > [!IMPORTANT]
 > Plugins run with the same rights as Pi itself. Look through the code before you install it, here and anywhere else.
 
@@ -149,8 +153,9 @@ To stay on a version you have checked, add its commit: `git:github.com/jluzny/pi
 
 ## Updating from an older collection
 
-An update no longer installs these plugins. Install each from its own repository to keep using it; its settings and
-stored data stay in Pi.
+**Update the collection first**: it removes these plugins. Then install each one you use from its own repository; its
+settings and stored data stay in Pi. Installing one before the update is refused, because the old collection still
+offers the same plugin.
 
 - **Agent switcher** — `pi-roam plugin install https://github.com/jluzny/pi-roam-agent-switcher`
 - **Maki memory** — `pi-roam plugin install https://github.com/jluzny/pi-roam-maki-memory`
@@ -158,11 +163,17 @@ stored data stay in Pi.
   `jluzny.tasks` (it was `powerpack.tasks`), and it needs Pi Roam 1.12 or newer: lists made under the old name stay
   stored and are hidden after the switch.
 
-**Hermes** was never installed by the collection, so an update changes nothing for it; install it from
-[its repository](https://github.com/jluzny/pi-roam-hermes-bridge) if you use it.
+**Hermes** was never installed by the collection, but pulling the collection deletes the `hermes-bridge/` folder that
+older clones had. If you ran Hermes from that folder, switch to
+[its repository](https://github.com/jluzny/pi-roam-hermes-bridge) before you pull:
+[switching sources](https://github.com/jluzny/pi-roam-hermes-bridge/blob/main/docs/switching.md) has the steps. If
+you never used it, nothing changes for you.
 
 **Alerts** is back in the collection: the update installs it. It lived in its own repository for a short while; its
-plugin name is still `jluzny.alerts`.
+plugin name is still `jluzny.alerts`, so devices and choices from that repository stay. If you added that repository as
+a source, remove it first with `pi-roam plugin remove git:github.com/jluzny/pi-roam-alerts`, or the whole update is
+refused. A collection older than Alerts 0.2.0 has Alerts as `local.alerts`, whose devices and choices start fresh
+under the new name: turn each device on again in Pi's Alerts settings.
 
 ## Help and changes
 
