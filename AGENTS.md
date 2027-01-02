@@ -18,17 +18,25 @@ folders, and any apply delivers every pending edit in all of them, so finish and
 - `heavy.sh` caps each run in its own systemd user scope (`HEAVY_MEMORY`, default `4G`, no swap, OOM score
   1000 so it is killed first if the machine runs out); without a systemd user manager it prints a note and runs uncapped.
 
-## Third-party plugins
-Decide before adding one (owner, 2026-12-29). The Pi's `pi.json` `plugins.sources` is the one list of what it loads, each
-entry pinned to a full commit. A git source loads every plugin its repository lists.
+## Where a plugin lives
+The owner's rule (2027-01-02): **a small modification of someone else's plugin stays in this collection; a plugin that is
+ours or highly extended gets its own repository.** Decide before adding one, and again when one has grown.
+
+The Pi's `pi.json` `plugins.sources` is the one list of what it loads, each entry pinned to a full commit. A git source
+loads every plugin its repository lists.
 
 | The plugin | Where it lives |
 | --- | --- |
 | Its own repository, unchanged by us | Not here: a `pi.json` line pinned to upstream |
 | Its own repository, patched by us | A GitHub fork, pinned in `pi.json`; open the pull request, and once merged pin upstream again and drop the fork |
-| One folder of a larger repository, or largely rewritten by us | Here, as a git subtree |
-| Our own | Here |
+| One folder of a larger repository, unchanged or with small changes by us | Here, as a git subtree |
+| Highly extended by us | Its own repository, with the upstream history, licence and credit |
+| Our own, or our port of something else | Its own repository |
 
+- Small or highly extended: compare the code lines without tests. Mostly upstream's is small (Alerts 95%); about half or
+  less is highly extended (Plan & OpenSpec 48%, Tasks 36%). In between, ask the owner.
+- Moving a plugin keeps its internal name, or its stored settings start afresh. Never let two sources offer the same
+  name: Pi refuses them.
 - No git submodules: keep each source its own `pi.json` line.
 - Upstream's code is reviewed before its first pin and before each pin move; try a new source on a throwaway Pi first.
 - In a fork, keep general fixes in their own commits on a branch; keep the licence.
