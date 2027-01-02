@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
-import { Alerts, SessionEvents } from "../contract.ts";
-import { WORKER_PATH } from "../service-worker.ts";
+import { Alerts, SessionEvents } from "../plugin/contract.ts";
+import { WORKER_PATH } from "../plugin/service-worker.ts";
 import {
 	alertsIn,
 	as,

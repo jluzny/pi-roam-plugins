@@ -4,12 +4,12 @@ import { randomBytes } from "node:crypto";
 import { describe, it } from "node:test";
 import { runInNewContext } from "node:vm";
 import { epochOf } from "@earendil-works/pi-roam/v1";
-import { firstLine, LINE_MAX } from "../first-line.ts";
-import { isPublicAddress, publicEndpoint, publicLookup } from "../push/address.ts";
-import { encrypt, PAYLOAD_MAX, validKeys } from "../push/encrypt.ts";
-import { newVapidJwk, vapidHeader, vapidKey } from "../push/vapid.ts";
-import { OPEN_MESSAGE, WORKER_SOURCE } from "../service-worker.ts";
-import { alertFor } from "../words.ts";
+import { firstLine, LINE_MAX } from "../plugin/first-line.ts";
+import { isPublicAddress, publicEndpoint, publicLookup } from "../plugin/push/address.ts";
+import { encrypt, PAYLOAD_MAX, validKeys } from "../plugin/push/encrypt.ts";
+import { newVapidJwk, vapidHeader, vapidKey } from "../plugin/push/vapid.ts";
+import { OPEN_MESSAGE, WORKER_SOURCE } from "../plugin/service-worker.ts";
+import { alertFor } from "../plugin/words.ts";
 import { checkVapid, decrypt } from "./push-service.ts";
 
 const bytes = (text: string) => Buffer.from(text, "base64url");

@@ -2,11 +2,10 @@
 
 ## [0.2.1]
 
-Alerts now lives only in this repository: its tests, development and releases moved here from
-[github.com/jluzny/pi-roam-plugins](https://github.com/jluzny/pi-roam-plugins).
+Alerts is back in [github.com/jluzny/pi-roam-plugins](https://github.com/jluzny/pi-roam-plugins), with its tests and
+development; for a short while it lived in its own repository.
 
-- Updating the collection past commit `1fc486c` removes Alerts from Pi; install it from this repository right after.
-  Its plugin name is still `jluzny.alerts`, so its devices and choices come back. A collection older than Alerts 0.2.0
+- The plugin's name is still `jluzny.alerts`, so its devices and choices stay. A collection older than Alerts 0.2.0
   still has its copy as `local.alerts`, which would run beside this one: update the collection first.
 - The plugin's code is unchanged from the collection's commit `1fc486c`: Jan Bureš's Alerts plugin (MIT) and the
   changes made in the collection since.

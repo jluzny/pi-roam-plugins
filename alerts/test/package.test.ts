@@ -1,20 +1,17 @@
-// This repository is the root of the plugin itself: nothing in the plugin imports outside it, its links stay inside
-// it, its two manifests and CHANGELOG agree, Jan Bureš's licence notice stays, and the root package.json carries no
-// npm settings or dependencies that Pi's install would look up.
+// This folder stands alone: nothing in it may import outside it, its links stay inside it, its two manifests and
+// CHANGELOG agree, Jan Bureš's licence notice stays, and its package.json carries no npm settings or dependencies
+// that Pi's install would look up.
 import assert from "node:assert/strict";
 import { access, readdir, readFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const pluginDir = resolve(fileURLToPath(new URL("../", import.meta.url)));
-/** Folders of the repository that are not the plugin Pi loads. */
-const notPlugin = new Set(["test", "dev", "scripts", "node_modules", ".git", ".alerts"]);
+const pluginDir = resolve(fileURLToPath(new URL("../plugin/", import.meta.url)));
 
 async function filesIn(dir: string): Promise<string[]> {
 	const out: string[] = [];
 	for (const entry of await readdir(dir, { withFileTypes: true })) {
-		if (notPlugin.has(entry.name)) continue;
 		const path = join(dir, entry.name);
 		if (entry.isDirectory()) out.push(...(await filesIn(path)));
 		else out.push(path);
@@ -81,9 +78,9 @@ it("agrees on one version and description in package.json, plugin.json and CHANG
 	assert.match(changelog, new RegExp(`^## \\[${pkg.version.replace(/\./g, "\\.")}\\]`, "m"));
 });
 
-it("has no dependencies or npm settings in its root package.json", async () => {
-	// Pi installs a plugin with `npm install --omit=dev`, and npm still looks every dev dependency up: tools live in
-	// dev/package.json and are never in the plugin's root.
+it("has no dependencies or npm settings in its package.json", async () => {
+	// Pi installs a plugin with `npm install --omit=dev`, and npm still looks every dev dependency up: the tools are
+	// the collection's, never in the plugin's folder.
 	const pkg = JSON.parse(await readFile(join(pluginDir, "package.json"), "utf8")) as Record<string, unknown>;
 	for (const key of ["dependencies", "devDependencies", "workspaces"]) {
 		assert.equal(key in pkg, false, key);

@@ -18,16 +18,11 @@ goes on, and not again for every try.
 
 ## Install
 
-On Pi's **Plugins** page, press **Add plugin** and paste `https://github.com/jluzny/pi-roam-alerts`. Or, in a terminal
-on Pi's computer:
+It comes with [these plugins](https://github.com/jluzny/pi-roam-plugins#install). It needs Pi Roam 1.12 or newer and
+`git`, and Pi over **https** or a browser on Pi's own computer.
 
-```sh
-pi-roam plugin install https://github.com/jluzny/pi-roam-alerts
-```
-
-It needs Pi Roam 1.12 or newer and `git`, and Pi over **https** or a browser on Pi's own computer.
-
-Use either this version or Jan's original. With both, every alert comes twice.
+Use either this version or [Jan's original](https://github.com/jan-bures/pi-roam-plugins/tree/main/alerts). With both,
+every alert comes twice.
 
 > [!IMPORTANT]
 > Plugins run with the same rights as Pi itself. Look through the code before you install it.
@@ -54,7 +49,7 @@ On an iPhone or iPad, first add Pi to the Home Screen (tap Share, then **Add to 
 
 ## Help
 
-Something broken or missing? [Open an issue](https://github.com/jluzny/pi-roam-alerts/issues) here, not with Jan. This
+Something broken or missing? [Open an issue](https://github.com/jluzny/pi-roam-plugins/issues) here, not with Jan. This
 is a spare-time project, so there is no promised reply time. Agents help with the answers; I approve each one.
 
 [How it works inside](docs/how-it-works.md) · [Changelog](CHANGELOG.md) · [MIT licence](LICENSE), © 2026 Jan Bureš

@@ -2,8 +2,7 @@
 // them in parallel (a process per file): what an agent does, who is alerted, and what a browser reads.
 
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { webSocketLink } from "@earendil-works/chord";
@@ -30,36 +29,11 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
-import { Alerts, type SessionEvent, SessionEvents } from "../contract.ts";
+import { Alerts, type SessionEvent, SessionEvents } from "../plugin/contract.ts";
 import { type PushService, pushService, testBrowser } from "./push-service.ts";
 
-/** The repository root, which is the plugin folder. */
-const REPO = fileURLToPath(new URL("../", import.meta.url));
-/** Folders of the repository that are not part of the plugin Pi loads. */
-const NOT_PLUGIN = new Set(["test", "dev", "scripts", "node_modules", ".git", ".alerts", "shots"]);
-
-export type CopiedRepo = { readonly root: string; readonly fake: string; readonly remove: () => Promise<void> };
-
-/**
- * Copies the plugin to a temporary repository: the plugin files under `plugin/`, the test's stand-in push service
- * under `test/`. Pi refuses a plugin inside another plugin's folder, so the test server cannot load them from this
- * repository. The stand-in's import of the copied plugin's contract is pointed at the copy.
- */
-export async function copyRepo(): Promise<CopiedRepo> {
-	const dir = await mkdtemp(join(tmpdir(), "pi-alerts-repo-"));
-	const root = join(dir, "plugin");
-	const fake = join(dir, "test", "fake-push");
-	await mkdir(root, { recursive: true });
-	for (const entry of await readdir(REPO, { withFileTypes: true })) {
-		if (NOT_PLUGIN.has(entry.name)) continue;
-		await cp(join(REPO, entry.name), join(root, entry.name), { recursive: true });
-	}
-	await cp(join(REPO, "test", "fake-push"), fake, { recursive: true });
-	const server = join(fake, "server.ts");
-	const text = await readFile(server, "utf8");
-	await writeFile(server, text.replace('"../../contract.server.ts"', '"../../plugin/contract.server.ts"'));
-	return { root, fake, remove: () => rm(dir, { recursive: true, force: true }) };
-}
+const ROOT = fileURLToPath(new URL("../plugin/", import.meta.url));
+const FAKE = fileURLToPath(new URL("./fake-push/", import.meta.url));
 
 export const ASK = "pi__things__workspace__ask";
 export const SPAWN = "pi__subagents__tools__spawn";
@@ -73,7 +47,6 @@ export let t: TestServer;
 export let h: TestHarness;
 export let owner: PagePerson;
 export let phone: ReturnType<typeof testBrowser>;
-let copied: CopiedRepo | undefined;
 const savedEnv = new Map<string, string | undefined>();
 
 function setEnv(key: string, value: string): void {
@@ -93,11 +66,10 @@ function restoreEnv(): void {
 export async function setUp(): Promise<void> {
 	setEnv("PI_ALERTS_FINISHED_AFTER_MS", String(TEST_FINISHED_AFTER_MS));
 	setEnv("PI_ALERTS_SETTLE_MS", String(TEST_SETTLE_MS));
-	copied = await copyRepo();
 	service = await pushService();
-	t = await testServer({ plugins: [copied.root, copied.fake, TEST_MODEL_PROVIDER] }, context);
+	t = await testServer({ plugins: [ROOT, FAKE, TEST_MODEL_PROVIDER] }, context);
 	owner = await machineOwner(t, context);
-	h = await testHarness(t, { plugins: [copied.root], settings: "agent thing" }, context);
+	h = await testHarness(t, { plugins: [ROOT], settings: "agent thing" }, context);
 	phone = testBrowser(service, "/phone", "Chrome · Android");
 	// As a browser does: the key first, which its subscription is made with.
 	await mine(owner, (alerts, ctx) => alerts.key({}, ctx));
@@ -114,12 +86,7 @@ export async function tearDown(): Promise<void> {
 			await t?.close(context);
 			await service?.close();
 		} finally {
-			try {
-				await copied?.remove();
-				copied = undefined;
-			} finally {
-				restoreEnv();
-			}
+			restoreEnv();
 		}
 	}
 }

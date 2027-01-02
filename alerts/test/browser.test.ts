@@ -7,6 +7,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
 	BACKGROUND_CONTEXT as context,
 	epochNow,
@@ -33,11 +34,12 @@ import {
 	testModelProvider,
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
-import { SessionEvents } from "../contract.ts";
-import { OPEN_MESSAGE, WORKER_PATH, WORKER_SCOPE } from "../service-worker.ts";
-import { copyRepo } from "./fixture.ts";
+import { SessionEvents } from "../plugin/contract.ts";
+import { OPEN_MESSAGE, WORKER_PATH, WORKER_SCOPE } from "../plugin/service-worker.ts";
 import { pushService, testBrowser } from "./push-service.ts";
 
+const ROOT = fileURLToPath(new URL("../plugin/", import.meta.url));
+const FAKE = fileURLToPath(new URL("./fake-push/", import.meta.url));
 const SETTINGS = "/?modal=pi.chrome.me/alerts";
 const ASK = `return await tools.pi__things__workspace__ask({ question: "Which **branch** should I use?" });`;
 
@@ -49,10 +51,9 @@ for (const [name, viewport, colorScheme] of [
 		const service = await pushService();
 		const device = testBrowser(service, `/${name}`, "");
 		const folder = ids.folder(await mkdtemp(join(tmpdir(), "pi-alerts-page-")));
-		const repo = await copyRepo();
 		const page = await openPage(
 			{
-				plugins: [repo.root, repo.fake, TEST_MODEL_PROVIDER],
+				plugins: [ROOT, FAKE, TEST_MODEL_PROVIDER],
 				as: owner,
 				viewport,
 				colorScheme,
@@ -174,7 +175,6 @@ for (const [name, viewport, colorScheme] of [
 		} finally {
 			await page.close(context);
 			await service.close();
-			await repo.remove();
 			await rm(folder, { recursive: true, force: true });
 		}
 	});

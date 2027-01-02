@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, epochNow, RequestInbox, type SessionId } from "@earendil-works/pi-roam/v1";
-import { Notice } from "../contract.server.ts";
-import { AlertStore } from "../store.ts";
+import { Notice } from "../plugin/contract.server.ts";
+import { AlertStore } from "../plugin/store.ts";
 import {
 	ASK,
 	as,

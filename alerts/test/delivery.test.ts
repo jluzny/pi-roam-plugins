@@ -4,7 +4,7 @@ import { afterEach, beforeEach, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, epochNow, until } from "@earendil-works/pi-roam/v1";
 import { person, within } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage } from "@earendil-works/pi-roam/v1/worker";
-import { Watching } from "../contract.ts";
+import { Watching } from "../plugin/contract.ts";
 import {
 	as,
 	call,
