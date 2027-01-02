@@ -37,6 +37,9 @@ loads every plugin its repository lists.
   less is highly extended (Plan & OpenSpec 48%, Tasks 36%). In between, ask the owner.
 - Moving a plugin keeps its internal name, or its stored settings start afresh. Never let two sources offer the same
   name: Pi refuses them.
+- The root `README.md` is the overview of all our plugins. One with its own repository keeps its place there: picture (a
+  small copy in `docs/images/`), short description, link and install command. Keep the two groups apart, and update the
+  page when a plugin moves or is added.
 - No git submodules: keep each source its own `pi.json` line.
 - Upstream's code is reviewed before its first pin and before each pin move; try a new source on a throwaway Pi first.
 - In a fork, keep general fixes in their own commits on a branch; keep the licence.

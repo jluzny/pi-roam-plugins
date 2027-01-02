@@ -121,7 +121,7 @@ Agents use a Hermes Agent profile's memory and skills, and what they learn goes 
 </table>
 
 **What is where:** this collection holds other people's plugins with small changes. Plugins that are ours, or that we
-extended a lot, have their own repositories.
+extended a lot, have their own repositories. You find all of them on this page.
 
 Press a picture for more. The plugins don't depend on each other: use all of them or only a few. The pictures show an
 invented project.
