@@ -87,12 +87,14 @@ export type Connection = {
 
 	sessions: {
 		search(ask: { query: string } | { session: string; around: string }): Promise<Result<{ hits: Hit[] }>>;
+		/** Records one message a person typed; `recorded: false`: left out (it holds a secret). `turn` counts a conversation's. */
 		record(turn: {
 			conversation: string;
 			id: string;
 			at: string;
+			turn?: number;
 			messages: Array<{ role: "user" | "assistant"; text: string }>;
-		}): Promise<Result>;
+		}): Promise<Result<{ recorded?: boolean }>>;
 		forget(conversation: string): Promise<Result>;
 	};
 };

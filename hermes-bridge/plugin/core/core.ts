@@ -49,6 +49,7 @@ import {
 import { decideChange } from "./decision.ts";
 import { buildPromptSection, buildReviewText, loadingLine, recallSection } from "./prompt.ts";
 import { type ProtectedSkill, protectedByFolder, protectedByName, readOnlyText } from "./readonly.ts";
+import { notRecorded, withheld } from "./record.ts";
 import { entryOf, nextSecond, provenNew, type Remembered, storedId } from "./remember.ts";
 import { mergeSettings } from "./settings.ts";
 import {
@@ -102,7 +103,31 @@ export const CORE_DEFAULTS: Settings = {
 	skills: { choose: "listed", listed: [] },
 	providerTools: null,
 	reviewModel: null,
+	record: true,
 };
+
+/** A conversation whose messages were recorded: how many may be stored, when the last, and the entries handled. */
+export type RecordedRow = {
+	readonly thing: string;
+	readonly profile: string;
+	readonly session: string;
+	readonly conversation: string;
+	readonly count: number;
+	readonly lastAt: string;
+	readonly entries: readonly string[];
+};
+
+/** Which of a place's recorded conversations. */
+export type RecordedAt = Pick<RecordedRow, "profile" | "session" | "conversation">;
+
+/** One message a person typed, with its entry's id. */
+export type Typed = { readonly entry: string; readonly text: string };
+
+/** The handled entries kept per conversation: enough for a run's retries. */
+const ENTRIES_KEPT = 200;
+
+const sameRecorded = (a: RecordedAt, b: RecordedAt): boolean =>
+	a.profile === b.profile && a.session === b.session && a.conversation === b.conversation;
 
 /** The small store the core keeps its settings, created names and change log in (the Chord tables in `store.ts`). */
 export type CoreStore = {
@@ -118,6 +143,9 @@ export type CoreStore = {
 	/** In one store transaction writes `change` only if the stored row still has status `from`; `false` otherwise. */
 	claimChange(change: Change, from: ChangeStatus): boolean | Promise<boolean>;
 	listChanges(thing: string): Change[] | Promise<Change[]>;
+	listRecorded(thing: string): RecordedRow[] | Promise<RecordedRow[]>;
+	putRecorded(row: RecordedRow): void | Promise<void>;
+	deleteRecorded(row: RecordedRow): void | Promise<void>;
 };
 
 export type CoreOptions = {
@@ -249,6 +277,8 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 const clashText = (name: string, main: string, other: string): string =>
 	`Two chosen skills share the name "${name}" (profiles "${main}" and "${other}"); skills are used by plain name, so ` +
 	"neither is used until the listed one is unticked.";
+/** A lane of its own: recording may wait on the provider, and no change waits for it. */
+const recordLane = (thing: string): string => `${thing}\0record`;
 const scopedConversation = (session: string, conversation: string): string =>
 	`${encodeURIComponent(session)}/${encodeURIComponent(conversation)}`;
 /** The conversation name of the settings page's temporary connections (the companion refuses an empty one). */
@@ -262,6 +292,10 @@ const sectionShape = (settings: Settings): string => JSON.stringify([settings.pr
 export const OLD_COMPANION =
 	"The profile's pi-roam-bridge companion is older than this plugin, so Like Hermes uses the plugin's own review " +
 	"instructions and timing, and can't delete skills. Update the companion in the profile.";
+/** What is said where the companion can't record. */
+export const NO_RECORDING =
+	"The profile's pi-roam-bridge companion is older than this plugin, so your messages are not recorded. Update " +
+	"the companion in the profile.";
 const failureFields = (value: Failure): Pick<Change, "reason" | "result"> => ({ reason: value.reason, result: value });
 
 const NO_PROMPTS =
@@ -592,6 +626,12 @@ export class Core {
 						row.message = asked.failed === null ? OLD_COMPANION : unread(asked.failed);
 					}
 				}
+				const { abilities } = mainConn.info;
+				const row = profiles.find((each) => each.profile === settings.profile);
+				const records = settings.mode === "like-hermes" && settings.record && abilities.providerTools;
+				if (records && !abilities.record && row !== undefined) {
+					row.message = [row.message, NO_RECORDING].filter(Boolean).join(" ");
+				}
 				if (mainConn.info.abilities.providerTools) {
 					const tools = await within(this.allTools(mainConn), this.sectionWaitMs);
 					if (tools !== TIMEOUT && tools.ok) {
@@ -605,6 +645,97 @@ export class Core {
 			}
 		}
 		return { profiles, providerTools };
+	}
+
+	// ---- recording a person's typed messages -----------------------------------------
+
+	/**
+	 * Records what a person typed in a conversation, in Like Hermes with the switch on: each entry once, a message with
+	 * a key or a sign-in link not at all. A failure stops at that message; only `unavailable` is certain not to have
+	 * stored it, so only then is it handed in again. The settings are read for each message as its turn comes, not
+	 * taken from `call`: switching off also stops what is waiting.
+	 */
+	record(call: WorkerCall, messages: readonly Typed[]): Promise<Result<{ recorded: number }>> {
+		const { thing, session, conversation } = call;
+		return this.serial(recordLane(thing), async () => {
+			let recorded = 0;
+			for (const { entry, text } of messages) {
+				const { backend, profile, mode, record } = await this.getSettings(thing);
+				if (backend === "off" || profile === "" || mode !== "like-hermes" || !record) break;
+				if (notRecorded(text)) continue;
+				const why = withheld(text);
+				if (why !== undefined) {
+					this.log(`hermes-bridge: a message was not recorded: it ${why}`);
+					continue;
+				}
+				const at = { thing, profile, session, conversation };
+				const row = (await this.store.listRecorded(thing)).find((each) => sameRecorded(each, at)) ?? {
+					...at,
+					count: 0,
+					lastAt: "",
+					entries: [],
+				};
+				if (row.entries.includes(entry)) continue;
+				const conn = await this.openFor(thing, session, conversation, profile);
+				if (!conn.ok) return conn;
+				if (!conn.info.abilities.record) return failure("unsupported", NO_RECORDING);
+				const now = new Date().toISOString();
+				const handled = [...row.entries, entry].slice(-ENTRIES_KEPT);
+				const claimed = { ...row, count: row.count + 1, lastAt: now, entries: handled };
+				// Noted before it is sent: whatever may be stored is listed, and so can be deleted.
+				await this.store.putRecorded(claimed);
+				const answer = await conn.connection.sessions.record({
+					conversation: scopedConversation(session, conversation),
+					id: entry,
+					at: now,
+					turn: claimed.count,
+					messages: [{ role: "user", text }],
+				});
+				if (answer.ok && answer.recorded !== false) recorded++;
+				else if (answer.ok) await this.store.putRecorded({ ...row, entries: handled });
+				else if (answer.reason !== "uncertain") {
+					await this.store.putRecorded(row);
+					return answer;
+				}
+			}
+			return { ok: true as const, recorded };
+		});
+	}
+
+	/** The conversations of `thing` with recorded messages; no text. */
+	async recorded(thing: string): Promise<Array<RecordedAt & { count: number; lastAt: string }>> {
+		return (await this.store.listRecorded(thing))
+			.filter((row) => row.count > 0)
+			.map(({ profile, session, conversation, count, lastAt }) => ({
+				profile,
+				session,
+				conversation,
+				count,
+				lastAt,
+			}));
+	}
+
+	/** Removes the recorded messages of one conversation, or of every one this place recorded. */
+	deleteRecorded(thing: string, only?: RecordedAt): Promise<Result> {
+		return this.serial(recordLane(thing), async (): Promise<Result> => {
+			for (const row of await this.store.listRecorded(thing)) {
+				if (only !== undefined && !sameRecorded(row, only)) continue;
+				if (row.count > 0) {
+					const conn = await this.open(thing, row.session, row.conversation, row.profile, true);
+					if (!conn.ok) return conn;
+					try {
+						const answer = await conn.connection.sessions.forget(
+							scopedConversation(row.session, row.conversation),
+						);
+						if (!answer.ok) return answer;
+					} finally {
+						await conn.connection.close();
+					}
+				}
+				await this.store.deleteRecorded(row);
+			}
+			return { ok: true };
+		});
 	}
 
 	// ---- worker-facing reads ---------------------------------------------------------

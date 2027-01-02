@@ -768,12 +768,14 @@ class MemoryConnection implements Connection {
 		) {
 			return failure("invalid", "record needs conversation, id, at and messages");
 		}
-		if (this.profile.turns.has(turn.id)) return { ok: true };
+		// Entry ids are a conversation's own.
+		const key = `${turn.conversation}\n${turn.id}`;
+		if (this.profile.turns.has(key)) return { ok: true };
 		const messages = turn.messages.map((message, i) => {
 			const role: "user" | "assistant" = message?.role === "assistant" ? "assistant" : "user";
 			return { id: `${turn.id}:${i + 1}`, role, text: typeof message?.text === "string" ? message.text : "" };
 		});
-		this.profile.turns.set(turn.id, {
+		this.profile.turns.set(key, {
 			id: turn.id,
 			conversation: turn.conversation,
 			at: turn.at,

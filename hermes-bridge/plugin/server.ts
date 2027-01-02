@@ -22,6 +22,7 @@ const REMOTE = [
 	"skillRead",
 	"skillChange",
 	"search",
+	"record",
 ] as const;
 
 export default pi.defineFacet((host, self) => {
@@ -35,6 +36,7 @@ export default pi.defineFacet((host, self) => {
 			const createdRows = self.liveQuery(store.created.ofThing, { thing }, { first: STATE_LIMIT });
 			const readOnlyRows = self.liveQuery(store.readOnly.ofThing, { thing }, { first: STATE_LIMIT });
 			const choiceRows = self.liveQuery(store.choice.ofThing, { thing }, { first: 1 });
+			const offRows = self.liveQuery(store.recordOff.ofThing, { thing }, { first: 1 });
 			// An agent without Admin gets nothing of a setting from above where "Inherit things" is off (`quiet.ts`).
 			const runtime = self.registry(ServerRuntime);
 			const gives = givesTo(self, workspace, caller);
@@ -52,11 +54,12 @@ export default pi.defineFacet((host, self) => {
 				return hiding;
 			};
 			const field =
-				<K extends keyof c.Settings>(key: K) =>
+				<K extends keyof c.StoredSettings>(key: K) =>
 				() =>
-					self.derive([settingsRow, hidden()], ([{ rows }, no]) =>
-						no ? c.DEFAULT_SETTINGS[key] : (rows[0]?.[key] ?? c.DEFAULT_SETTINGS[key]),
-					);
+					self.derive([settingsRow, hidden()], ([{ rows }, no]) => {
+						const defaults: c.StoredSettings = c.DEFAULT_SETTINGS;
+						return no ? defaults[key] : (rows[0]?.[key] ?? defaults[key]);
+					});
 			return {
 				backend: field("backend"),
 				mode: field("mode"),
@@ -65,10 +68,11 @@ export default pi.defineFacet((host, self) => {
 					self.derive([settingsRow, readOnlyRows, choiceRows, hidden()], ([{ rows }, marks, choice, no]) =>
 						no
 							? c.DEFAULT_SETTINGS.skills
-							: composed(rows[0] ?? c.DEFAULT_SETTINGS, marks.rows, choice.rows[0]).skills,
+							: composed(rows[0] ?? c.DEFAULT_SETTINGS, marks.rows, choice.rows[0], false).skills,
 					),
 				providerTools: field("providerTools"),
 				reviewModel: field("reviewModel"),
+				record: () => self.derive([offRows, hidden()], ([{ rows }, no]) => no || rows.length === 0),
 				created: () => self.derive([createdRows, hidden()], ([{ rows }, no]) => (no ? [] : rows)),
 				// Built only when the granted holder's changes member is read (the edit tick alone gives it).
 				changes: () => {
@@ -94,10 +98,14 @@ export default pi.defineFacet((host, self) => {
 				profiles: (x) => ops.profiles(thing, workspace, caller, x),
 				skillsOf: ({ profile }, x) => ops.skillsOf(thing, profile, workspace, caller, x),
 				connection: (x) => ops.connection(thing, x),
+				recorded: (_, x) => ops.recorded(thing, x),
+				deleteRecorded: ({ only }, x) => ops.deleteRecorded(thing, only, x),
 			};
 		},
 		// Version 1's skill choice had no read-only flag; a change sent without one keeps what an entry has.
 		accepts: {
+			// Version 2 had no record switch: a change sent without it keeps it.
+			2: { methods: { set: { args: (old) => old }, configure: { args: (old) => old } } },
 			1: {
 				state: {
 					skills: (current) => ({

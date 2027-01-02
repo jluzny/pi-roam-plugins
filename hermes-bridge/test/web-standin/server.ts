@@ -48,6 +48,7 @@ export default defineFacet((host) => {
 						draft.settings.skills = next.skills;
 						draft.settings.providerTools = next.providerTools;
 						draft.settings.reviewModel = next.reviewModel;
+						draft.settings.record = next.record;
 						return null;
 					},
 					ctx,
@@ -141,6 +142,17 @@ export default defineFacet((host) => {
 				await state.retire(thing, ctx);
 				return null;
 			},
+			deleteRecorded: ({ thing, only }, ctx) =>
+				state.change(
+					thing,
+					(draft) => {
+						draft.fixture.recorded = draft.fixture.recorded.filter(
+							(row) => only !== undefined && row.session !== only.session,
+						);
+						return null;
+					},
+					ctx,
+				),
 			configure: ({ thing, fixture }, ctx) =>
 				state.change(
 					thing,
@@ -153,6 +165,7 @@ export default defineFacet((host) => {
 						draft.fixture.skillsFailure = fixture.skillsFailure;
 						draft.fixture.connections = fixture.connections;
 						draft.fixture.providerTools = fixture.providerTools;
+						draft.fixture.recorded = fixture.recorded;
 						return null;
 					},
 					ctx,
@@ -214,6 +227,11 @@ export default defineFacet((host) => {
 				skills: () => self.derive([state], ([value]) => value.settings.skills),
 				providerTools: () => self.derive([state], ([value]) => value.settings.providerTools),
 				reviewModel: () => self.derive([state], ([value]) => value.settings.reviewModel),
+				record: () => self.derive([state], ([value]) => value.settings.record),
+				recorded: async (_, ctx) =>
+					((await store.values.get(thing, ctx)) ?? initialStandinState()).fixture.recorded,
+				deleteRecorded: ({ only }, ctx) =>
+					store.deleteRecorded({ thing, ...(only === undefined ? {} : { only }) }, ctx),
 				created: () => self.derive([state], ([value]) => value.created),
 				changes: () => self.derive([state], ([value]) => value.changes),
 				set: (given, ctx) => store.set({ thing, given }, ctx),
