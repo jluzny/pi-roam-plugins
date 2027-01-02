@@ -11,7 +11,8 @@ export PATH="$HOME/.local/share/pi/install/current/node/bin:$HOME/.local/bin:$PA
 cd "$(dirname "$0")/.."
 
 # Pure tests import no Pi Roam harness and run with plain node: add a new pure test here.
-unit="compaction/test/policy.test.ts
+unit="alerts/test/push.test.ts
+compaction/test/policy.test.ts
 maki-memory/test/memory.test.ts
 mnemosyne/test/memory.test.ts
 plan-openspec/plugin/test/plain.test.ts
@@ -97,13 +98,8 @@ if [ "$unit_only" = 1 ]; then
 	node --disable-warning=ExperimentalWarning --test --test-timeout=240000 "$@" $unit
 	exit
 fi
-# free-answer's browser test needs the Alerts checkout setup.sh makes.
-require_alerts() {
-	[ -f .alerts/contract.ts ] || { echo "test.sh: .alerts is missing; run ./setup.sh first" >&2; exit 1; }
-}
 if [ "$browser_only" = 1 ]; then
 	[ -z "$ts$tsx$browser" ] || { echo "test.sh: --browser takes no files" >&2; usage >&2; exit 2; }
-	require_alerts
 	for f in */test/browser.test.ts plan-openspec/plugin/test/browser.test.ts tasks/plugin/test/browser.test.ts tasks/plugin/test/auto-open/browser.test.ts web-tools/plugin/test/browser.test.ts; do
 		[ -f "$f" ] || continue
 		run @earendil-works/pi-roam/v1/testing/register "$f" "${f%%/*}" "$@"
@@ -115,5 +111,4 @@ fi
 [ -z "$tsx" ] || run @earendil-works/pi-roam/v1/testing/page "$tsx" "" "$@"
 [ -z "$ts" ] || run @earendil-works/pi-roam/v1/testing/register "$ts" "" "$@"
 # Each browser test runs on its own (its own shots folder, and the 3 GB cap fits one browser file at a time).
-case " $browser " in *" free-answer/test/browser.test.ts "*) require_alerts ;; esac
 for f in $browser; do run @earendil-works/pi-roam/v1/testing/register "$f" "${f%%/*}" "$@"; done

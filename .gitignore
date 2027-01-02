@@ -2,4 +2,3 @@ node_modules
 shots/
 .look-*/
 .env*
-.alerts

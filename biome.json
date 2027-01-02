@@ -1,9 +1,6 @@
 {
 	"root": true,
 	"extends": ["@earendil-works/pi-roam/biome.plugin.json"],
-	"files": {
-		"includes": ["**", "!**/.alerts"]
-	},
 	"overrides": [
 		{
 			"includes": ["maki-memory/plugin/package.json"],
