@@ -2,8 +2,8 @@
 
 ## 2027-01-02
 
-The collection holds **Alerts**, **Early compaction**, **Free answer**, **Web tools** and **Plan & OpenSpec**; the other
-plugins live in their own repositories. See the [README](README.md) for all of them and their install commands.
+The collection holds **Alerts**, **Early compaction**, **Free answer** and **Web tools**; the other plugins live in their
+own repositories. See the [README](README.md) for all of them and their install commands.
 
 ### Added
 
@@ -21,6 +21,7 @@ because the old collection still offers the same plugin.
 
 - **Agent switcher** — `pi-roam plugin install https://github.com/jluzny/pi-roam-agent-switcher`
 - **Maki memory** — `pi-roam plugin install https://github.com/jluzny/pi-roam-maki-memory`
+- **Plan & OpenSpec** — `pi-roam plugin install https://github.com/jluzny/pi-roam-plan-openspec`
 - **Task list** — `pi-roam plugin install https://github.com/jluzny/pi-roam-tasks`. It has a new plugin name,
   `jluzny.tasks` 0.3.0 (it was `powerpack.tasks`), and needs Pi Roam 1.12 or newer: lists made under the old name stay
   stored and are hidden after the switch.

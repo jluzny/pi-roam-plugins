@@ -1,22 +1,4 @@
 {
 	"root": true,
-	"extends": ["@earendil-works/pi-roam/biome.plugin.json"],
-	"overrides": [
-		{
-			"includes": [
-				"plan-openspec/plugin/marked.esm.js",
-				"plan-openspec/plugin/marked.esm.d.ts",
-				"plan-openspec/plugin/marked.LICENSE"
-			],
-			"formatter": {
-				"enabled": false
-			},
-			"linter": {
-				"enabled": false
-			},
-			"assist": {
-				"enabled": false
-			}
-		}
-	]
+	"extends": ["@earendil-works/pi-roam/biome.plugin.json"]
 }

@@ -14,9 +14,6 @@ cd "$(dirname "$0")/.."
 unit="alerts/test/push.test.ts
 compaction/test/policy.test.ts
 mnemosyne/test/memory.test.ts
-plan-openspec/plugin/test/plain.test.ts
-plan-openspec/plugin/test/plan.test.ts
-plan-openspec/plugin/test/working.test.ts
 web-tools/plugin/test/providers.test.ts"
 
 usage() {
@@ -98,7 +95,7 @@ if [ "$unit_only" = 1 ]; then
 fi
 if [ "$browser_only" = 1 ]; then
 	[ -z "$ts$tsx$browser" ] || { echo "test.sh: --browser takes no files" >&2; usage >&2; exit 2; }
-	for f in */test/browser.test.ts plan-openspec/plugin/test/browser.test.ts web-tools/plugin/test/browser.test.ts; do
+	for f in */test/browser.test.ts web-tools/plugin/test/browser.test.ts; do
 		[ -f "$f" ] || continue
 		run @earendil-works/pi-roam/v1/testing/register "$f" "${f%%/*}" "$@"
 	done

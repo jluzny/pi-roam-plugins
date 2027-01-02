@@ -34,7 +34,7 @@ loads every plugin its repository lists.
 | Our own, or our port of something else | Its own repository |
 
 - Small or highly extended: compare the code lines without tests. Mostly upstream's is small (Alerts 95%); about half or
-  less is highly extended (Plan & OpenSpec 48%). In between, ask the owner.
+  less is highly extended and goes to its own repository (Plan & OpenSpec was 48%). In between, ask the owner.
 - Moving a plugin keeps its internal name, or its stored settings start afresh. Never let two sources offer the same
   name: Pi refuses them.
 - The root `README.md` is the overview of all our plugins. One with its own repository keeps its place there: picture (a
@@ -53,16 +53,13 @@ Alerts keeps Jan Bureš's in `alerts/plugin/LICENSE`).
 | `alerts/` | <https://github.com/jan-bures/pi-roam-plugins> `alerts/` |
 | `web-tools/plugin/` | <https://github.com/irfansofyana/my-pi-roam> `plugins/web-tools/` (name stays `web-tools`) |
 | `compaction/` | <https://github.com/jan-bures/pi-roam-plugins> `compaction/` |
-| `plan-openspec/plugin/` | <https://github.com/T3-Venture-Labs-Limited/pi-roam-plugins> `openspec-view/` (plugin name is `local.plan-openspec`) |
 | `free-answer/plugin/` | <https://github.com/mirkobozzetto/pi-roam-setup> `free-answer/` |
 
-- From upstream: `scripts/upstream.sh alerts|compaction|free-answer|openspec|web-tools`, on a clean tree; then resolve, check and test.
+- From upstream: `scripts/upstream.sh alerts|compaction|free-answer|web-tools`, on a clean tree; then resolve, check and test.
 - Never squash or rebase away the link and upstream merge commits: they are the next update's base.
-- Commit general fixes apart from our own (IBKR or owner-specific) changes, so they can go upstream.
+- Commit general fixes apart from owner-specific changes, so they can go upstream.
 - To upstream: `git format-patch --relative=<folder>`, then `git am --directory=<upstream folder>` in a GitHub fork of
   the upstream repository (made at the first pull request). Nothing is sent without the owner's yes.
-- openspec's server tests need a real `openspec` on `PATH`: mise's shim has no version in temporary folders.
-  `PATH=$(dirname "$(cd <project> && mise which openspec)"):$PATH`.
 
 ## Moved out
 These plugins were in this collection and now have their own repository, installed from GitHub, with its tests,
@@ -75,12 +72,13 @@ development and release steps there. Alerts had its own repository for a short w
 | Task list | <https://github.com/jluzny/pi-roam-tasks> | `jluzny.tasks` (was `powerpack.tasks`; Shariq Riaz's MIT plugin; lists stored under the old name stay and are hidden) | `4197690` |
 | Maki memory | <https://github.com/jluzny/pi-roam-maki-memory> | `maki.memory` (port of Tony Solomonik's maki memory plugin, MIT) | `4197690` |
 | Hermes | <https://github.com/jluzny/pi-roam-hermes-bridge> | `hermes-bridge` (never in `chord.plugins`; install it from GitHub) | `4197690` |
+| Plan & OpenSpec | <https://github.com/jluzny/pi-roam-plan-openspec> | `local.plan-openspec` (from T3 Venture Labs' OpenSpec; was a git subtree here) | `0d33b48` |
 
 - Their stored settings belong to those names (renaming starts them afresh). The plugins still here keep their names:
   the subtrees keep upstream's, Alerts keeps `jluzny.alerts`, and the rest are `local.<name>`.
-- `1fc486c` is the last commit with `auto-resume/` here and `4197690` the last with `switcher/`, `maki-memory/`,
-  `hermes-bridge/` and `tasks/`: compare against them to see what the move changed. Their small pictures stay in
-  `docs/images/`.
+- `1fc486c` is the last commit with `auto-resume/` here, `4197690` the last with `switcher/`, `maki-memory/`,
+  `hermes-bridge/` and `tasks/`, and `0d33b48` the last with `plan-openspec/`: compare against them to see what the move
+  changed. Their small pictures stay in `docs/images/`.
 
 ## Alerts
 Alerts is Jan Bureš's plugin (MIT, keep his `LICENSE`), with small changes here: its name is `jluzny.alerts` and it

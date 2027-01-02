@@ -49,16 +49,6 @@ Agents can search the web and read pages. Needs a Tavily or Exa key.
 </td>
 </tr>
 <tr>
-<td width="300"><a href="plan-openspec/plugin/README.md"><img src="docs/images/plan-openspec.png" width="280" alt="A change with 1 of 3 tasks done"></a></td>
-<td>
-
-**[Plan & OpenSpec](plan-openspec/plugin/README.md)** — *In this collection*
-
-A project's plan beside the chat: what is done, what is next and who is working on it. Needs the `openspec` command.
-
-</td>
-</tr>
-<tr>
 <td width="300"><a href="https://github.com/jluzny/pi-roam-auto-resume"><img src="docs/images/auto-resume.png" width="280" alt="Paused until 19:55, with Resume now and Cancel"></a></td>
 <td>
 
@@ -119,6 +109,18 @@ Install: `pi-roam plugin install https://github.com/jluzny/pi-roam-hermes-bridge
 
 </td>
 </tr>
+<tr>
+<td width="300"><a href="https://github.com/jluzny/pi-roam-plan-openspec"><img src="docs/images/plan-openspec.png" width="280" alt="A change with 1 of 3 tasks done"></a></td>
+<td>
+
+**[Plan & OpenSpec](https://github.com/jluzny/pi-roam-plan-openspec)** — *Own repository*
+
+A project's plan beside the chat: what is done, what is next and who is working on it. Needs the `openspec` command.
+
+Install: `pi-roam plugin install https://github.com/jluzny/pi-roam-plan-openspec`
+
+</td>
+</tr>
 </table>
 
 **What is where:** this collection is mostly other people's work, with small changes made for Pi Roam. Plugins that are
@@ -159,6 +161,7 @@ offers the same plugin.
 
 - **Agent switcher** — `pi-roam plugin install https://github.com/jluzny/pi-roam-agent-switcher`
 - **Maki memory** — `pi-roam plugin install https://github.com/jluzny/pi-roam-maki-memory`
+- **Plan & OpenSpec** — `pi-roam plugin install https://github.com/jluzny/pi-roam-plan-openspec`
 - **Task list** — `pi-roam plugin install https://github.com/jluzny/pi-roam-tasks`. Its plugin name is now
   `jluzny.tasks` (it was `powerpack.tasks`), and it needs Pi Roam 1.12 or newer: lists made under the old name stay
   stored and are hidden after the switch.
